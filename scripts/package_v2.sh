@@ -119,16 +119,14 @@ codesign --verify --deep --strict "$APP_DIR"
 rm -f dist/OneGlass-macOS-arm64.zip
 ditto -c -k --keepParent "$APP_DIR" dist/OneGlass-macOS-arm64.zip
 
-echo "==> [4/5] Packaging Windows x64 single-file OneGlass.exe..."
+echo "==> [4/5] Building & packaging Windows x64 single-file OneGlass.exe..."
 WIN_EXE="windows/target/x86_64-pc-windows-msvc/release/OneGlass.exe"
-if [ ! -f "$WIN_EXE" ]; then
-  (
-    cd windows
-    export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/llvm/bin:$PATH"
-    RUSTFLAGS="-C target-feature=+crt-static" HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= CARGO_HTTP_CAINFO="${SSL_CERT_FILE:-}" \
-      cargo xwin build --xwin-sdk-version 10.0.22621 --target x86_64-pc-windows-msvc --release
-  )
-fi
+(
+  cd windows
+  export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/llvm/bin:$PATH"
+  HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= CARGO_HTTP_CAINFO="${SSL_CERT_FILE:-}" \
+    cargo xwin build --xwin-sdk-version 10.0.22621 --target x86_64-pc-windows-msvc --release
+)
 cp "$WIN_EXE" dist/OneGlass.exe
 rm -f dist/OneGlass-Windows-x64.zip
 (cd dist && zip -q -9 OneGlass-Windows-x64.zip OneGlass.exe)

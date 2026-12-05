@@ -19,7 +19,9 @@ use windows::{
     },
     Win32::Graphics::Dxgi::{IDXGIDevice, Common::DXGI_FORMAT_B8G8R8A8_UNORM, Common::DXGI_SAMPLE_DESC},
     Win32::Graphics::Gdi::{
-        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+        BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
+        GetDC, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, SRCCOPY,
     },
     Win32::System::WinRT::{
         Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
@@ -221,7 +223,12 @@ impl WgcMonitorCapturer {
             .spawn(move || {
                 #[cfg(windows)]
                 {
-                    let _ = wgc_capture_loop(&monitor_id, target_fps, &run_flag, &mut on_bgra_frame);
+                    if wgc_capture_loop(&monitor_id, target_fps, &run_flag, &mut on_bgra_frame)
+                        .is_err()
+                        && run_flag.load(Ordering::Relaxed)
+                    {
+                        gdi_capture_loop(&monitor_id, target_fps, &run_flag, &mut on_bgra_frame);
+                    }
                 }
                 #[cfg(not(windows))]
                 {
@@ -310,12 +317,20 @@ where
         let mut staging_w: u32 = 0;
         let mut staging_h: u32 = 0;
         let mut has_copied = false;
+        let start_inst = Instant::now();
         let mut last_emit = Instant::now() - Duration::from_secs(1);
 
         let interval = Duration::from_micros((1_000_000 / fps.max(1)) as u64);
         let mut next_tick = Instant::now();
 
         while running.load(Ordering::Relaxed) {
+            if !has_copied && start_inst.elapsed() >= Duration::from_millis(650) {
+                let _ = session.Close();
+                let _ = pool.Close();
+                return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                    0x8000_4005u32 as i32,
+                )));
+            }
             let mut emitted_this_tick = false;
             if let Ok(frame) = pool.TryGetNextFrame() {
                 if let Ok(surface) = frame.Surface() {
@@ -411,4 +426,94 @@ where
         let _ = pool.Close();
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn gdi_capture_loop<F>(
+    monitor_id: &str,
+    fps: u32,
+    running: &AtomicBool,
+    on_frame: &mut F,
+) where
+    F: FnMut(&[u8], usize, u32, u32, &'static str),
+{
+    unsafe {
+        let Some((_hmon, rect)) = resolve_monitor_handle(monitor_id) else {
+            return;
+        };
+        let w = ((rect.right - rect.left).max(640) as u32) & !1;
+        let h = ((rect.bottom - rect.top).max(480) as u32) & !1;
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return;
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.is_invalid() {
+            let _ = ReleaseDC(None, screen_dc);
+            return;
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32), // top-down BGRA
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let Ok(dib) = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) else {
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            return;
+        };
+        if dib.is_invalid() || bits_ptr.is_null() {
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            return;
+        }
+
+        let old_obj = SelectObject(mem_dc, dib);
+        let stride = (w as usize) * 4;
+        let byte_len = stride * (h as usize);
+        let interval = Duration::from_micros((1_000_000 / fps.clamp(15, 60)) as u64);
+        let mut next_tick = Instant::now();
+
+        while running.load(Ordering::Relaxed) {
+            if BitBlt(
+                mem_dc,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                screen_dc,
+                rect.left,
+                rect.top,
+                SRCCOPY,
+            )
+            .is_ok()
+            {
+                let slice = std::slice::from_raw_parts(bits_ptr as *const u8, byte_len);
+                let cur = inspect_cursor_shape();
+                on_frame(slice, stride, w, h, cur);
+            }
+
+            next_tick += interval;
+            let now = Instant::now();
+            if next_tick > now {
+                thread::sleep(next_tick - now);
+            } else {
+                next_tick = now;
+            }
+        }
+
+        let _ = SelectObject(mem_dc, old_obj);
+        let _ = DeleteObject(dib);
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(None, screen_dc);
+    }
 }

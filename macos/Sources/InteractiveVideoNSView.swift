@@ -370,6 +370,12 @@ struct StageOverlayRootView: View {
                             toIP: peer.ip,
                             toPort: peer.mediaPort
                         )
+                        app.controlServer.connection(for: ownerId)?.sendPointerMove(
+                            sessionHash: app.activeStageSessionHash,
+                            isVirtual: true,
+                            nx: nx,
+                            ny: ny
+                        )
                     }
                 },
                 onPointerButton: { nx, ny, btn, isDown, clicks in

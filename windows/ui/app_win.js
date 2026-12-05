@@ -117,29 +117,55 @@
   }
 
   // =========================================================================
-  // WebCodecs Hardware Annex-B H.264 Stream Renderer
+  // WebCodecs Hardware + Software Fallback avcC H.264 Stream Renderer
   // =========================================================================
-  function extractAvcCodecFromAnnexB(bytes) {
-    const len = bytes.length;
-    for (let i = 0; i + 7 < len; i++) {
-      let scLen = 0;
-      if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1) {
-        scLen = 3;
-      } else if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 0 && bytes[i + 3] === 1) {
-        scLen = 4;
-      }
-      if (scLen > 0) {
-        const nalPos = i + scLen;
-        if (nalPos + 3 < len && (bytes[nalPos] & 0x1f) === 7) {
-          const p = bytes[nalPos + 1].toString(16).padStart(2, '0');
-          const c = bytes[nalPos + 2].toString(16).padStart(2, '0');
-          const l = bytes[nalPos + 3].toString(16).padStart(2, '0');
-          return 'avc1.' + p + c + l;
+  function splitAnnexBNalus(bytes) {
+    const starts = [];
+    const n = bytes.length;
+    let i = 0;
+    while (i + 3 < n) {
+      if (bytes[i] === 0 && bytes[i + 1] === 0) {
+        if (bytes[i + 2] === 1) {
+          starts.push([i, 3]);
+          i += 3;
+          continue;
         }
-        i += scLen;
+        if (i + 3 < n && bytes[i + 2] === 0 && bytes[i + 3] === 1) {
+          starts.push([i, 4]);
+          i += 4;
+          continue;
+        }
+      }
+      i += 1;
+    }
+    const nalus = [];
+    for (let k = 0; k < starts.length; k++) {
+      const pStart = starts[k][0] + starts[k][1];
+      const pEnd = k + 1 < starts.length ? starts[k + 1][0] : n;
+      if (pEnd > pStart) {
+        nalus.push(bytes.subarray(pStart, pEnd));
       }
     }
-    return 'avc1.42e028';
+    return nalus;
+  }
+
+  function buildAvcCDescription(sps, pps) {
+    const out = new Uint8Array(11 + sps.length + pps.length);
+    out[0] = 1;
+    out[1] = sps[1];
+    out[2] = sps[2];
+    out[3] = sps[3];
+    out[4] = 0xff;
+    out[5] = 0xe1;
+    out[6] = (sps.length >> 8) & 0xff;
+    out[7] = sps.length & 0xff;
+    out.set(sps, 8);
+    let o = 8 + sps.length;
+    out[o++] = 1;
+    out[o++] = (pps.length >> 8) & 0xff;
+    out[o++] = pps.length & 0xff;
+    out.set(pps, o);
+    return out;
   }
 
   function startRemoteVideoStream() {
@@ -151,12 +177,20 @@
     remoteStreamAbort = ac;
 
     let decoder = null;
-    let activeCodec = '';
+    let activeSig = '';
+    let lastSps = null;
+    let lastPps = null;
+    let useSoftware = false;
     let hasKey = false;
     let tsCounter = 0;
 
-    function ensureDecoder(codecStr) {
-      if (decoder && decoder.state !== 'closed' && activeCodec === codecStr) {
+    function configureAvcCDecoder(sps, pps) {
+      const p = sps[1].toString(16).padStart(2, '0');
+      const c = sps[2].toString(16).padStart(2, '0');
+      const l = sps[3].toString(16).padStart(2, '0');
+      const codecStr = 'avc1.' + p + c + l;
+      const sig = codecStr + ':' + sps.length + ':' + pps.length + ':' + (useSoftware ? 'sw' : 'hw');
+      if (decoder && decoder.state === 'configured' && activeSig === sig) {
         return true;
       }
       try {
@@ -165,6 +199,7 @@
         }
       } catch (_) {}
 
+      const avcC = buildAvcCDescription(sps, pps);
       decoder = new VideoDecoder({
         output: function (frame) {
           try {
@@ -180,19 +215,23 @@
           }
         },
         error: function () {
-          activeCodec = '';
+          useSoftware = !useSoftware;
+          activeSig = '';
           hasKey = false;
+          rpc('request_idr');
         }
       });
 
-      const candidates = [codecStr, 'avc1.4d0033', 'avc1.42e028', 'avc1.640033'];
-      for (let i = 0; i < candidates.length; i++) {
+      const codecs = [codecStr, 'avc1.42e02a', 'avc1.4d0033', 'avc1.640033'];
+      for (let i = 0; i < codecs.length; i++) {
         try {
           decoder.configure({
-            codec: candidates[i],
-            optimizeForLatency: true
+            codec: codecs[i],
+            description: avcC,
+            optimizeForLatency: true,
+            hardwareAcceleration: useSoftware ? 'prefer-software' : 'no-preference'
           });
-          activeCodec = codecStr;
+          activeSig = sig;
           hasKey = false;
           return true;
         } catch (_) {}
@@ -205,7 +244,7 @@
         try {
           const resp = await fetch('/ui-stream/remote', { signal: ac.signal, cache: 'no-store' });
           if (!resp.ok || !resp.body) {
-            await new Promise((r) => setTimeout(r, 300));
+            await new Promise((r) => setTimeout(r, 250));
             continue;
           }
           const reader = resp.body.getReader();
@@ -230,7 +269,7 @@
                   (acc[offset + 2] << 16) |
                   (acc[offset + 3] << 24)) >>>
                 0;
-              const isKey = acc[offset + 4] === 1;
+              const isKeyFlag = acc[offset + 4] === 1;
               if (fLen === 0) {
                 offset += 5;
                 continue;
@@ -238,14 +277,33 @@
               if (acc.length - offset < 5 + fLen) {
                 break;
               }
-              const nalData = acc.subarray(offset + 5, offset + 5 + fLen);
+              const nalBytes = acc.subarray(offset + 5, offset + 5 + fLen);
               offset += 5 + fLen;
 
-              if (isKey) {
-                const spsCodec = extractAvcCodecFromAnnexB(nalData);
-                if (!ensureDecoder(spsCodec)) continue;
+              const nalus = splitAnnexBNalus(nalBytes);
+              const slices = [];
+              let hasIdrSlice = false;
+              for (let k = 0; k < nalus.length; k++) {
+                const nalu = nalus[k];
+                const nt = nalu[0] & 0x1f;
+                if (nt === 7 && nalu.length >= 4) {
+                  lastSps = new Uint8Array(nalu);
+                } else if (nt === 8 && nalu.length >= 1) {
+                  lastPps = new Uint8Array(nalu);
+                } else if (nt === 1 || nt === 5) {
+                  if (nt === 5) hasIdrSlice = true;
+                  slices.push(nalu);
+                }
+              }
+
+              if (slices.length === 0) continue;
+              const isKey = isKeyFlag || hasIdrSlice;
+
+              if (isKey && lastSps && lastPps) {
+                if (!configureAvcCDecoder(lastSps, lastPps)) continue;
                 hasKey = true;
               } else if (!hasKey || !decoder || decoder.state !== 'configured') {
+                rpc('request_idr');
                 continue;
               }
 
@@ -253,16 +311,32 @@
                 continue;
               }
 
+              let totalAvcc = 0;
+              for (let k = 0; k < slices.length; k++) totalAvcc += 4 + slices[k].length;
+              const avccChunk = new Uint8Array(totalAvcc);
+              let pos = 0;
+              for (let k = 0; k < slices.length; k++) {
+                const sl = slices[k];
+                const L = sl.length;
+                avccChunk[pos] = (L >>> 24) & 0xff;
+                avccChunk[pos + 1] = (L >>> 16) & 0xff;
+                avccChunk[pos + 2] = (L >>> 8) & 0xff;
+                avccChunk[pos + 3] = L & 0xff;
+                avccChunk.set(sl, pos + 4);
+                pos += 4 + L;
+              }
+
               try {
                 decoder.decode(
                   new EncodedVideoChunk({
                     type: isKey ? 'key' : 'delta',
                     timestamp: (tsCounter += 16666),
-                    data: nalData
+                    data: avccChunk
                   })
                 );
               } catch (_) {
                 hasKey = false;
+                rpc('request_idr');
               }
             }
 
@@ -1090,11 +1164,11 @@
         } else if (act === 'host-pop') {
           rpc('pop_host_top', { monitorId: mid });
         } else if (act === 'join-extend') {
-          rpc('start_extend', { peerId: pid, monitorId: mid });
+          rpc('start_extend', { peerId: pid, monitorId: mid }).then(pollState);
         } else if (act === 'leave-extend') {
-          rpc('stop_extend');
+          rpc('stop_extend').then(pollState);
         } else if (act === 'remote-control') {
-          rpc('start_remote', { peerId: pid, monitorId: mid });
+          rpc('start_remote', { peerId: pid, monitorId: mid }).then(pollState);
         }
         return;
       }

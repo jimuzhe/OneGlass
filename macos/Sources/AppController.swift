@@ -102,10 +102,12 @@ final class AppController: ObservableObject {
 
     var outboundExtendSessionHash: UInt32 = 0
     var outboundExtendDest: (ip: String, port: UInt16)? = nil
+    var outboundExtendConn: PeerControlConnection? = nil
 
     var inboundRemoteSessionId: String? = nil
     var inboundRemoteSessionHash: UInt32 = 0
     var inboundRemoteDest: (ip: String, port: UInt16)? = nil
+    var inboundRemoteConn: PeerControlConnection? = nil
     var inboundRemoteMonitorId: UInt32 = 0
     var inboundAudioActive = false
 
@@ -188,6 +190,42 @@ final class AppController: ObservableObject {
         controlServer.onControlMessage = { [weak self] conn, msg in
             Task { @MainActor [weak self] in
                 self?.handleControlMessage(conn: conn, msg: msg)
+            }
+        }
+
+        controlServer.onBinaryMedia = { [weak self] pktType, flags, sHash, payload in
+            guard let self = self, sHash != 0 else { return }
+            if pktType == 0x01 {
+                if sHash == self.activeRemoteSessionHash {
+                    self.remoteRenderer.renderAnnexBFrame(payload)
+                    let n = payload.count
+                    Task { @MainActor [weak self] in
+                        self?.rxFramesAccum += 1
+                        self?.rxBytesAccum += n
+                    }
+                } else if sHash == self.activeStageSessionHash {
+                    self.stageRenderer.renderAnnexBFrame(payload)
+                }
+            } else if pktType == 0x02 && payload.count > 4 {
+                if sHash == self.activeRemoteSessionHash || sHash == self.activeStageSessionHash {
+                    let b0 = payload.startIndex
+                    let sr = (Int(payload[b0]) | (Int(payload[b0 + 1]) << 8)) * 100
+                    let fr = Int(payload[b0 + 2]) | (Int(payload[b0 + 3]) << 8)
+                    let pcm = payload.subdata(in: (b0 + 4)..<payload.endIndex)
+                    self.audioPlayer.enqueueStereoInt16(pcm, frames: fr, sampleRate: sr)
+                }
+            } else if pktType == 0x03 && payload.count >= 4 {
+                let b0 = payload.startIndex
+                let cx = UInt16(payload[b0]) | (UInt16(payload[b0 + 1]) << 8)
+                let cy = UInt16(payload[b0 + 2]) | (UInt16(payload[b0 + 3]) << 8)
+                let nx = Double(cx) / 65535.0
+                let ny = Double(cy) / 65535.0
+                let isVirt = (flags & 0x01) != 0
+                if sHash == self.outboundExtendSessionHash {
+                    OGInjectMouseMove(0, isVirt, nx, ny)
+                } else if sHash == self.inboundRemoteSessionHash {
+                    OGInjectMouseMove(self.inboundRemoteMonitorId, false, nx, ny)
+                }
             }
         }
 

@@ -338,10 +338,27 @@ def run_live_protocol_e2e(bin_path: Path) -> None:
         cli_b.send({"type": "extend_leave", "deviceId": "peer_mac_b", "monitorId": mon_id})
         st_a_resumed = cli_a.recv()
         assert st_a_resumed["type"] == "extend_state" and st_a_resumed["status"] == "active"
+
+        # Verify multiplexed [0x01, 0x4F] binary video frame + interleaved JSON over /control TCP!
+        sh_a = fnv1a_32("ext-session-a")
+        annex_b_test = (
+            b"\x00\x00\x00\x01\x67\x42\xe0\x2a\x8d\x68\x0f\x00\x44\xfc\xb8"
+            b"\x00\x00\x00\x01\x68\xce\x3c\x80"
+            b"\x00\x00\x00\x01\x65" + b"\x0a\x01\x7b\x55" * 4096
+        )
+        mux_hdr = struct.pack("<BBBBII", 0x01, 0x4F, 0x01, 0x01, sh_a, len(annex_b_test))
+        cli_a.sock.sendall(mux_hdr + annex_b_test)
+        # Immediately send a JSON message on the SAME socket after the binary video frame (containing 0x0A bytes!)
         cli_a.send({"type": "extend_leave", "deviceId": "peer_mac_a", "monitorId": mon_id})
+        time.sleep(0.15)
+        c_info2 = http.client.HTTPConnection("127.0.0.1", ctrl_port, timeout=4)
+        c_info2.request("GET", "/info")
+        stack_after = json.loads(c_info2.getresponse().read().decode())["monitorStacks"][mon_id]
+        c_info2.close()
+        assert len(stack_after) == 1, f"Expected stack restored to host only, got {stack_after}"
         cli_a.close()
         cli_b.close()
-        ok("3-device LIFO Display Ownership Stack (push -> park -> pop -> auto-resume) verified")
+        ok("3-device LIFO Display Ownership Stack + TCP multiplexed binary H.264 framing verified")
 
         # 5. Streaming File Upload + Collision Rename + List + Download SHA-256 Match
         payload = os.urandom(512 * 1024)

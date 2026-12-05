@@ -7,6 +7,9 @@ final class PeerControlConnection {
     var peerId: String?
     var authenticated: Bool = false
     private let writeLock = NSLock()
+    private let mediaQueue = DispatchQueue(label: "com.oneglass.ctrl.media", qos: .userInteractive)
+    private let qLock = NSLock()
+    private var queuedVideoCount: Int = 0
     private var closed = false
 
     init(fd: Int32, remoteIP: String) {
@@ -15,27 +18,123 @@ final class PeerControlConnection {
         var yes: Int32 = 1
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var sndBuf: Int32 = 1024 * 1024
+        var rcvBuf: Int32 = 2 * 1024 * 1024
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndBuf, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvBuf, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    private func writePacketLocked(_ data: Data) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        if closed { return }
+        _ = data.withUnsafeBytes { raw in
+            writeAll(fd: fd, ptr: raw.baseAddress, len: data.count)
+        }
     }
 
     func sendJSON(_ dict: [String: Any]) {
         guard !closed, let data = try? JSONSerialization.data(withJSONObject: dict) else { return }
         var line = data
         line.append(0x0A)
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        if closed { return }
-        _ = line.withUnsafeBytes { raw in
-            writeAll(fd: fd, ptr: raw.baseAddress, len: line.count)
+        writePacketLocked(line)
+    }
+
+    @discardableResult
+    func sendVideoFrame(sessionHash: UInt32, annexB: Data, isKeyframe: Bool) -> Bool {
+        guard !annexB.isEmpty, annexB.count <= 8_000_000 else { return true }
+        qLock.lock()
+        if closed || (queuedVideoCount >= 2 && !isKeyframe) || queuedVideoCount >= 4 {
+            qLock.unlock()
+            return false
+        }
+        queuedVideoCount += 1
+        qLock.unlock()
+
+        var pkt = Data(capacity: 12 + annexB.count)
+        var hdr: [UInt8] = [
+            0x01, 0x4F, 0x01, isKeyframe ? 0x01 : 0x00,
+            UInt8(sessionHash & 0xFF),
+            UInt8((sessionHash >> 8) & 0xFF),
+            UInt8((sessionHash >> 16) & 0xFF),
+            UInt8((sessionHash >> 24) & 0xFF),
+            UInt8(UInt32(annexB.count) & 0xFF),
+            UInt8((UInt32(annexB.count) >> 8) & 0xFF),
+            UInt8((UInt32(annexB.count) >> 16) & 0xFF),
+            UInt8((UInt32(annexB.count) >> 24) & 0xFF)
+        ]
+        pkt.append(&hdr, count: 12)
+        pkt.append(annexB)
+
+        mediaQueue.async { [weak self] in
+            guard let self = self else { return }
+            defer {
+                self.qLock.lock()
+                self.queuedVideoCount = max(0, self.queuedVideoCount - 1)
+                self.qLock.unlock()
+            }
+            self.writePacketLocked(pkt)
+        }
+        return true
+    }
+
+    func sendAudioPacket(sessionHash: UInt32, pcmPtr: UnsafePointer<Int16>, stereoFrames: Int, sampleRate: Int) {
+        guard !closed, stereoFrames > 0, stereoFrames <= 2048 else { return }
+        let pcmBytes = stereoFrames * 4
+        let payloadLen = UInt32(4 + pcmBytes)
+        let srDiv = UInt16(max(80, sampleRate / 100))
+        let frU16 = UInt16(stereoFrames)
+
+        var pkt = Data(capacity: 16 + pcmBytes)
+        var hdr: [UInt8] = [
+            0x01, 0x4F, 0x02, 0x02,
+            UInt8(sessionHash & 0xFF),
+            UInt8((sessionHash >> 8) & 0xFF),
+            UInt8((sessionHash >> 16) & 0xFF),
+            UInt8((sessionHash >> 24) & 0xFF),
+            UInt8(payloadLen & 0xFF),
+            UInt8((payloadLen >> 8) & 0xFF),
+            UInt8((payloadLen >> 16) & 0xFF),
+            UInt8((payloadLen >> 24) & 0xFF),
+            UInt8(srDiv & 0xFF),
+            UInt8((srDiv >> 8) & 0xFF),
+            UInt8(frU16 & 0xFF),
+            UInt8((frU16 >> 8) & 0xFF)
+        ]
+        pkt.append(&hdr, count: 16)
+        pkt.append(UnsafeRawPointer(pcmPtr).assumingMemoryBound(to: UInt8.self), count: pcmBytes)
+
+        mediaQueue.async { [weak self] in
+            self?.writePacketLocked(pkt)
         }
     }
 
+    func sendPointerMove(sessionHash: UInt32, isVirtual: Bool, nx: Double, ny: Double) {
+        guard !closed else { return }
+        let cx = UInt16(max(0.0, min(1.0, nx)) * 65535.0)
+        let cy = UInt16(max(0.0, min(1.0, ny)) * 65535.0)
+        let pkt: [UInt8] = [
+            0x01, 0x4F, 0x03, isVirtual ? 0x01 : 0x00,
+            UInt8(sessionHash & 0xFF),
+            UInt8((sessionHash >> 8) & 0xFF),
+            UInt8((sessionHash >> 16) & 0xFF),
+            UInt8((sessionHash >> 24) & 0xFF),
+            0x04, 0x00, 0x00, 0x00,
+            UInt8(cx & 0xFF),
+            UInt8((cx >> 8) & 0xFF),
+            UInt8(cy & 0xFF),
+            UInt8((cy >> 8) & 0xFF)
+        ]
+        writePacketLocked(Data(pkt))
+    }
+
     func closeSocket() {
+        qLock.lock()
+        closed = true
+        qLock.unlock()
         writeLock.lock()
-        if !closed {
-            closed = true
-            Darwin.shutdown(fd, SHUT_RDWR)
-            Darwin.close(fd)
-        }
+        Darwin.shutdown(fd, SHUT_RDWR)
+        Darwin.close(fd)
         writeLock.unlock()
     }
 }
@@ -65,6 +164,7 @@ final class ControlServer {
 
     var buildInfoDictionary: (() -> [String: Any])?
     var onControlMessage: ((PeerControlConnection, [String: Any]) -> Void)?
+    var onBinaryMedia: ((UInt8, UInt8, UInt32, Data) -> Void)?
     var onPeerDisconnected: ((String) -> Void)?
 
     init(configStore: ConfigStore, fileManager: FileTransferManager) {
@@ -448,15 +548,52 @@ final class ControlServer {
 
     private func readControlLines(conn: PeerControlConnection, initialBuffer: Data) {
         var buffer = initialBuffer
-        var chunk = [UInt8](repeating: 0, count: 8192)
+        var chunk = [UInt8](repeating: 0, count: 65536)
 
         while running {
-            while let nlIndex = buffer.firstIndex(of: 0x0A) {
-                let lineData = buffer.subdata(in: 0..<nlIndex)
-                buffer.removeSubrange(0...nlIndex)
-                if !lineData.isEmpty,
-                   let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] {
-                    onControlMessage?(conn, obj)
+            parseLoop: while !buffer.isEmpty {
+                let first = buffer[buffer.startIndex]
+                if first == 0x0A || first == 0x0D || first == 0x20 || first == 0x09 {
+                    buffer.removeFirst()
+                    continue
+                }
+                if first == 0x01 {
+                    if buffer.count < 2 { break parseLoop }
+                    let second = buffer[buffer.index(after: buffer.startIndex)]
+                    if second != 0x4F {
+                        buffer.removeFirst()
+                        continue
+                    }
+                    if buffer.count < 12 { break parseLoop }
+                    let base = buffer.startIndex
+                    let pktType = buffer[base + 2]
+                    let flags = buffer[base + 3]
+                    let sHash = UInt32(buffer[base + 4])
+                        | (UInt32(buffer[base + 5]) << 8)
+                        | (UInt32(buffer[base + 6]) << 16)
+                        | (UInt32(buffer[base + 7]) << 24)
+                    let pLen = UInt32(buffer[base + 8])
+                        | (UInt32(buffer[base + 9]) << 8)
+                        | (UInt32(buffer[base + 10]) << 16)
+                        | (UInt32(buffer[base + 11]) << 24)
+                    if pLen > 8_388_608 {
+                        buffer.removeAll()
+                        conn.closeSocket()
+                        break parseLoop
+                    }
+                    let totalLen = 12 + Int(pLen)
+                    if buffer.count < totalLen { break parseLoop }
+                    let payload = buffer.subdata(in: (base + 12)..<(base + totalLen))
+                    buffer.removeSubrange(base..<(base + totalLen))
+                    onBinaryMedia?(pktType, flags, sHash, payload)
+                } else {
+                    guard let nlIndex = buffer.firstIndex(of: 0x0A) else { break parseLoop }
+                    let lineData = buffer.subdata(in: buffer.startIndex..<nlIndex)
+                    buffer.removeSubrange(buffer.startIndex...nlIndex)
+                    if !lineData.isEmpty,
+                       let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] {
+                        onControlMessage?(conn, obj)
+                    }
                 }
             }
             let n = recv(conn.fd, &chunk, chunk.count, 0)

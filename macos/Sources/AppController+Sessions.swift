@@ -77,6 +77,7 @@ extension AppController {
         let sid = "extend:\(configStore.data.deviceId):\(Int64(Date().timeIntervalSince1970 * 1000))"
         outboundExtendSessionHash = fnv1aHash32(sid)
         outboundExtendDest = (ip: host.ip, port: host.mediaPort)
+        outboundExtendConn = conn
         mediaUDP.sendPunch(toIP: host.ip, toPort: host.mediaPort)
 
         conn.sendJSON([
@@ -172,8 +173,14 @@ extension AppController {
         let sHash = outboundExtendSessionHash
         outboundEncoder.configure(width: capW, height: capH, fps: safeFps, bitrateMbps: br)
         outboundEncoder.onEncodedAnnexB = { [weak self] annexB, isKey in
-            guard let self = self, let dst = self.outboundExtendDest else { return }
-            self.mediaUDP.sendVideoAnnexB(sessionHash: sHash, annexB: annexB, isKeyframe: isKey, toIP: dst.ip, toPort: dst.port)
+            guard let self = self else { return }
+            if let c = self.outboundExtendConn {
+                if !c.sendVideoFrame(sessionHash: sHash, annexB: annexB, isKeyframe: isKey) {
+                    self.outboundEncoder.requestKeyframe()
+                }
+            } else if let dst = self.outboundExtendDest {
+                self.mediaUDP.sendVideoAnnexB(sessionHash: sHash, annexB: annexB, isKeyframe: isKey, toIP: dst.ip, toPort: dst.port)
+            }
         }
         outboundCapture.onFrame = { [weak self] pix, pts in
             self?.outboundEncoder.encode(pixelBuffer: pix, pts: pts)
@@ -211,6 +218,7 @@ extension AppController {
         extendMonitorId = nil
         outboundExtendSessionHash = 0
         outboundExtendDest = nil
+        outboundExtendConn = nil
 
         await outboundCapture.stop()
         outboundEncoder.stop()
@@ -305,6 +313,7 @@ extension AppController {
     func sendRemotePointerMove(nx: Double, ny: Double) {
         guard let peer = remoteTarget, activeRemoteSessionHash != 0 else { return }
         mediaUDP.sendPointerMove(sessionHash: activeRemoteSessionHash, isVirtual: false, nx: nx, ny: ny, toIP: peer.ip, toPort: peer.mediaPort)
+        controlServer.connection(for: peer.deviceId)?.sendPointerMove(sessionHash: activeRemoteSessionHash, isVirtual: false, nx: nx, ny: ny)
     }
 
     func sendRemoteInputEvent(_ payload: [String: Any]) {
@@ -344,25 +353,33 @@ extension AppController {
         let muteLocal = wantExtendAudio ? true : configStore.data.remoteOptions.muteTargetSpeakers
         _ = OGStartSystemAudioTap(muteLocal) { [weak self] pcmPtr, frames, sampleRate in
             guard let self = self else { return }
-            if self.outboundExtendSessionHash != 0, let dst = self.outboundExtendDest {
-                self.mediaUDP.sendAudioStereoInt16(
-                    sessionHash: self.outboundExtendSessionHash,
-                    pcmPtr: pcmPtr,
-                    stereoFrames: Int(frames),
-                    sampleRate: Int(sampleRate),
-                    toIP: dst.ip,
-                    toPort: dst.port
-                )
+            if self.outboundExtendSessionHash != 0 {
+                if let c = self.outboundExtendConn {
+                    c.sendAudioPacket(sessionHash: self.outboundExtendSessionHash, pcmPtr: pcmPtr, stereoFrames: Int(frames), sampleRate: Int(sampleRate))
+                } else if let dst = self.outboundExtendDest {
+                    self.mediaUDP.sendAudioStereoInt16(
+                        sessionHash: self.outboundExtendSessionHash,
+                        pcmPtr: pcmPtr,
+                        stereoFrames: Int(frames),
+                        sampleRate: Int(sampleRate),
+                        toIP: dst.ip,
+                        toPort: dst.port
+                    )
+                }
             }
-            if self.inboundRemoteSessionHash != 0, let dst = self.inboundRemoteDest {
-                self.mediaUDP.sendAudioStereoInt16(
-                    sessionHash: self.inboundRemoteSessionHash,
-                    pcmPtr: pcmPtr,
-                    stereoFrames: Int(frames),
-                    sampleRate: Int(sampleRate),
-                    toIP: dst.ip,
-                    toPort: dst.port
-                )
+            if self.inboundRemoteSessionHash != 0 {
+                if let c = self.inboundRemoteConn {
+                    c.sendAudioPacket(sessionHash: self.inboundRemoteSessionHash, pcmPtr: pcmPtr, stereoFrames: Int(frames), sampleRate: Int(sampleRate))
+                } else if let dst = self.inboundRemoteDest {
+                    self.mediaUDP.sendAudioStereoInt16(
+                        sessionHash: self.inboundRemoteSessionHash,
+                        pcmPtr: pcmPtr,
+                        stereoFrames: Int(frames),
+                        sampleRate: Int(sampleRate),
+                        toIP: dst.ip,
+                        toPort: dst.port
+                    )
+                }
             }
         }
     }
@@ -501,6 +518,7 @@ extension AppController {
             let streamAud = (msg["streamAudio"] as? Bool) ?? true
             Task {
                 await startInboundRemoteSender(
+                    conn: conn,
                     remoteIP: conn.remoteIP,
                     mediaPort: mPort,
                     sessionId: sid,
@@ -593,7 +611,7 @@ extension AppController {
         }
     }
 
-    private func startInboundRemoteSender(remoteIP: String, mediaPort: UInt16, sessionId: String, monitorId: String, fps: Int, bitrateMbps: Int, streamAudio: Bool) async {
+    private func startInboundRemoteSender(conn: PeerControlConnection, remoteIP: String, mediaPort: UInt16, sessionId: String, monitorId: String, fps: Int, bitrateMbps: Int, streamAudio: Bool) async {
         await stopInboundRemoteSender()
         let chosen = monitors.first(where: { $0.id == monitorId }) ?? monitors.first
         let dispID = UInt32(chosen?.id ?? "0") ?? CGMainDisplayID()
@@ -607,6 +625,7 @@ extension AppController {
         inboundRemoteSessionId = sessionId
         inboundRemoteSessionHash = fnv1aHash32(sessionId)
         inboundRemoteDest = (ip: remoteIP, port: mediaPort)
+        inboundRemoteConn = conn
         inboundRemoteMonitorId = dispID
         inboundAudioActive = streamAudio
         mediaUDP.sendPunch(toIP: remoteIP, toPort: mediaPort)
@@ -614,8 +633,14 @@ extension AppController {
         let sHash = inboundRemoteSessionHash
         inboundRemoteEncoder.configure(width: w, height: h, fps: safeFps, bitrateMbps: bitrateMbps)
         inboundRemoteEncoder.onEncodedAnnexB = { [weak self] annexB, isKey in
-            guard let self = self, let dst = self.inboundRemoteDest else { return }
-            self.mediaUDP.sendVideoAnnexB(sessionHash: sHash, annexB: annexB, isKeyframe: isKey, toIP: dst.ip, toPort: dst.port)
+            guard let self = self else { return }
+            if let c = self.inboundRemoteConn {
+                if !c.sendVideoFrame(sessionHash: sHash, annexB: annexB, isKeyframe: isKey) {
+                    self.inboundRemoteEncoder.requestKeyframe()
+                }
+            } else if let dst = self.inboundRemoteDest {
+                self.mediaUDP.sendVideoAnnexB(sessionHash: sHash, annexB: annexB, isKeyframe: isKey, toIP: dst.ip, toPort: dst.port)
+            }
         }
         inboundRemoteCapture.onFrame = { [weak self] pix, pts in
             self?.inboundRemoteEncoder.encode(pixelBuffer: pix, pts: pts)
@@ -628,6 +653,7 @@ extension AppController {
         inboundRemoteSessionId = nil
         inboundRemoteSessionHash = 0
         inboundRemoteDest = nil
+        inboundRemoteConn = nil
         inboundAudioActive = false
         await inboundRemoteCapture.stop()
         inboundRemoteEncoder.stop()

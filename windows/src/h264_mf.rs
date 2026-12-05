@@ -8,7 +8,8 @@ use windows::{
         MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES,
         MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
         MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-        MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+        MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER,
+        MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
     },
     Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
 };
@@ -157,19 +158,34 @@ impl MfH264Encoder {
 
         #[cfg(windows)]
         {
-            let mft = self.mft.as_ref()?;
+            let mft = self.mft.as_ref()?.clone();
             let dur_100ns = (10_000_000 / self.fps.max(1)) as i64;
             let pts = self.pts_100ns;
             self.pts_100ns = self.pts_100ns.wrapping_add(dur_100ns);
             unsafe {
                 let sample = create_mf_sample_from_bytes(&self.nv12_buf, pts, dur_100ns).ok()?;
                 if mft.ProcessInput(0, &sample, 0).is_err() {
-                    return None;
+                    // Drain any pending STREAM_CHANGE or queued output, then retry ProcessInput once
+                    let mut dummy = Vec::new();
+                    drain_mft_outputs(
+                        &mft,
+                        (self.enc_w * self.enc_h) as usize,
+                        &mut self.sps_pps_header,
+                        &mut |bytes| dummy.extend_from_slice(bytes),
+                    );
+                    if mft.ProcessInput(0, &sample, 0).is_err() {
+                        return None;
+                    }
                 }
                 let mut raw_out = Vec::new();
-                drain_mft_outputs(mft, (self.enc_w * self.enc_h) as usize, &mut |bytes| {
-                    raw_out.extend_from_slice(bytes);
-                });
+                drain_mft_outputs(
+                    &mft,
+                    (self.enc_w * self.enc_h) as usize,
+                    &mut self.sps_pps_header,
+                    &mut |bytes| {
+                        raw_out.extend_from_slice(bytes);
+                    },
+                );
                 if raw_out.is_empty() {
                     return None;
                 }
@@ -443,6 +459,7 @@ unsafe fn try_create_encoder_mft(
     out_mt
         .SetUINT32(&MF_MT_MPEG2_PROFILE, 66)
         .map_err(|e| e.to_string())?; // Constrained Baseline (0 B-frames)
+    let _ = out_mt.SetUINT32(&MF_MT_MPEG2_LEVEL, 42); // Level 4.2 supports 1920x1080 @ 60fps
     out_mt
         .SetUINT64(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | (h as u64))
         .map_err(|e| e.to_string())?;
@@ -583,9 +600,10 @@ unsafe fn extract_sample_bytes(sample: &IMFSample) -> windows::core::Result<Vec<
 unsafe fn drain_mft_outputs<F: FnMut(&[u8])>(
     mft: &IMFTransform,
     fallback_size: usize,
+    seq_header_out: &mut Vec<u8>,
     on_chunk: &mut F,
 ) {
-    loop {
+    for _ in 0..8 {
         let Ok(info) = mft.GetOutputStreamInfo(0) else {
             break;
         };
@@ -620,7 +638,27 @@ unsafe fn drain_mft_outputs<F: FnMut(&[u8])>(
                     }
                 }
             }
-            Err(_) => break,
+            Err(err) => {
+                if err.code().0 == MF_E_TRANSFORM_STREAM_CHANGE_HR {
+                    // CMSH264EncoderMFT signals STREAM_CHANGE on first frame after generating SPS/PPS!
+                    if let Ok(new_mt) = mft.GetOutputAvailableType(0, 0) {
+                        let _ = mft.SetOutputType(0, &new_mt, 0);
+                        if let Ok(sz) = new_mt.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER) {
+                            if sz > 0 && sz < 4096 {
+                                let mut hdr = vec![0u8; sz as usize];
+                                if new_mt
+                                    .GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut hdr, None)
+                                    .is_ok()
+                                {
+                                    *seq_header_out = hdr;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                break;
+            }
         }
     }
 }

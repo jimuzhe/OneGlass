@@ -158,15 +158,28 @@ fn serve_h264_stream(stream: &mut TcpStream, hub: &Arc<HubEngine>, is_stage: boo
     let _ = stream.flush();
 
     let (tx, rx) = std::sync::mpsc::sync_channel::<(bool, Vec<u8>)>(20);
-    if is_stage {
+    let cached_idr = if is_stage {
         *hub.stage_h264_sub.lock().unwrap() = Some(tx);
         if let Some(ref owner) = *hub.stage_owner_peer.read().unwrap() {
             hub.send_to_peer(owner, &json!({"type": "request_idr"}));
         }
+        hub.stage_last_idr.lock().unwrap().clone()
     } else {
         *hub.remote_h264_sub.lock().unwrap() = Some(tx);
         if let Some(ref peer) = *hub.remote_target.read().unwrap() {
             hub.send_to_peer(&peer.device_id, &json!({"type": "request_idr"}));
+        }
+        hub.remote_last_idr.lock().unwrap().clone()
+    };
+
+    if let Some(idr) = cached_idr {
+        if !idr.is_empty() {
+            let mut frame_hdr = [0u8; 5];
+            frame_hdr[0..4].copy_from_slice(&(idr.len() as u32).to_le_bytes());
+            frame_hdr[4] = 1;
+            let _ = stream.write_all(&frame_hdr);
+            let _ = stream.write_all(&idr);
+            let _ = stream.flush();
         }
     }
 
@@ -667,6 +680,9 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             let s_hash = hub.remote_session_hash.load(Ordering::Relaxed);
             if s_hash != 0 {
                 if let Some(ref peer) = *hub.remote_target.read().unwrap() {
+                    if let Some(conn) = hub.connections.read().unwrap().get(&peer.device_id).cloned() {
+                        conn.send_pointer_move(s_hash, false, nx, ny);
+                    }
                     if let Ok(dest) = format!("{}:{}", peer.ip, peer.media_port).parse() {
                         if let Some(ref udp) = *hub.media_udp.read().unwrap() {
                             udp.send_pointer_move(s_hash, false, nx, ny, dest);
@@ -692,6 +708,9 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             let s_hash = hub.stage_session_hash.load(Ordering::Relaxed);
             if s_hash != 0 {
                 if let Some(ref owner) = *hub.stage_owner_peer.read().unwrap() {
+                    if let Some(conn) = hub.connections.read().unwrap().get(owner).cloned() {
+                        conn.send_pointer_move(s_hash, true, nx, ny);
+                    }
                     if let Some(peer) = hub.peers.read().unwrap().get(owner).cloned() {
                         if let Ok(dest) = format!("{}:{}", peer.ip, peer.media_port).parse() {
                             if let Some(ref udp) = *hub.media_udp.read().unwrap() {
@@ -700,6 +719,14 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                         }
                     }
                 }
+            }
+        }
+        "request_idr" => {
+            if let Some(ref peer) = *hub.remote_target.read().unwrap() {
+                hub.send_to_peer(&peer.device_id, &json!({"type": "request_idr"}));
+            }
+            if let Some(ref owner) = *hub.stage_owner_peer.read().unwrap() {
+                hub.send_to_peer(owner, &json!({"type": "request_idr"}));
             }
         }
         "stage_input" => {
