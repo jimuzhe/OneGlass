@@ -39,6 +39,7 @@
     remoteStats: null,
     remoteFitActual: false,
     remoteHideLocalCursor: false,
+    remotePointerActive: false,
     remoteCursorShape: 'default',
     remoteSwapCmdCtrl: true,
     remoteAudioMuted: false,
@@ -1306,13 +1307,25 @@
     }
   }
 
+  function releaseRemoteTargetCursor() {
+    if (state.remotePointerActive) {
+      state.remotePointerActive = false;
+      if (state.remoteReceiver) {
+        state.remoteReceiver.sendInput({ kind: 'set_cursor_suppressed', suppressed: false });
+      }
+    }
+  }
+
   function syncRemoteMenuBackdrop() {
     const open = isAnyRemoteMenuOpen();
     if (els.remoteMenuBackdrop) {
       els.remoteMenuBackdrop.classList.toggle('hidden', !open);
     }
-    if (open && els.remoteVideo) {
-      els.remoteVideo.classList.remove('cursor-hidden');
+    if (open) {
+      releaseRemoteTargetCursor();
+      if (els.remoteVideo) {
+        els.remoteVideo.classList.remove('cursor-hidden');
+      }
     }
   }
 
@@ -1545,10 +1558,12 @@
 
   async function closeRemoteControl() {
     if (state.remoteReceiver) {
+      state.remoteReceiver.sendInput({ kind: 'set_cursor_suppressed', suppressed: false });
       state.remoteReceiver.sendInput({ kind: 'reset_modifiers' });
       state.remoteReceiver.stop();
       state.remoteReceiver = null;
     }
+    state.remotePointerActive = false;
     if (state.remoteTarget && state.remoteSessionId) {
       await api.stopRemoteControl(state.remoteTarget.deviceId, state.remoteSessionId);
     }
@@ -1571,7 +1586,7 @@
     if (api.platform !== 'win32' || !api.setRemoteCursorSuppressed) return;
     let wantSuppress = false;
     for (const s of state.inboundRemoteSenders.values()) {
-      if (s._suppressLocalCursor !== false) {
+      if (Boolean(s._suppressLocalCursor)) {
         wantSuppress = true;
         break;
       }
@@ -1622,6 +1637,12 @@
           syncInboundRemoteCursorSuppression();
           return;
         }
+        if (msg && msg.kind === 'cursor_heartbeat') {
+          if (sender._suppressLocalCursor && api.pulseRemoteCursorKeepalive) {
+            api.pulseRemoteCursorKeepalive();
+          }
+          return;
+        }
         api.applyLocalInput({
           ...msg,
           displayId: mon.id,
@@ -1644,7 +1665,7 @@
 
     sender._wantsMacPcmAudio = api.platform === 'darwin' && Boolean(streamAudio);
     sender._muteLocalSpeakers = Boolean(muteTargetSpeakers);
-    sender._suppressLocalCursor = true;
+    sender._suppressLocalCursor = false;
     state.inboundRemoteSenders.set(sessionId, sender);
     try {
       await sender.start();
@@ -1665,9 +1686,25 @@
     const vid = els.remoteVideo;
     let lastClientX = null;
     let lastClientY = null;
+    let lastActiveMoveTs = 0;
+    let wakeAccumDist = 0;
     let lastSendTs = 0;
     let pendingCoords = null;
     let trailTimer = 0;
+
+    // Heartbeat pulses remote cursor suppression ONLY while pointer is actively inside <video> and window is focused
+    setInterval(() => {
+      if (
+        state.remoteReceiver &&
+        state.remotePointerActive &&
+        !state.remoteHideLocalCursor &&
+        !els.remoteViewerOverlay.classList.contains('hidden') &&
+        !isAnyRemoteMenuOpen() &&
+        document.hasFocus()
+      ) {
+        state.remoteReceiver.sendInput({ kind: 'cursor_heartbeat' });
+      }
+    }, 850);
 
     function flushPointerMove() {
       trailTimer = 0;
@@ -1681,6 +1718,7 @@
     vid.addEventListener('pointermove', (ev) => {
       if (!state.remoteReceiver || isAnyRemoteMenuOpen()) {
         vid.classList.remove('cursor-hidden');
+        releaseRemoteTargetCursor();
         return;
       }
       const c = computeNormalizedVideoCoords(ev, vid);
@@ -1689,15 +1727,33 @@
         'cursor-hidden',
         Boolean(state.remoteHideLocalCursor) && c.inside && !c.nearEdge && !inFsWakeZone
       );
-      if (!c.inside) return;
+      if (!c.inside) {
+        releaseRemoteTargetCursor();
+        return;
+      }
 
       if (lastClientX !== null && ev.clientX === lastClientX && ev.clientY === lastClientY) {
         return;
       }
+      const dx = lastClientX !== null ? ev.clientX - lastClientX : 0;
+      const dy = lastClientY !== null ? ev.clientY - lastClientY : 0;
       lastClientX = ev.clientX;
       lastClientY = ev.clientY;
 
+      // Ignore tiny < 3px desk vibration after > 900ms idle so physical mouse on controlled PC is never interrupted
       const now = performance.now();
+      if (now - lastActiveMoveTs > 900) {
+        wakeAccumDist += Math.hypot(dx, dy);
+        if (wakeAccumDist < 3) return;
+        wakeAccumDist = 0;
+      }
+      lastActiveMoveTs = now;
+
+      if (!state.remoteHideLocalCursor && !state.remotePointerActive) {
+        state.remotePointerActive = true;
+        state.remoteReceiver.sendInput({ kind: 'set_cursor_suppressed', suppressed: true });
+      }
+
       if (now - lastSendTs >= 4) {
         if (trailTimer) {
           clearTimeout(trailTimer);
@@ -1716,6 +1772,16 @@
 
     vid.addEventListener('pointerleave', () => {
       vid.classList.remove('cursor-hidden');
+      releaseRemoteTargetCursor();
+    });
+
+    window.addEventListener('blur', () => {
+      vid.classList.remove('cursor-hidden');
+      releaseRemoteTargetCursor();
+    });
+
+    window.addEventListener('beforeunload', () => {
+      releaseRemoteTargetCursor();
     });
 
     document.addEventListener('pointermove', (ev) => {
@@ -1826,6 +1892,7 @@
 
     if (isSettings || isOnboarding) {
       if (!els.remoteViewerOverlay.classList.contains('hidden')) {
+        releaseRemoteTargetCursor();
         els.remoteViewerOverlay.classList.add('hidden');
         els.remoteVideo.classList.remove('cursor-hidden');
       }
@@ -2452,10 +2519,11 @@
           els.remoteVideo.classList.remove('cursor-hidden');
           els.remoteVideo.style.cursor = state.remoteCursorShape || 'default';
         }
-        if (state.remoteReceiver) {
+        state.remotePointerActive = false;
+        if (!zeroLagOn && state.remoteReceiver) {
           state.remoteReceiver.sendInput({
             kind: 'set_cursor_suppressed',
-            suppressed: zeroLagOn
+            suppressed: false
           });
         }
         closeAllRemoteMenus();

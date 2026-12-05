@@ -172,16 +172,14 @@ class NativeBridge {
         this.proc.stdin.write(JSON.stringify({ action: 'set_cursor_hidden', hidden: want }) + '\n');
       } catch (_) {}
     }
+  }
 
-    if (want) {
-      this.cursorKeepaliveTimer = setInterval(() => {
-        if (!this.cursorSuppressed) return;
-        if (this.proc && this.proc.stdin.writable) {
-          try {
-            this.proc.stdin.write('{"action":"cursor_keepalive"}\n');
-          } catch (_) {}
-        }
-      }, 1000);
+  pulseRemoteCursorKeepalive() {
+    if (process.platform !== 'win32' || !this.cursorSuppressed) return;
+    if (this.proc && this.proc.stdin.writable) {
+      try {
+        this.proc.stdin.write('{"action":"cursor_keepalive"}\n');
+      } catch (_) {}
     }
   }
 

@@ -50,6 +50,36 @@ const stageWindows = new Map(); // String(monitorId) -> { win, ready, pendingMes
 let powerSaveId = null;
 let pendingDisplayCaptureSource = null;
 let pendingAudioLoopbackMode = 'none'; // 'none' | 'loopback' | 'loopbackWithMute'
+let activeOutboundRemote = null; // { targetPeerId, sessionId }
+let activeOutboundExtend = null; // { hostId, monitorId }
+
+function cleanupActiveOutboundSessions() {
+  if (activeOutboundRemote && lanHub) {
+    try {
+      lanHub.sendToPeer(activeOutboundRemote.targetPeerId, {
+        type: 'remote_stop',
+        sessionId: activeOutboundRemote.sessionId
+      });
+    } catch (_) {}
+    activeOutboundRemote = null;
+  }
+  if (activeOutboundExtend && lanHub) {
+    try {
+      lanHub.sendToPeer(activeOutboundExtend.hostId, {
+        type: 'extend_leave',
+        monitorId: activeOutboundExtend.monitorId,
+        deviceId: configStore ? configStore.data.deviceId : ''
+      });
+    } catch (_) {}
+    activeOutboundExtend = null;
+  }
+  if (process.platform === 'darwin' && nativeBridge) {
+    nativeBridge.destroyVirtualDisplay().catch(() => {});
+  }
+  if (process.platform === 'win32' && nativeBridge) {
+    nativeBridge.setRemoteCursorSuppressed(false);
+  }
+}
 
 function isDebugBuild() {
   return !app.isPackaged || process.env.ONEGLASS_DEBUG === '1';
@@ -186,6 +216,10 @@ function createMainWindow() {
   });
   mainWindow.on('leave-full-screen', () => {
     sendToMainRenderer('window:fullscreen-changed', { isFullScreen: false });
+  });
+
+  mainWindow.on('close', () => {
+    cleanupActiveOutboundSessions();
   });
 
   mainWindow.on('closed', () => {
@@ -575,6 +609,7 @@ function registerIpcHandlers() {
               resolve({ ok: false, error: msg.error });
             } else if (msg.type === 'extend_state' && msg.status === 'active') {
               cleanup();
+              activeOutboundExtend = { hostId, monitorId: msg.monitorId ?? monitorId ?? null };
               resolve({
                 ok: true,
                 monitorId: msg.monitorId,
@@ -705,6 +740,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('extend:leave-host', async (_, { hostId, monitorId }) => {
+    activeOutboundExtend = null;
     if (hostId) {
       lanHub.sendToPeer(hostId, {
         type: 'extend_leave',
@@ -746,6 +782,7 @@ function registerIpcHandlers() {
       return await new Promise((resolve) => {
         const timer = setTimeout(() => {
           ws.off('message', onMsg);
+          activeOutboundRemote = { targetPeerId, sessionId };
           resolve({ ok: true, pendingOffer: true });
         }, 900);
 
@@ -759,6 +796,7 @@ function registerIpcHandlers() {
             } else if (msg.type === 'webrtc_signal' && msg.sessionId === sessionId) {
               clearTimeout(timer);
               ws.off('message', onMsg);
+              activeOutboundRemote = { targetPeerId, sessionId };
               resolve({ ok: true });
             }
           } catch (_) {}
@@ -785,6 +823,9 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('remote:stop', async (_, { targetPeerId, sessionId }) => {
+    if (activeOutboundRemote && activeOutboundRemote.sessionId === sessionId) {
+      activeOutboundRemote = null;
+    }
     if (targetPeerId) {
       lanHub.sendToPeer(targetPeerId, { type: 'remote_stop', sessionId });
     }
@@ -911,6 +952,12 @@ function registerIpcHandlers() {
       nativeBridge.setRemoteCursorSuppressed(Boolean(suppressed));
     }
     return { ok: true };
+  });
+
+  ipcMain.on('cursor:pulse-keepalive', () => {
+    if (nativeBridge) {
+      nativeBridge.pulseRemoteCursorKeepalive();
+    }
   });
 
   ipcMain.handle('clipboard:write', (_, text) => {
@@ -1094,6 +1141,7 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', async () => {
+  cleanupActiveOutboundSessions();
   globalShortcut.unregisterAll();
   if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
     powerSaveBlocker.stop(powerSaveId);

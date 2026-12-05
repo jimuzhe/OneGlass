@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('lanHubAPI', {
 
   setRemoteCursorSuppressed: (suppressed) =>
     ipcRenderer.invoke('cursor:set-remote-suppressed', { suppressed }),
+  pulseRemoteCursorKeepalive: () => ipcRenderer.send('cursor:pulse-keepalive'),
   onLocalCursorShapeChanged: (fn) => subscribe('cursor:local-shape-changed', fn),
 
   sendWebRTCSignal: (payload) => ipcRenderer.send('webrtc:send-signal', payload),

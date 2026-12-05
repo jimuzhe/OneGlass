@@ -103,6 +103,7 @@ var (
 	procSetSystemCursor            = user32.NewProc("SetSystemCursor")
 	procSystemParametersInfoW      = user32.NewProc("SystemParametersInfoW")
 	procGetCursorInfo              = user32.NewProc("GetCursorInfo")
+	procGetCursorPos               = user32.NewProc("GetCursorPos")
 )
 
 type Command struct {
@@ -239,6 +240,26 @@ func releaseAllKeys() {
 	heldKeys = map[uint16]bool{}
 }
 
+func recordInjectedMouseState() {
+	var pt point
+	ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	now := time.Now()
+
+	cursorMu.Lock()
+	if ok != 0 {
+		lastInjectedPos = pt
+		hasInjectedPos = true
+	}
+	lastInjectedTs = now
+	lastKeepaliveTs = now
+	needSuppress := autoSuppressAllow && !cursorSuppressed
+	cursorMu.Unlock()
+
+	if needSuppress {
+		suppressSystemCursors()
+	}
+}
+
 func handleInjectInput(cmd *Command) {
 	switch cmd.Kind {
 	case "mousemove":
@@ -249,6 +270,7 @@ func handleInjectInput(cmd *Command) {
 			Dy:      ay,
 			DwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
 		})
+		recordInjectedMouseState()
 	case "mousedown", "mouseup":
 		isDown := cmd.Kind == "mousedown"
 		ax, ay := computeAbsoluteCoords(cmd)
@@ -279,6 +301,7 @@ func handleInjectInput(cmd *Command) {
 			Dy:      ay,
 			DwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | btnFlag,
 		})
+		recordInjectedMouseState()
 	case "wheel":
 		if cmd.DY != 0 {
 			// Browser deltaY > 0 means scroll down -> Win32 negative wheel delta
@@ -361,12 +384,16 @@ var systemCursorDefs = []struct {
 }
 
 var (
-	stdoutMu         sync.Mutex
-	cursorMu         sync.Mutex
-	cursorSuppressed bool
-	lastKeepaliveTs  time.Time
-	handleToCss      = map[uintptr]string{}
-	lastEmittedCss   = "default"
+	stdoutMu          sync.Mutex
+	cursorMu          sync.Mutex
+	cursorSuppressed  bool
+	autoSuppressAllow bool
+	lastKeepaliveTs   time.Time
+	lastInjectedTs    time.Time
+	lastInjectedPos   point
+	hasInjectedPos    bool
+	handleToCss       = map[uintptr]string{}
+	lastEmittedCss    = "default"
 )
 
 func writeJSON(v any) {
@@ -426,6 +453,11 @@ func suppressSystemCursors() {
 
 	if anyApplied {
 		cursorSuppressed = true
+		var pt point
+		if ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); ok != 0 {
+			lastInjectedPos = pt
+			hasInjectedPos = true
+		}
 		refreshStockCursorHandlesLocked()
 	}
 }
@@ -434,6 +466,7 @@ func restoreSystemCursors() {
 	cursorMu.Lock()
 	wasSuppressed := cursorSuppressed
 	cursorSuppressed = false
+	hasInjectedPos = false
 	lastEmittedCss = "default"
 	cursorMu.Unlock()
 
@@ -444,12 +477,12 @@ func restoreSystemCursors() {
 
 func startCursorMonitorLoop() {
 	go func() {
-		shapeTicker := time.NewTicker(45 * time.Millisecond)
+		shapeTicker := time.NewTicker(25 * time.Millisecond)
 		defer shapeTicker.Stop()
 		for range shapeTicker.C {
 			cursorMu.Lock()
 			active := cursorSuppressed
-			expired := active && time.Since(lastKeepaliveTs) > 2800*time.Millisecond
+			expired := active && time.Since(lastKeepaliveTs) > 2200*time.Millisecond
 			cursorMu.Unlock()
 
 			if !active {
@@ -468,7 +501,29 @@ func startCursorMonitorLoop() {
 				continue
 			}
 
+			// Detect local physical mouse movement on the controlled PC:
+			// If OS cursor moved >= 4px without a recent SendInput injection, immediately restore visible system cursor!
 			cursorMu.Lock()
+			physMoved := false
+			if hasInjectedPos && time.Since(lastInjectedTs) > 35*time.Millisecond {
+				dx := ci.PtScreenPos.X - lastInjectedPos.X
+				if dx < 0 {
+					dx = -dx
+				}
+				dy := ci.PtScreenPos.Y - lastInjectedPos.Y
+				if dy < 0 {
+					dy = -dy
+				}
+				if dx >= 4 || dy >= 4 {
+					physMoved = true
+				}
+			}
+			if physMoved {
+				cursorMu.Unlock()
+				restoreSystemCursors()
+				continue
+			}
+
 			css, found := handleToCss[ci.HCursor]
 			if !found {
 				css = "default"
@@ -533,9 +588,13 @@ func main() {
 			handleInjectInput(&cmd)
 		case "set_cursor_hidden":
 			wantHide := cmd.Hidden != nil && *cmd.Hidden
+			cursorMu.Lock()
+			autoSuppressAllow = wantHide
 			if wantHide {
-				suppressSystemCursors()
-			} else {
+				lastKeepaliveTs = time.Now()
+			}
+			cursorMu.Unlock()
+			if !wantHide {
 				restoreSystemCursors()
 			}
 			if cmd.ID != nil {
@@ -543,7 +602,7 @@ func main() {
 			}
 		case "cursor_keepalive":
 			cursorMu.Lock()
-			if cursorSuppressed {
+			if cursorSuppressed || autoSuppressAllow {
 				lastKeepaliveTs = time.Now()
 			}
 			cursorMu.Unlock()
