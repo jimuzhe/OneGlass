@@ -125,7 +125,7 @@ if [ ! -f "$WIN_EXE" ]; then
   (
     cd windows
     export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/llvm/bin:$PATH"
-    HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= CARGO_HTTP_CAINFO="${SSL_CERT_FILE:-}" \
+    RUSTFLAGS="-C target-feature=+crt-static" HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= CARGO_HTTP_CAINFO="${SSL_CERT_FILE:-}" \
       cargo xwin build --xwin-sdk-version 10.0.22621 --target x86_64-pc-windows-msvc --release
   )
 fi

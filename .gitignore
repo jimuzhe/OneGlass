@@ -2,6 +2,7 @@ dist/
 macos/.build/
 macos/build/
 windows/target/
+windows/lib/
 .DS_Store
 .icon-designer/
 *.log

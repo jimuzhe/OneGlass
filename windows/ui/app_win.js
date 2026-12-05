@@ -1,0 +1,1527 @@
+(function () {
+  'use strict';
+
+  let localesBundle = null;
+  let lastAppliedLocale = '';
+  let lastToastShown = '';
+  let lastPendingPinPeerId = '';
+  let remoteStreamAbort = null;
+  let fsHoverTimer = null;
+  let pendingMove = null;
+  let moveRafPending = false;
+  let dropDragDepth = 0;
+
+  const ui = {
+    activePage: 'stage',
+    selectedHostId: null,
+    selectedMonitorByHost: {},
+    remoteFitActual: false,
+    remoteHideLocalCursor: false,
+    remoteFileRoot: 'downloads',
+    remoteFileSubPath: '',
+    pinSubmitting: false,
+    server: null
+  };
+
+  function rpc(action, extra) {
+    const payload = Object.assign({ action: action }, extra || {});
+    return fetch('/ui-api', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+      .then((r) => r.json())
+      .catch(() => ({ ok: false }));
+  }
+
+  function currentLocale() {
+    return (ui.server && ui.server.locale) || 'en';
+  }
+
+  function t(key, vars) {
+    const loc = currentLocale();
+    const strings = (localesBundle && (localesBundle.locales || localesBundle.strings)) || {};
+    const table = strings[loc] || strings.en || {};
+    const fallback = strings.en || {};
+    let raw = table[key] !== undefined ? table[key] : fallback[key] !== undefined ? fallback[key] : key;
+    if (vars && typeof raw === 'string') {
+      Object.keys(vars).forEach((k) => {
+        raw = raw.split('{' + k + '}').join(String(vars[k]));
+      });
+    }
+    return raw;
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function applyDomI18n(root) {
+    const scope = root || document;
+    scope.querySelectorAll('[data-i18n]').forEach((el) => {
+      el.textContent = t(el.getAttribute('data-i18n'));
+    });
+    scope.querySelectorAll('[data-i18n-title]').forEach((el) => {
+      el.setAttribute('title', t(el.getAttribute('data-i18n-title')));
+    });
+    scope.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder')));
+    });
+    scope.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+      el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria')));
+    });
+  }
+
+  function showLocalToast(msg) {
+    if (!msg) return;
+    const wrap = document.getElementById('toastContainer');
+    if (!wrap) return;
+    const item = document.createElement('div');
+    item.className = 'apple-toast';
+    item.textContent = msg;
+    wrap.appendChild(item);
+    setTimeout(() => {
+      item.remove();
+    }, 2400);
+  }
+
+  function isProUnlocked() {
+    return Boolean(ui.server && ui.server.license && ui.server.license.unlocked);
+  }
+
+  function openBuyoutSheet() {
+    const modal = document.getElementById('proBuyoutModal');
+    if (modal) modal.classList.remove('hidden');
+  }
+
+  function closeBuyoutSheet() {
+    const modal = document.getElementById('proBuyoutModal');
+    if (modal) modal.classList.add('hidden');
+  }
+
+  function switchPageView(page) {
+    ui.activePage = page;
+    const isSettings = page === 'settings';
+    document.getElementById('stagePageView').classList.toggle('hidden', isSettings);
+    document.getElementById('settingsPageView').classList.toggle('hidden', !isSettings);
+    document.getElementById('onboardingPageView').classList.add('hidden');
+
+    document.getElementById('backFromSettingsBtn').classList.toggle('hidden', !isSettings);
+    document.getElementById('topbarPageTitle').classList.toggle('hidden', !isSettings);
+    document.getElementById('openSettingsBtn').classList.toggle('hidden', isSettings);
+    renderAll();
+  }
+
+  // =========================================================================
+  // WebCodecs Hardware Annex-B H.264 Stream Renderer
+  // =========================================================================
+  function extractAvcCodecFromAnnexB(bytes) {
+    const len = bytes.length;
+    for (let i = 0; i + 7 < len; i++) {
+      let scLen = 0;
+      if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1) {
+        scLen = 3;
+      } else if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 0 && bytes[i + 3] === 1) {
+        scLen = 4;
+      }
+      if (scLen > 0) {
+        const nalPos = i + scLen;
+        if (nalPos + 3 < len && (bytes[nalPos] & 0x1f) === 7) {
+          const p = bytes[nalPos + 1].toString(16).padStart(2, '0');
+          const c = bytes[nalPos + 2].toString(16).padStart(2, '0');
+          const l = bytes[nalPos + 3].toString(16).padStart(2, '0');
+          return 'avc1.' + p + c + l;
+        }
+        i += scLen;
+      }
+    }
+    return 'avc1.42e028';
+  }
+
+  function startRemoteVideoStream() {
+    stopRemoteVideoStream();
+    const canvas = document.getElementById('remoteVideo');
+    if (!canvas || typeof VideoDecoder === 'undefined') return;
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    const ac = new AbortController();
+    remoteStreamAbort = ac;
+
+    let decoder = null;
+    let activeCodec = '';
+    let hasKey = false;
+    let tsCounter = 0;
+
+    function ensureDecoder(codecStr) {
+      if (decoder && decoder.state !== 'closed' && activeCodec === codecStr) {
+        return true;
+      }
+      try {
+        if (decoder && decoder.state !== 'closed') {
+          decoder.close();
+        }
+      } catch (_) {}
+
+      decoder = new VideoDecoder({
+        output: function (frame) {
+          try {
+            const fw = frame.displayWidth || frame.codedWidth || 1920;
+            const fh = frame.displayHeight || frame.codedHeight || 1080;
+            if (canvas.width !== fw || canvas.height !== fh) {
+              canvas.width = fw;
+              canvas.height = fh;
+            }
+            ctx.drawImage(frame, 0, 0, fw, fh);
+          } finally {
+            frame.close();
+          }
+        },
+        error: function () {
+          activeCodec = '';
+          hasKey = false;
+        }
+      });
+
+      const candidates = [codecStr, 'avc1.4d0033', 'avc1.42e028', 'avc1.640033'];
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          decoder.configure({
+            codec: candidates[i],
+            optimizeForLatency: true
+          });
+          activeCodec = codecStr;
+          hasKey = false;
+          return true;
+        } catch (_) {}
+      }
+      return false;
+    }
+
+    (async function pump() {
+      while (!ac.signal.aborted) {
+        try {
+          const resp = await fetch('/ui-stream/remote', { signal: ac.signal, cache: 'no-store' });
+          if (!resp.ok || !resp.body) {
+            await new Promise((r) => setTimeout(r, 300));
+            continue;
+          }
+          const reader = resp.body.getReader();
+          let acc = new Uint8Array(0);
+
+          while (!ac.signal.aborted) {
+            const step = await reader.read();
+            if (step.done) break;
+            const incoming = step.value;
+            if (!incoming || incoming.length === 0) continue;
+
+            const merged = new Uint8Array(acc.length + incoming.length);
+            merged.set(acc, 0);
+            merged.set(incoming, acc.length);
+            acc = merged;
+
+            let offset = 0;
+            while (acc.length - offset >= 5) {
+              const fLen =
+                (acc[offset] |
+                  (acc[offset + 1] << 8) |
+                  (acc[offset + 2] << 16) |
+                  (acc[offset + 3] << 24)) >>>
+                0;
+              const isKey = acc[offset + 4] === 1;
+              if (fLen === 0) {
+                offset += 5;
+                continue;
+              }
+              if (acc.length - offset < 5 + fLen) {
+                break;
+              }
+              const nalData = acc.subarray(offset + 5, offset + 5 + fLen);
+              offset += 5 + fLen;
+
+              if (isKey) {
+                const spsCodec = extractAvcCodecFromAnnexB(nalData);
+                if (!ensureDecoder(spsCodec)) continue;
+                hasKey = true;
+              } else if (!hasKey || !decoder || decoder.state !== 'configured') {
+                continue;
+              }
+
+              if (decoder.decodeQueueSize > 4 && !isKey) {
+                continue;
+              }
+
+              try {
+                decoder.decode(
+                  new EncodedVideoChunk({
+                    type: isKey ? 'key' : 'delta',
+                    timestamp: (tsCounter += 16666),
+                    data: nalData
+                  })
+                );
+              } catch (_) {
+                hasKey = false;
+              }
+            }
+
+            if (offset > 0) {
+              acc = acc.slice(offset);
+            }
+          }
+        } catch (_) {
+          if (ac.signal.aborted) break;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      try {
+        if (decoder && decoder.state !== 'closed') decoder.close();
+      } catch (_) {}
+    })();
+  }
+
+  function stopRemoteVideoStream() {
+    if (remoteStreamAbort) {
+      remoteStreamAbort.abort();
+      remoteStreamAbort = null;
+    }
+  }
+
+  function computeCanvasNormalizedCoords(ev, canvas, fitActual) {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) return { nx: 0.5, ny: 0.5 };
+    const vw = canvas.width || 1920;
+    const vh = canvas.height || 1080;
+    let scale = Math.min(rect.width / vw, rect.height / vh);
+    if (fitActual) {
+      scale = Math.min(1, scale);
+    }
+    const drawW = Math.max(1, vw * scale);
+    const drawH = Math.max(1, vh * scale);
+    const offX = rect.left + (rect.width - drawW) * 0.5;
+    const offY = rect.top + (rect.height - drawH) * 0.5;
+    const nx = Math.min(1, Math.max(0, (ev.clientX - offX) / drawW));
+    const ny = Math.min(1, Math.max(0, (ev.clientY - offY) / drawH));
+    return { nx: nx, ny: ny };
+  }
+
+  // =========================================================================
+  // Stage & Settings Rendering (100% Matched to Original Apple Glass UI)
+  // =========================================================================
+  function getAvailableDisplayHosts() {
+    const s = ui.server;
+    if (!s) return [];
+    const list = [];
+    if (s.config.isDisplayHost) {
+      list.push({ id: s.config.deviceId, kind: 'self' });
+    }
+    (s.peers || []).forEach((p) => {
+      if (p.isDisplayHost) {
+        list.push({ id: p.deviceId, kind: 'peer', peer: p });
+      }
+    });
+    return list;
+  }
+
+  function sortMonitorsExternalFirst(monitors) {
+    return (monitors || []).slice().sort((a, b) => (a.internal ? 1 : 0) - (b.internal ? 1 : 0));
+  }
+
+  function shortMonitorTitle(mon, idx, total) {
+    if (mon.internal) return t('builtInScreen') + ' \u00b7 ' + mon.width + '\u00d7' + mon.height;
+    if (total <= 1) return mon.width + ' \u00d7 ' + mon.height;
+    return t('monitorItem', { n: idx + 1 }) + ' \u00b7 ' + mon.width + '\u00d7' + mon.height;
+  }
+
+  function getSelectedMonitorForHost(hostId, rawMonitors) {
+    const ordered = sortMonitorsExternalFirst(rawMonitors);
+    if (ordered.length === 0) {
+      return { ordered: [], chosen: { id: '1', width: 1920, height: 1080, internal: false } };
+    }
+    const saved = ui.selectedMonitorByHost[hostId];
+    let chosen = ordered.find((m) => String(m.id) === String(saved));
+    if (!chosen) {
+      chosen = ordered[0];
+      ui.selectedMonitorByHost[hostId] = chosen.id;
+    }
+    return { ordered: ordered, chosen: chosen };
+  }
+
+  function formatQueueChain(stack) {
+    if (!stack || stack.length < 2) return '';
+    const top = stack[stack.length - 1];
+    const rest = stack
+      .slice(0, -1)
+      .map((m) => m.deviceName)
+      .reverse()
+      .join(' \u2192 ');
+    return t('queueChain', { top: top.deviceName, rest: rest });
+  }
+
+  function renderMonitorSelectorBar(hostId, orderedMonitors, chosenMonitorId, stacksMap) {
+    const bar = document.getElementById('stageMonitorTabs');
+    if (!bar) return;
+    if (!orderedMonitors || orderedMonitors.length <= 1) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.classList.remove('hidden');
+    bar.innerHTML = orderedMonitors
+      .map((m, idx) => {
+        const mStack = (stacksMap && stacksMap[String(m.id)]) || [];
+        const top = mStack[mStack.length - 1];
+        const isBusy = top && top.role === 'extend';
+        const activeCls = String(m.id) === String(chosenMonitorId) ? 'active' : '';
+        return (
+          '<button class="monitor-seg-pill ' +
+          activeCls +
+          '" data-select-monitor="' +
+          escapeHtml(m.id) +
+          '" data-host-id="' +
+          escapeHtml(hostId) +
+          '">' +
+          (isBusy ? '<span class="seg-live-dot"></span>' : '') +
+          '<span>' +
+          escapeHtml(shortMonitorTitle(m, idx, orderedMonitors.length)) +
+          '</span></button>'
+        );
+      })
+      .join('');
+  }
+
+  function syncModeAndProSelects() {
+    const s = ui.server;
+    if (!s) return;
+    const proTag = isProUnlocked() ? '' : ' \u00b7 Pro';
+    const hasSecondary = (s.monitors || []).length > 1;
+    const winModes = hasSecondary
+      ? [
+          { val: 'mirror', text: t('modeMirror') },
+          { val: 'extend', text: t('modeExtend') }
+        ]
+      : [{ val: 'mirror', text: t('modeMirror') }];
+
+    [document.getElementById('stageModeQuickSelect'), document.getElementById('extendModeSelect')].forEach((sel) => {
+      if (!sel || document.activeElement === sel) return;
+      const prev = sel.value || 'mirror';
+      sel.innerHTML = winModes.map((m) => '<option value="' + m.val + '">' + escapeHtml(m.text) + '</option>').join('');
+      if (winModes.some((m) => m.val === prev)) sel.value = prev;
+    });
+
+    const fpsSel = document.getElementById('fpsSelect');
+    if (fpsSel && document.activeElement !== fpsSel) {
+      const fpsOpts = [
+        { val: '120', text: t('fps120') + proTag },
+        { val: '90', text: t('fps90') + proTag },
+        { val: '60', text: t('fps60') },
+        { val: '30', text: t('fps30') }
+      ];
+      fpsSel.innerHTML = fpsOpts.map((o) => '<option value="' + o.val + '">' + escapeHtml(o.text) + '</option>').join('');
+      fpsSel.value = String(s.config.fps || 60);
+    }
+
+    const brSel = document.getElementById('bitrateSelect');
+    if (brSel && document.activeElement !== brSel) {
+      const brOpts = [
+        { val: '35', text: t('br35') },
+        { val: '60', text: t('br60') },
+        { val: '100', text: t('br100') + proTag },
+        { val: '15', text: t('br15') }
+      ];
+      brSel.innerHTML = brOpts.map((o) => '<option value="' + o.val + '">' + escapeHtml(o.text) + '</option>').join('');
+      brSel.value = String(s.config.bitrateMbps || 35);
+    }
+
+    // Hide macOS-only virtual display arrangement & HiDPI rows on Windows
+    const posRow = document.getElementById('extendPlacementRow');
+    if (posRow) posRow.classList.add('hidden');
+    const resRow = document.getElementById('extendResRow');
+    if (resRow) resRow.classList.add('hidden');
+    const posQuick = document.getElementById('stagePlacementQuickSelect');
+    if (posQuick) posQuick.classList.add('hidden');
+    const posDot = document.getElementById('stagePlacementDot');
+    if (posDot) posDot.classList.add('hidden');
+  }
+
+  function renderCenterStage(hostItem) {
+    const s = ui.server;
+    const monitorScreen = document.getElementById('monitorScreen');
+    const searchingRing = document.getElementById('searchingRing');
+    const screenEyebrow = document.getElementById('screenEyebrow');
+    const screenHeadline = document.getElementById('screenHeadline');
+    const screenPinHero = document.getElementById('screenPinHero');
+    const screenPinDigits = document.getElementById('screenPinDigits');
+    const screenCaption = document.getElementById('screenCaption');
+    const queueCapsule = document.getElementById('queueCapsule');
+    const queueText = document.getElementById('queueCapsuleText');
+    const primaryActions = document.getElementById('primaryActions');
+    const quickParams = document.getElementById('stageQuickParams');
+
+    if (!hostItem) {
+      document.getElementById('stageMonitorTabs').classList.add('hidden');
+      quickParams.classList.add('hidden');
+      monitorScreen.className = 'monitor-screen is-searching';
+      searchingRing.classList.remove('hidden');
+      screenPinHero.classList.add('hidden');
+      screenEyebrow.textContent = '';
+      screenHeadline.textContent = t('searchingTitle');
+      screenCaption.textContent = t('searchingCaption');
+      queueCapsule.classList.add('hidden');
+      primaryActions.innerHTML =
+        '<button class="btn-primary" data-stage-action="refresh">' +
+        escapeHtml(t('rescan')) +
+        '</button>' +
+        '<button class="text-quiet-link" data-stage-action="manual-ip">' +
+        escapeHtml(t('connectByIpLink')) +
+        '</button>';
+      return;
+    }
+
+    searchingRing.classList.add('hidden');
+
+    if (hostItem.kind === 'self') {
+      quickParams.classList.add('hidden');
+      const sel = getSelectedMonitorForHost(s.config.deviceId, s.monitors);
+      renderMonitorSelectorBar(s.config.deviceId, sel.ordered, sel.chosen.id, s.localStacks);
+      const stack = (s.localStacks && s.localStacks[String(sel.chosen.id)]) || [];
+      const topOwner = stack[stack.length - 1] || {};
+      const isOccupied = topOwner.role === 'extend';
+
+      monitorScreen.className = 'monitor-screen' + (isOccupied ? ' is-extending' : '');
+      if (isOccupied) {
+        screenPinHero.classList.add('hidden');
+        screenEyebrow.textContent = t('extendingEyebrow');
+        screenHeadline.textContent = topOwner.deviceName || '';
+        screenCaption.textContent = t('returnAfterExit', { w: sel.chosen.width, h: sel.chosen.height });
+        queueCapsule.classList.remove('hidden');
+        queueText.textContent = formatQueueChain(stack);
+        primaryActions.innerHTML =
+          '<button class="btn-destructive" data-stage-action="host-pop" data-monitor-id="' +
+          escapeHtml(sel.chosen.id) +
+          '">' +
+          escapeHtml(t('switchBackPrev')) +
+          '</button>';
+      } else {
+        screenEyebrow.textContent = sel.chosen.internal ? t('selfBuiltinReady') : t('selfScreenReady');
+        screenHeadline.textContent = s.config.deviceName;
+        if (s.config.requirePinPairing) {
+          screenPinDigits.textContent = s.config.pinCode;
+          screenPinHero.classList.remove('hidden');
+        } else {
+          screenPinHero.classList.add('hidden');
+        }
+        screenCaption.textContent = t('waitingConnect', { w: sel.chosen.width, h: sel.chosen.height });
+        queueCapsule.classList.add('hidden');
+        primaryActions.innerHTML = '';
+      }
+      return;
+    }
+
+    screenPinHero.classList.add('hidden');
+    const host = hostItem.peer;
+    const sel = getSelectedMonitorForHost(host.deviceId, host.monitors);
+    renderMonitorSelectorBar(host.deviceId, sel.ordered, sel.chosen.id, host.monitorStacks);
+
+    const stack =
+      (host.monitorStacks && host.monitorStacks[String(sel.chosen.id)]) || [
+        { deviceId: host.deviceId, deviceName: host.deviceName, role: 'host' }
+      ];
+    const topOwner = stack[stack.length - 1] || {};
+    const isOccupiedByMe =
+      s.extendHostId === host.deviceId &&
+      s.extendStatus !== 'idle' &&
+      (sel.ordered.length <= 1 || String(s.extendMonitorId) === String(sel.chosen.id));
+    const isOccupiedByAnyone = topOwner.role === 'extend';
+
+    monitorScreen.className = 'monitor-screen' + (isOccupiedByAnyone ? ' is-extending' : '');
+
+    if (isOccupiedByMe) {
+      screenEyebrow.textContent = s.extendStatus === 'parked' ? t('parkedEyebrow') : t('activeMirror');
+      screenHeadline.textContent =
+        s.extendStatus === 'parked' ? t('showingDevice', { name: topOwner.deviceName }) : host.deviceName;
+      screenCaption.textContent = t('liveConnectedCaption', {
+        w: sel.chosen.width,
+        h: sel.chosen.height,
+        fps: s.config.fps || 60
+      });
+    } else if (isOccupiedByAnyone) {
+      screenEyebrow.textContent = t('hostMonitorTitle', { name: host.deviceName });
+      screenHeadline.textContent = t('showingDevice', { name: topOwner.deviceName });
+      screenCaption.textContent = t('switchOnConnect', { w: sel.chosen.width, h: sel.chosen.height });
+    } else {
+      screenEyebrow.textContent = t('availableDisplay');
+      screenHeadline.textContent = host.deviceName;
+      screenCaption.textContent = t('showingDesktop', { w: sel.chosen.width, h: sel.chosen.height });
+    }
+
+    const chainText = formatQueueChain(stack);
+    if (chainText) {
+      queueCapsule.classList.remove('hidden');
+      queueText.textContent = chainText;
+    } else {
+      queueCapsule.classList.add('hidden');
+    }
+
+    const joinBtn = isOccupiedByMe
+      ? '<button class="btn-destructive" data-stage-action="leave-extend">' + escapeHtml(t('leaveMirror')) + '</button>'
+      : '<button class="btn-primary" data-stage-action="join-extend" data-peer-id="' +
+        escapeHtml(host.deviceId) +
+        '" data-monitor-id="' +
+        escapeHtml(sel.chosen.id) +
+        '">' +
+        escapeHtml(t('joinMirror')) +
+        '</button>';
+
+    primaryActions.innerHTML =
+      joinBtn +
+      '<button class="btn-secondary" data-stage-action="remote-control" data-peer-id="' +
+      escapeHtml(host.deviceId) +
+      '" data-monitor-id="' +
+      escapeHtml(sel.chosen.id) +
+      '">' +
+      escapeHtml(t('remoteControl')) +
+      '</button>';
+
+    quickParams.classList.remove('hidden');
+    const trustStr = host.trusted || !host.requirePin ? t('pairedReady') : t('pinNeeded');
+    document.getElementById('stageTelemetryDot').classList.remove('hidden');
+    document.getElementById('stageNetStatusBar').innerHTML =
+      '<span class="net-dot excellent"></span><span>' +
+      escapeHtml(t('directReady')) +
+      ' \u00b7 ' +
+      escapeHtml(trustStr) +
+      '</span>';
+  }
+
+  function renderPeripheralFooter() {
+    const s = ui.server;
+    const footer = document.getElementById('peripheralFooter');
+    const list = document.getElementById('peripheralList');
+    const others = (s.peers || []).filter((p) => !p.isDisplayHost);
+    if (others.length === 0) {
+      footer.classList.add('hidden');
+      return;
+    }
+    footer.classList.remove('hidden');
+    list.innerHTML = others
+      .map(
+        (peer) =>
+          '<button class="peer-chip" data-stage-action="remote-control" data-peer-id="' +
+          escapeHtml(peer.deviceId) +
+          '"><span class="status-dot"></span><span>' +
+          escapeHtml(peer.deviceName) +
+          '</span><span style="color: var(--text-tertiary);">\u00b7 ' +
+          escapeHtml(t('remoteControl')) +
+          '</span></button>'
+      )
+      .join('');
+  }
+
+  function renderSettingsValues() {
+    const s = ui.server;
+    if (!s) return;
+    const devInput = document.getElementById('deviceNameInput');
+    if (document.activeElement !== devInput) {
+      devInput.value = s.config.deviceName || '';
+    }
+    const langSel = document.getElementById('languageSelect');
+    if (document.activeElement !== langSel) {
+      langSel.value = s.config.language || 'system';
+    }
+    document.getElementById('isDisplayHostToggle').checked = Boolean(s.config.isDisplayHost);
+    document.getElementById('localIpSummary').textContent =
+      s.lanIps && s.lanIps.length > 0 ? s.lanIps.join(', ') : t('noLan');
+
+    document.getElementById('swapCtrlCmdToggle').checked = Boolean(s.config.swapCmdCtrl);
+    document.getElementById('streamTargetAudioToggle').checked = Boolean(s.config.streamTargetAudio);
+    document.getElementById('muteTargetSpeakersToggle').checked = Boolean(s.config.muteTargetSpeakers);
+    document.getElementById('settingsPinValue').textContent = s.config.pinCode || '0000';
+    document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
+    document.getElementById('aboutVersionValue').textContent = '2.0.0';
+
+    const lic = s.license || { status: 'pro', daysLeft: 14, unlocked: true };
+    const licEl = document.getElementById('aboutLicenseValue');
+    if (lic.status === 'pro') {
+      licEl.textContent = t('statusPro');
+    } else if (lic.status === 'trial') {
+      licEl.textContent = t('statusTrial', { days: lic.daysLeft || 14 });
+    } else {
+      licEl.textContent = t('statusExpired');
+    }
+    document.getElementById('openBuyoutBtn').classList.toggle('hidden', lic.status === 'pro');
+    document.getElementById('reopenOnboardingRow').classList.add('hidden');
+
+    const dbgSec = document.getElementById('debugLicenseSection');
+    const showDbg = Boolean(s.isDebug);
+    dbgSec.classList.toggle('hidden', !showDbg);
+    if (showDbg) {
+      document.querySelectorAll('[data-debug-tier]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-debug-tier') === lic.status);
+      });
+    }
+  }
+
+  function renderRemoteOverlay() {
+    const s = ui.server;
+    const overlay = document.getElementById('remoteViewerOverlay');
+    const canvas = document.getElementById('remoteVideo');
+    const rem = s && s.remoteTarget;
+
+    if (!rem) {
+      if (!overlay.classList.contains('hidden')) {
+        overlay.classList.add('hidden');
+        stopRemoteVideoStream();
+        closeAllRemoteMenus();
+        if (s && s.isFullscreen) {
+          rpc('win_fullscreen');
+        }
+      }
+      return;
+    }
+
+    const wasHidden = overlay.classList.contains('hidden');
+    overlay.classList.remove('hidden');
+    if (wasHidden) {
+      startRemoteVideoStream();
+      setTimeout(() => canvas.focus(), 40);
+    }
+
+    document.getElementById('remoteTargetTitle').textContent = rem.deviceName;
+
+    const seg = document.getElementById('remoteMonitorSeg');
+    const mons = rem.monitors || [];
+    if (mons.length > 1) {
+      seg.classList.remove('hidden');
+      seg.innerHTML = mons
+        .map((m, idx) => {
+          const active = String(m.id) === String(s.remoteMonitorId) ? 'active' : '';
+          return (
+            '<button class="remote-seg-item ' +
+            active +
+            '" data-remote-mon="' +
+            escapeHtml(m.id) +
+            '">' +
+            escapeHtml(t('screenTab', { n: idx + 1 })) +
+            '</button>'
+          );
+        })
+        .join('');
+    } else {
+      seg.classList.add('hidden');
+      seg.innerHTML = '';
+    }
+
+    const fpsText = s.liveFps > 0 ? s.liveFps : s.config.fps || 60;
+    const mbpsText = s.liveMbps > 0 ? s.liveMbps : '--';
+    document.getElementById('remoteNetSummary').textContent = fpsText + ' FPS';
+    document.getElementById('tuningGradeText').textContent = t('netExcellent');
+    document.getElementById('tmRtt').textContent = '<1 ms';
+    document.getElementById('tmFps').textContent = String(fpsText);
+    document.getElementById('tmMbps').textContent = mbpsText + ' Mbps';
+    document.getElementById('tmResLoss').textContent =
+      canvas.width > 0 ? canvas.width + '\u00d7' + canvas.height : '1080p';
+
+    const muted = Boolean(s.remoteAudioMuted);
+    const audBtn = document.getElementById('remoteAudioToggleBtn');
+    audBtn.classList.toggle('is-muted', muted);
+    audBtn.querySelector('.icon-vol-on').classList.toggle('hidden', muted);
+    audBtn.querySelector('.icon-vol-off').classList.toggle('hidden', !muted);
+    audBtn.setAttribute('title', muted ? t('audioOffTip') : t('audioOnTip'));
+
+    const fitBtn = document.getElementById('remoteFitToggleBtn');
+    fitBtn.classList.toggle('is-active', ui.remoteFitActual);
+    canvas.classList.toggle('fit-actual', ui.remoteFitActual);
+    canvas.classList.toggle('cursor-hidden', ui.remoteHideLocalCursor);
+    if (!ui.remoteHideLocalCursor) {
+      canvas.style.cursor = s.remoteCursorShape || 'default';
+    }
+
+    document.getElementById('remoteCursorModeBtn').textContent = ui.remoteHideLocalCursor
+      ? t('zeroLagCursorOff')
+      : t('zeroLagCursorOn');
+    document.getElementById('remoteCmdSwapBtn').textContent = s.config.swapCmdCtrl
+      ? t('cmdSwapOn')
+      : t('cmdSwapOff');
+
+    document.querySelectorAll('[data-remote-fps]').forEach((b) => {
+      b.classList.toggle('active', Number(b.getAttribute('data-remote-fps')) === Number(s.config.fps));
+    });
+    document.querySelectorAll('[data-remote-bitrate]').forEach((b) => {
+      b.classList.toggle('active', Number(b.getAttribute('data-remote-bitrate')) === Number(s.config.bitrateMbps));
+    });
+
+    const isFs = Boolean(s.isFullscreen);
+    document.body.classList.toggle('is-fullscreen', isFs);
+    const fsBtn = document.getElementById('remoteFullscreenBtn');
+    fsBtn.querySelector('.icon-fs-enter').classList.toggle('hidden', isFs);
+    fsBtn.querySelector('.icon-fs-exit').classList.toggle('hidden', !isFs);
+  }
+
+  function renderTransferHud() {
+    const s = ui.server;
+    const hud = document.getElementById('fileTransferHud');
+    const h = s && s.transferHud;
+    if (!h) {
+      hud.classList.add('hidden');
+      return;
+    }
+    hud.classList.remove('hidden');
+    const titleEl = document.getElementById('fthTitle');
+    const metaEl = document.getElementById('fthMeta');
+    const fillEl = document.getElementById('fthBarFill');
+    const actEl = document.getElementById('fthActions');
+    const revBtn = document.getElementById('fthRevealBtn');
+
+    if (h.status === 'done') {
+      titleEl.textContent =
+        h.direction === 'receive'
+          ? t('receivedDone', { name: h.fileName })
+          : h.direction === 'pull'
+          ? t('pulledDone', { name: h.fileName })
+          : t('sentDone', { name: h.fileName });
+      metaEl.textContent = h.speedMBps > 0 ? h.speedMBps + ' MB/s' : '100%';
+      fillEl.style.width = '100%';
+      actEl.classList.remove('hidden');
+      revBtn.classList.toggle('hidden', !h.savedPath);
+    } else if (h.status === 'error') {
+      titleEl.textContent = t('transferFailed', { name: h.fileName });
+      metaEl.textContent = '';
+      fillEl.style.width = '0%';
+      actEl.classList.remove('hidden');
+      revBtn.classList.add('hidden');
+    } else {
+      titleEl.textContent =
+        h.direction === 'receive'
+          ? t('receivingFile', { name: h.fileName })
+          : h.direction === 'pull'
+          ? t('pullingFile', { name: h.fileName })
+          : t('sendingFile', { name: h.fileName });
+      metaEl.textContent = h.percent + '% \u00b7 ' + (h.speedMBps || 0) + ' MB/s';
+      fillEl.style.width = Math.min(100, Math.max(2, h.percent || 0)) + '%';
+      actEl.classList.add('hidden');
+    }
+  }
+
+  function renderPinModal() {
+    const s = ui.server;
+    const modal = document.getElementById('pinModal');
+    const pending = s && s.pendingPinPeer;
+    if (!pending) {
+      lastPendingPinPeerId = '';
+      modal.classList.add('hidden');
+      return;
+    }
+    modal.classList.remove('hidden');
+    document.getElementById('pinModalTitle').textContent = t('pinModalTitle', { name: pending.deviceName });
+    document.getElementById('pinErrorMsg').textContent = s.pinErrorCode ? t(s.pinErrorCode) : '';
+
+    if (lastPendingPinPeerId !== pending.deviceId) {
+      lastPendingPinPeerId = pending.deviceId;
+      const boxes = document.querySelectorAll('#pinInputGroup .pin-box');
+      boxes.forEach((b) => {
+        b.value = '';
+        b.disabled = false;
+      });
+      setTimeout(() => {
+        if (boxes[0]) boxes[0].focus();
+      }, 40);
+    }
+  }
+
+  function renderWinMaxIcon() {
+    const s = ui.server;
+    const btn = document.getElementById('winMaxBtn');
+    if (!btn || !s) return;
+    if (s.isMaximized) {
+      btn.innerHTML =
+        '<svg width="10" height="10" viewBox="0 0 10 10" fill="none">' +
+        '<path d="M2.5 2.5V0.5h7v7h-2" stroke="currentColor" stroke-width="1"/>' +
+        '<rect x="0.5" y="2.5" width="7" height="7" stroke="currentColor" stroke-width="1"/>' +
+        '</svg>';
+    } else {
+      btn.innerHTML =
+        '<svg width="10" height="10" viewBox="0 0 10 10" fill="none">' +
+        '<rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" stroke-width="1"/>' +
+        '</svg>';
+    }
+  }
+
+  function renderAll() {
+    const s = ui.server;
+    if (!s) return;
+
+    if (lastAppliedLocale !== s.locale) {
+      lastAppliedLocale = s.locale;
+      applyDomI18n(document);
+    }
+    syncModeAndProSelects();
+    renderWinMaxIcon();
+
+    document.getElementById('selfNameLabel').textContent = s.config.deviceName;
+    document.getElementById('selfPinBadge').textContent = s.config.pinCode;
+
+    const hosts = getAvailableDisplayHosts();
+    const hostTabs = document.getElementById('hostTabs');
+    const isSettings = ui.activePage === 'settings';
+    if (hosts.length > 1 && !isSettings) {
+      if (!hosts.some((h) => h.id === ui.selectedHostId)) {
+        ui.selectedHostId = hosts[0].id;
+      }
+      hostTabs.classList.remove('hidden');
+      hostTabs.innerHTML = hosts
+        .map((h) => {
+          const label =
+            h.kind === 'self' ? s.config.deviceName + ' (' + t('selfSuffix') + ')' : h.peer.deviceName;
+          const cls = h.id === ui.selectedHostId ? 'host-tab active' : 'host-tab';
+          return (
+            '<button class="' +
+            cls +
+            '" data-select-host="' +
+            escapeHtml(h.id) +
+            '">' +
+            escapeHtml(label) +
+            '</button>'
+          );
+        })
+        .join('');
+    } else {
+      hostTabs.classList.add('hidden');
+      if (hosts.length === 1) ui.selectedHostId = hosts[0].id;
+      else if (hosts.length === 0) ui.selectedHostId = null;
+    }
+
+    const currentHost = hosts.find((h) => h.id === ui.selectedHostId) || hosts[0] || null;
+    renderCenterStage(currentHost);
+
+    const heroPinShown = !document.getElementById('screenPinHero').classList.contains('hidden');
+    const showHeaderPin = Boolean(s.config.requirePinPairing) && !isSettings && !heroPinShown;
+    document.getElementById('pinHeaderBadge').classList.toggle('hidden', !showHeaderPin);
+
+    renderPeripheralFooter();
+    renderSettingsValues();
+    renderRemoteOverlay();
+    renderTransferHud();
+    renderPinModal();
+
+    if (s.toast && s.toast !== lastToastShown) {
+      lastToastShown = s.toast;
+      showLocalToast(s.toast);
+    } else if (!s.toast) {
+      lastToastShown = '';
+    }
+  }
+
+  // =========================================================================
+  // Remote File Popover & Drag-and-Drop
+  // =========================================================================
+  function closeAllRemoteMenus() {
+    ['remoteFileMenu', 'remoteKeysMenu', 'remoteSettingsMenu'].forEach((id) => {
+      document.getElementById(id).classList.add('hidden');
+    });
+    document.getElementById('remoteMenuBackdrop').classList.add('hidden');
+  }
+
+  function toggleRemoteMenu(menuId) {
+    const target = document.getElementById(menuId);
+    const willOpen = target.classList.contains('hidden');
+    closeAllRemoteMenus();
+    if (willOpen) {
+      target.classList.remove('hidden');
+      document.getElementById('remoteMenuBackdrop').classList.remove('hidden');
+      if (menuId === 'remoteFileMenu') {
+        loadRemoteDirectory(ui.remoteFileRoot, ui.remoteFileSubPath);
+      }
+    }
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  }
+
+  async function loadRemoteDirectory(root, sub) {
+    ui.remoteFileRoot = root || 'downloads';
+    ui.remoteFileSubPath = sub || '';
+    document.querySelectorAll('#remoteFileRootRow [data-file-root]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-file-root') === ui.remoteFileRoot);
+    });
+    const upBtn = document.getElementById('remoteFileUpBtn');
+    const pathBar = document.getElementById('remoteFilePathBar');
+    upBtn.classList.toggle('hidden', !ui.remoteFileSubPath);
+    pathBar.classList.toggle('hidden', !ui.remoteFileSubPath);
+    pathBar.textContent = ui.remoteFileSubPath ? '/' + ui.remoteFileSubPath : '';
+
+    const listEl = document.getElementById('remoteFileList');
+    listEl.innerHTML = '<div class="file-empty-tip">' + escapeHtml(t('loadingDir')) + '</div>';
+
+    const resp = await rpc('list_remote_dir', { root: ui.remoteFileRoot, sub: ui.remoteFileSubPath });
+    const entries = (resp && resp.entries) || [];
+    if (entries.length === 0) {
+      listEl.innerHTML = '<div class="file-empty-tip">' + escapeHtml(t('emptyDir')) + '</div>';
+      return;
+    }
+
+    listEl.innerHTML = entries
+      .map((e) => {
+        const nextRel = ui.remoteFileSubPath ? ui.remoteFileSubPath + '/' + e.name : e.name;
+        if (e.isDir) {
+          return (
+            '<div class="file-row is-dir" data-enter-dir="' +
+            escapeHtml(nextRel) +
+            '"><div class="file-row-main"><span class="file-row-icon">\ud83d\udcc1</span>' +
+            '<div class="file-row-info"><span class="file-row-name">' +
+            escapeHtml(e.name) +
+            '</span></div></div></div>'
+          );
+        }
+        return (
+          '<div class="file-row"><div class="file-row-main"><span class="file-row-icon">\ud83d\udcc4</span>' +
+          '<div class="file-row-info"><span class="file-row-name">' +
+          escapeHtml(e.name) +
+          '</span><span class="file-row-size">' +
+          escapeHtml(formatBytes(e.size)) +
+          '</span></div></div>' +
+          '<button class="file-pull-btn" data-pull-rel="' +
+          escapeHtml(nextRel) +
+          '">' +
+          escapeHtml(t('pullBtn')) +
+          '</button></div>'
+        );
+      })
+      .join('');
+  }
+
+  async function uploadDroppedFiles(fileList) {
+    if (!isProUnlocked()) {
+      openBuyoutSheet();
+      return;
+    }
+    for (let i = 0; i < fileList.length; i++) {
+      const f = fileList[i];
+      if (!f) continue;
+      const q =
+        '/ui-upload-drop?name=' +
+        encodeURIComponent(f.name) +
+        '&size=' +
+        encodeURIComponent(String(f.size || 0));
+      try {
+        await fetch(q, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: f
+        });
+      } catch (_) {}
+    }
+  }
+
+  // =========================================================================
+  // Event Wiring
+  // =========================================================================
+  function bindEvents() {
+    document.getElementById('winMinBtn').addEventListener('click', () => rpc('win_minimize'));
+    document.getElementById('winMaxBtn').addEventListener('click', () => rpc('win_maximize'));
+    document.getElementById('winCloseBtn').addEventListener('click', () => rpc('win_close'));
+
+    function bindDragHeader(headerEl) {
+      if (!headerEl) return;
+      const interactiveSel =
+        'button, input, select, a, .host-tabs, .pin-header-badge, .self-pill, .remote-screen-seg, .remote-titlebar-actions, .toolbar-menu';
+      headerEl.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest(interactiveSel)) return;
+        rpc('win_drag');
+      });
+      headerEl.addEventListener('dblclick', (e) => {
+        if (e.target.closest(interactiveSel)) return;
+        rpc('win_maximize');
+      });
+    }
+
+    bindDragHeader(document.querySelector('.topbar'));
+    bindDragHeader(document.getElementById('remoteTitlebar'));
+
+    document.getElementById('openSettingsBtn').addEventListener('click', () => switchPageView('settings'));
+    document.getElementById('backFromSettingsBtn').addEventListener('click', () => switchPageView('stage'));
+
+    document.getElementById('pinHeaderBadge').addEventListener('click', () => {
+      if (ui.server && ui.server.config) {
+        const pin = ui.server.config.pinCode;
+        rpc('copy_text', { text: pin, toast: t('copiedPinToast', { pin: pin }) });
+      }
+    });
+    document.getElementById('selfIdentityPill').addEventListener('click', () => {
+      switchPageView('settings');
+      setTimeout(() => document.getElementById('deviceNameInput').focus(), 40);
+    });
+
+    document.getElementById('hostTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-select-host]');
+      if (btn) {
+        ui.selectedHostId = btn.getAttribute('data-select-host');
+        renderAll();
+      }
+    });
+
+    document.getElementById('stageMonitorTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-select-monitor]');
+      if (btn) {
+        const hid = btn.getAttribute('data-host-id');
+        ui.selectedMonitorByHost[hid] = btn.getAttribute('data-select-monitor');
+        renderAll();
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      const actBtn = e.target.closest('[data-stage-action]');
+      if (actBtn) {
+        const act = actBtn.getAttribute('data-stage-action');
+        const pid = actBtn.getAttribute('data-peer-id');
+        const mid = actBtn.getAttribute('data-monitor-id') || '1';
+        if (act === 'refresh') {
+          rpc('rescan');
+        } else if (act === 'manual-ip') {
+          switchPageView('settings');
+          setTimeout(() => document.getElementById('manualIpInput').focus(), 50);
+        } else if (act === 'host-pop') {
+          rpc('pop_host_top', { monitorId: mid });
+        } else if (act === 'join-extend') {
+          rpc('start_extend', { peerId: pid, monitorId: mid });
+        } else if (act === 'leave-extend') {
+          rpc('stop_extend');
+        } else if (act === 'remote-control') {
+          rpc('start_remote', { peerId: pid, monitorId: mid });
+        }
+        return;
+      }
+
+      const linkBtn = e.target.closest('[data-open-link]');
+      if (linkBtn) {
+        rpc('open_link', { key: linkBtn.getAttribute('data-open-link') });
+        return;
+      }
+
+      const dbgBtn = e.target.closest('[data-debug-tier]');
+      if (dbgBtn) {
+        rpc('update_config', { debugOverride: dbgBtn.getAttribute('data-debug-tier') }).then(pollState);
+      }
+    });
+
+    // Settings Controls
+    const devInput = document.getElementById('deviceNameInput');
+    devInput.addEventListener('change', () => {
+      rpc('update_config', { deviceName: devInput.value }).then(pollState);
+    });
+    document.getElementById('languageSelect').addEventListener('change', (e) => {
+      rpc('update_config', { language: e.target.value }).then(pollState);
+    });
+    document.getElementById('isDisplayHostToggle').addEventListener('change', (e) => {
+      rpc('update_config', { isDisplayHost: e.target.checked }).then(pollState);
+    });
+    document.getElementById('fpsSelect').addEventListener('change', (e) => {
+      const val = Number(e.target.value);
+      if (val > 60 && !isProUnlocked()) {
+        e.target.value = '60';
+        openBuyoutSheet();
+        return;
+      }
+      rpc('update_config', { fps: val }).then(pollState);
+    });
+    document.getElementById('bitrateSelect').addEventListener('change', (e) => {
+      const val = Number(e.target.value);
+      if (val > 60 && !isProUnlocked()) {
+        e.target.value = '35';
+        openBuyoutSheet();
+        return;
+      }
+      rpc('update_config', { bitrateMbps: val }).then(pollState);
+    });
+    document.getElementById('swapCtrlCmdToggle').addEventListener('change', (e) => {
+      rpc('update_config', { swapCmdCtrl: e.target.checked }).then(pollState);
+    });
+    document.getElementById('streamTargetAudioToggle').addEventListener('change', (e) => {
+      rpc('update_config', { streamTargetAudio: e.target.checked }).then(pollState);
+    });
+    document.getElementById('muteTargetSpeakersToggle').addEventListener('change', (e) => {
+      rpc('update_config', { muteTargetSpeakers: e.target.checked }).then(pollState);
+    });
+    document.getElementById('regenPinBtn').addEventListener('click', () => {
+      rpc('regen_pin').then(pollState);
+    });
+    document.getElementById('requirePinToggle').addEventListener('change', (e) => {
+      rpc('update_config', { requirePinPairing: e.target.checked }).then(pollState);
+    });
+
+    function submitManualIp() {
+      const inp = document.getElementById('manualIpInput');
+      const v = inp.value.trim();
+      if (!v) return;
+      inp.value = '';
+      rpc('add_manual_ip', { ip: v });
+    }
+    document.getElementById('addManualIpBtn').addEventListener('click', submitManualIp);
+    document.getElementById('manualIpInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitManualIp();
+    });
+
+    // Buyout Modal
+    document.getElementById('openBuyoutBtn').addEventListener('click', openBuyoutSheet);
+    document.getElementById('closeBuyoutBtn').addEventListener('click', closeBuyoutSheet);
+    document.getElementById('confirmBuyoutBtn').addEventListener('click', () => {
+      rpc('update_config', { buyoutPro: true }).then(() => {
+        closeBuyoutSheet();
+        pollState();
+      });
+    });
+    document.getElementById('restorePurchaseBtn').addEventListener('click', () => {
+      rpc('update_config', { restorePurchase: true }).then(() => {
+        closeBuyoutSheet();
+        pollState();
+      });
+    });
+
+    // PIN Sheet
+    const pinBoxes = Array.from(document.querySelectorAll('#pinInputGroup .pin-box'));
+    pinBoxes.forEach((box, idx) => {
+      box.addEventListener('input', () => {
+        box.value = box.value.replace(/\D/g, '').slice(-1);
+        if (box.value && idx + 1 < pinBoxes.length) {
+          pinBoxes[idx + 1].focus();
+        }
+        const code = pinBoxes.map((b) => b.value).join('');
+        if (code.length === 4 && !ui.pinSubmitting) {
+          ui.pinSubmitting = true;
+          pinBoxes.forEach((b) => {
+            b.disabled = true;
+          });
+          rpc('verify_pin', { pin: code }).then((res) => {
+            ui.pinSubmitting = false;
+            if (!res || !res.ok) {
+              pinBoxes.forEach((b) => {
+                b.disabled = false;
+                b.value = '';
+              });
+              if (pinBoxes[0]) pinBoxes[0].focus();
+            }
+            pollState();
+          });
+        }
+      });
+      box.addEventListener('keydown', (e) => {
+        if (e.key === 'Backspace' && !box.value && idx > 0) {
+          pinBoxes[idx - 1].focus();
+        } else if (e.key === 'Escape') {
+          rpc('cancel_pin').then(pollState);
+        }
+      });
+    });
+    document.getElementById('cancelPinBtn').addEventListener('click', () => {
+      rpc('cancel_pin').then(pollState);
+    });
+
+    // Transfer HUD
+    document.getElementById('fthDismissBtn').addEventListener('click', () => {
+      rpc('dismiss_hud').then(pollState);
+    });
+    document.getElementById('fthRevealBtn').addEventListener('click', () => {
+      rpc('reveal_saved').then(pollState);
+    });
+
+    // Remote Toolbar
+    document.getElementById('remoteMenuBackdrop').addEventListener('click', closeAllRemoteMenus);
+    document.getElementById('remoteNetStatusBtn').addEventListener('click', () =>
+      toggleRemoteMenu('remoteSettingsMenu')
+    );
+    document.getElementById('remoteSettingsBtn').addEventListener('click', () =>
+      toggleRemoteMenu('remoteSettingsMenu')
+    );
+    document.getElementById('remoteMoreKeysBtn').addEventListener('click', () =>
+      toggleRemoteMenu('remoteKeysMenu')
+    );
+    document.getElementById('remoteFileBtn').addEventListener('click', () => {
+      if (!isProUnlocked()) {
+        openBuyoutSheet();
+        return;
+      }
+      toggleRemoteMenu('remoteFileMenu');
+    });
+
+    document.getElementById('remoteAudioToggleBtn').addEventListener('click', () => {
+      rpc('toggle_remote_audio').then(pollState);
+    });
+    document.getElementById('remoteFitToggleBtn').addEventListener('click', () => {
+      ui.remoteFitActual = !ui.remoteFitActual;
+      renderRemoteOverlay();
+    });
+    document.getElementById('remoteFullscreenBtn').addEventListener('click', () => {
+      rpc('win_fullscreen').then(() => setTimeout(pollState, 60));
+    });
+    document.getElementById('closeRemoteBtn').addEventListener('click', () => {
+      rpc('stop_remote').then(pollState);
+    });
+
+    document.getElementById('remoteMonitorSeg').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-remote-mon]');
+      if (btn && ui.server && ui.server.remoteTarget) {
+        rpc('start_remote', {
+          peerId: ui.server.remoteTarget.deviceId,
+          monitorId: btn.getAttribute('data-remote-mon')
+        }).then(pollState);
+      }
+    });
+
+    document.getElementById('remoteCursorModeBtn').addEventListener('click', () => {
+      ui.remoteHideLocalCursor = !ui.remoteHideLocalCursor;
+      closeAllRemoteMenus();
+      renderRemoteOverlay();
+    });
+    document.getElementById('remoteCmdSwapBtn').addEventListener('click', () => {
+      const next = !(ui.server && ui.server.config && ui.server.config.swapCmdCtrl);
+      closeAllRemoteMenus();
+      rpc('update_config', { swapCmdCtrl: next }).then(pollState);
+    });
+    document.querySelectorAll('#remoteKeysMenu [data-combo]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const combo = btn.getAttribute('data-combo');
+        closeAllRemoteMenus();
+        rpc('remote_input', { event: { kind: 'combo', combo: combo } });
+      });
+    });
+
+    document.getElementById('tuningFpsRow').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-remote-fps]');
+      if (!btn) return;
+      const fps = Number(btn.getAttribute('data-remote-fps'));
+      if (fps > 60 && !isProUnlocked()) {
+        closeAllRemoteMenus();
+        openBuyoutSheet();
+        return;
+      }
+      const br = (ui.server && ui.server.config && ui.server.config.bitrateMbps) || 35;
+      rpc('reconfig_quality', { fps: fps, bitrateMbps: br }).then(pollState);
+    });
+
+    document.getElementById('tuningBitrateRow').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-remote-bitrate]');
+      if (!btn) return;
+      const br = Number(btn.getAttribute('data-remote-bitrate'));
+      if (br > 60 && !isProUnlocked()) {
+        closeAllRemoteMenus();
+        openBuyoutSheet();
+        return;
+      }
+      const fps = (ui.server && ui.server.config && ui.server.config.fps) || 60;
+      rpc('reconfig_quality', { fps: fps, bitrateMbps: br }).then(pollState);
+    });
+
+    document.querySelector('[data-remote-open-settings]').addEventListener('click', () => {
+      closeAllRemoteMenus();
+      rpc('stop_remote').then(() => {
+        switchPageView('settings');
+        pollState();
+      });
+    });
+
+    // File Transfer Menu Actions
+    document.getElementById('sendLocalFilesBtn').addEventListener('click', () => {
+      closeAllRemoteMenus();
+      rpc('pick_and_send_files');
+    });
+    document.getElementById('remoteFileRootRow').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-file-root]');
+      if (btn) {
+        loadRemoteDirectory(btn.getAttribute('data-file-root'), '');
+      }
+    });
+    document.getElementById('remoteFileUpBtn').addEventListener('click', () => {
+      const parts = ui.remoteFileSubPath.split('/').filter(Boolean);
+      parts.pop();
+      loadRemoteDirectory(ui.remoteFileRoot, parts.join('/'));
+    });
+    document.getElementById('remoteFileList').addEventListener('click', (e) => {
+      const pull = e.target.closest('[data-pull-rel]');
+      if (pull) {
+        closeAllRemoteMenus();
+        rpc('pull_remote_file', {
+          root: ui.remoteFileRoot,
+          rel: pull.getAttribute('data-pull-rel')
+        });
+        return;
+      }
+      const dir = e.target.closest('[data-enter-dir]');
+      if (dir) {
+        loadRemoteDirectory(ui.remoteFileRoot, dir.getAttribute('data-enter-dir'));
+      }
+    });
+
+    // Remote Canvas Input Forwarding & Drag-and-Drop
+    const canvas = document.getElementById('remoteVideo');
+    const remoteOverlay = document.getElementById('remoteViewerOverlay');
+    const titlebar = document.getElementById('remoteTitlebar');
+    const dropOverlay = document.getElementById('remoteDropOverlay');
+
+    remoteOverlay.addEventListener('mousemove', (e) => {
+      if (document.body.classList.contains('is-fullscreen')) {
+        if (e.clientY <= 18) {
+          titlebar.classList.add('fs-visible');
+          clearTimeout(fsHoverTimer);
+        } else if (e.clientY > 68 && document.getElementById('remoteMenuBackdrop').classList.contains('hidden')) {
+          clearTimeout(fsHoverTimer);
+          fsHoverTimer = setTimeout(() => titlebar.classList.remove('fs-visible'), 420);
+        }
+      }
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+      if (!ui.server || !ui.server.remoteTarget) return;
+      pendingMove = computeCanvasNormalizedCoords(e, canvas, ui.remoteFitActual);
+      if (!moveRafPending) {
+        moveRafPending = true;
+        requestAnimationFrame(() => {
+          moveRafPending = false;
+          if (pendingMove) {
+            rpc('remote_move', pendingMove);
+          }
+        });
+      }
+    });
+
+    canvas.addEventListener('mousedown', (e) => {
+      canvas.focus();
+      if (!ui.server || !ui.server.remoteTarget) return;
+      e.preventDefault();
+      const pos = computeCanvasNormalizedCoords(e, canvas, ui.remoteFitActual);
+      rpc('remote_input', {
+        event: {
+          kind: 'mousedown',
+          nx: pos.nx,
+          ny: pos.ny,
+          button: e.button,
+          clickCount: e.detail || 1
+        }
+      });
+    });
+
+    canvas.addEventListener('mouseup', (e) => {
+      if (!ui.server || !ui.server.remoteTarget) return;
+      e.preventDefault();
+      const pos = computeCanvasNormalizedCoords(e, canvas, ui.remoteFitActual);
+      rpc('remote_input', {
+        event: {
+          kind: 'mouseup',
+          nx: pos.nx,
+          ny: pos.ny,
+          button: e.button,
+          clickCount: e.detail || 1
+        }
+      });
+    });
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (!ui.server || !ui.server.remoteTarget) return;
+        e.preventDefault();
+        rpc('remote_input', {
+          event: {
+            kind: 'wheel',
+            dx: Math.round(e.deltaX),
+            dy: Math.round(e.deltaY)
+          }
+        });
+      },
+      { passive: false }
+    );
+
+    window.addEventListener('keydown', (e) => {
+      if (!ui.server || !ui.server.remoteTarget) return;
+      if (remoteOverlay.classList.contains('hidden')) return;
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+      e.preventDefault();
+      rpc('remote_input', {
+        event: {
+          kind: 'keydown',
+          code: e.code,
+          swapCtrlCmd: Boolean(ui.server.config && ui.server.config.swapCmdCtrl)
+        }
+      });
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (!ui.server || !ui.server.remoteTarget) return;
+      if (remoteOverlay.classList.contains('hidden')) return;
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+      e.preventDefault();
+      rpc('remote_input', {
+        event: {
+          kind: 'keyup',
+          code: e.code,
+          swapCtrlCmd: Boolean(ui.server.config && ui.server.config.swapCmdCtrl)
+        }
+      });
+    });
+
+    window.addEventListener('blur', () => {
+      if (ui.server && ui.server.remoteTarget) {
+        rpc('remote_input', { event: { kind: 'reset_modifiers' } });
+      }
+    });
+
+    remoteOverlay.addEventListener('dragenter', (e) => {
+      if (!ui.server || !ui.server.remoteTarget) return;
+      e.preventDefault();
+      dropDragDepth += 1;
+      document.getElementById('remoteDropTitle').textContent = t('dropOverlayTitle', {
+        name: ui.server.remoteTarget.deviceName
+      });
+      dropOverlay.classList.remove('hidden');
+    });
+    remoteOverlay.addEventListener('dragover', (e) => {
+      e.preventDefault();
+    });
+    remoteOverlay.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dropDragDepth = Math.max(0, dropDragDepth - 1);
+      if (dropDragDepth === 0) dropOverlay.classList.add('hidden');
+    });
+    remoteOverlay.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropDragDepth = 0;
+      dropOverlay.classList.add('hidden');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        uploadDroppedFiles(e.dataTransfer.files);
+      }
+    });
+  }
+
+  async function pollState() {
+    try {
+      const resp = await fetch('/ui-state', { cache: 'no-store' });
+      if (resp.ok) {
+        ui.server = await resp.json();
+        renderAll();
+      }
+    } catch (_) {}
+  }
+
+  async function boot() {
+    try {
+      const locResp = await fetch('/locales.json', { cache: 'no-store' });
+      if (locResp.ok) {
+        localesBundle = await locResp.json();
+      }
+    } catch (_) {}
+
+    bindEvents();
+    await pollState();
+    setInterval(pollState, 350);
+  }
+
+  boot();
+})();

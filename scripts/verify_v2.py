@@ -47,9 +47,11 @@ def audit_locales_and_keys() -> None:
             if not isinstance(v, str) or not v.strip():
                 fail(f"Empty translation for {lang}.{k}")
 
-    # Verify literal keys used in Swift & Rust exist in locales.json
+    # Verify literal keys used in Swift, Rust & Windows UI JS exist in locales.json
     swift_key_re = re.compile(r'\.t\(\s*"([A-Za-z0-9_]+)"')
     rust_key_re = re.compile(r'\btr(?:_vars)?\(\s*[^,]+,\s*"([A-Za-z0-9_]+)"')
+    js_key_re = re.compile(r"""\bt\(\s*['"]([A-Za-z0-9_]+)['"]""")
+    html_key_re = re.compile(r'data-i18n(?:-[a-z]+)?="([A-Za-z0-9_]+)"')
 
     missing_refs = []
     for p in (ROOT / "macos" / "Sources").glob("*.swift"):
@@ -63,6 +65,18 @@ def audit_locales_and_keys() -> None:
             continue
         txt = p.read_text(encoding="utf-8")
         for m in rust_key_re.finditer(txt):
+            if m.group(1) not in base_keys:
+                missing_refs.append(f"{p.name}:{m.group(1)}")
+
+    for p in (ROOT / "windows" / "ui").glob("*.js"):
+        txt = p.read_text(encoding="utf-8")
+        for m in js_key_re.finditer(txt):
+            if m.group(1) not in base_keys:
+                missing_refs.append(f"{p.name}:{m.group(1)}")
+
+    for p in (ROOT / "windows" / "ui").glob("*.html"):
+        txt = p.read_text(encoding="utf-8")
+        for m in html_key_re.finditer(txt):
             if m.group(1) not in base_keys:
                 missing_refs.append(f"{p.name}:{m.group(1)}")
 
@@ -81,6 +95,7 @@ def audit_zero_hardcoded_cjk_and_privacy() -> None:
     cjk_scan_files.extend(
         p for p in (ROOT / "windows" / "src").glob("*.rs") if p.name != "generated_i18n.rs"
     )
+    cjk_scan_files.extend((ROOT / "windows" / "ui").glob("*"))
 
     for p in cjk_scan_files:
         if not p.is_file():
@@ -104,7 +119,7 @@ def audit_zero_hardcoded_cjk_and_privacy() -> None:
         banned_tokens.append(env_user)
 
     privacy_files = []
-    for sub in ["protocol", "macos/Sources", "macos/Bridge", "windows/src", "scripts"]:
+    for sub in ["protocol", "macos/Sources", "macos/Bridge", "windows/src", "windows/ui", "scripts"]:
         d = ROOT / sub
         if d.exists():
             privacy_files.extend(p for p in d.rglob("*") if p.is_file() and not p.name.startswith("."))

@@ -74,6 +74,7 @@ pub struct HubEngine {
     pub stage_owner_peer: RwLock<Option<String>>,
     pub stage_monitor_id: RwLock<Option<String>>,
     pub stage_latest_frame: Mutex<Option<DecodedRgbaFrame>>,
+    pub stage_h264_sub: Mutex<Option<std::sync::mpsc::SyncSender<(bool, Vec<u8>)>>>,
     stage_decoder: Mutex<Option<MfH264Decoder>>,
 
     // Outbound Client Cast (Mirror to another Host)
@@ -100,6 +101,7 @@ pub struct HubEngine {
     pub remote_session_hash: AtomicU32,
     pub remote_cursor_shape: RwLock<String>,
     pub remote_latest_frame: Mutex<Option<DecodedRgbaFrame>>,
+    pub remote_h264_sub: Mutex<Option<std::sync::mpsc::SyncSender<(bool, Vec<u8>)>>>,
     remote_decoder: Mutex<Option<MfH264Decoder>>,
     pub audio_player: Mutex<WasapiPcmPlayer>,
 
@@ -135,6 +137,7 @@ impl HubEngine {
             stage_owner_peer: RwLock::new(None),
             stage_monitor_id: RwLock::new(None),
             stage_latest_frame: Mutex::new(None),
+            stage_h264_sub: Mutex::new(None),
             stage_decoder: Mutex::new(None),
             extend_status: RwLock::new("idle".into()),
             extend_host_id: RwLock::new(None),
@@ -155,6 +158,7 @@ impl HubEngine {
             remote_session_hash: AtomicU32::new(0),
             remote_cursor_shape: RwLock::new("default".into()),
             remote_latest_frame: Mutex::new(None),
+            remote_h264_sub: Mutex::new(None),
             remote_decoder: Mutex::new(None),
             audio_player: Mutex::new(WasapiPcmPlayer::start()),
             rx_bytes_accum: AtomicU64::new(0),
@@ -306,8 +310,8 @@ impl HubEngine {
         match ev {
             MediaIncomingEvent::VideoFrame {
                 session_hash,
-                annex_b,
-                ..
+                mut annex_b,
+                is_keyframe,
             } => {
                 let rem_h = self.remote_session_hash.load(Ordering::Relaxed);
                 let stg_h = self.stage_session_hash.load(Ordering::Relaxed);
@@ -315,6 +319,23 @@ impl HubEngine {
                     self.rx_frames_accum.fetch_add(1, Ordering::Relaxed);
                     self.rx_bytes_accum
                         .fetch_add(annex_b.len() as u64, Ordering::Relaxed);
+                    let mut sub_guard = self.remote_h264_sub.lock().unwrap();
+                    if let Some(ref tx) = *sub_guard {
+                        match tx.try_send((is_keyframe, annex_b)) {
+                            Ok(()) => return,
+                            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                                if let Some(ref peer) = *self.remote_target.read().unwrap() {
+                                    self.send_to_peer(&peer.device_id, &json!({"type": "request_idr"}));
+                                }
+                                return;
+                            }
+                            Err(std::sync::mpsc::TrySendError::Disconnected((_, recovered))) => {
+                                annex_b = recovered;
+                                *sub_guard = None;
+                            }
+                        }
+                    }
+                    drop(sub_guard);
                     let mut dec_guard = self.remote_decoder.lock().unwrap();
                     if dec_guard.is_none() {
                         *dec_guard = MfH264Decoder::new().ok();
@@ -325,6 +346,23 @@ impl HubEngine {
                         }
                     }
                 } else if session_hash != 0 && session_hash == stg_h {
+                    let mut sub_guard = self.stage_h264_sub.lock().unwrap();
+                    if let Some(ref tx) = *sub_guard {
+                        match tx.try_send((is_keyframe, annex_b)) {
+                            Ok(()) => return,
+                            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                                if let Some(ref owner) = *self.stage_owner_peer.read().unwrap() {
+                                    self.send_to_peer(owner, &json!({"type": "request_idr"}));
+                                }
+                                return;
+                            }
+                            Err(std::sync::mpsc::TrySendError::Disconnected((_, recovered))) => {
+                                annex_b = recovered;
+                                *sub_guard = None;
+                            }
+                        }
+                    }
+                    drop(sub_guard);
                     let mut dec_guard = self.stage_decoder.lock().unwrap();
                     if dec_guard.is_none() {
                         *dec_guard = MfH264Decoder::new().ok();
@@ -1176,6 +1214,8 @@ impl HubEngine {
             }
         }
         input_win32::set_prevent_display_sleep(true);
+        let mon_num = monitor_id.parse::<usize>().unwrap_or(1);
+        crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_STAGE_SHOW, mon_num);
         self.send_to_peer(
             &peer_id,
             &json!({"type": "extend_state", "status": "active", "monitorId": monitor_id}),
@@ -1251,6 +1291,11 @@ impl HubEngine {
                     &top.device_id,
                     &json!({"type": "extend_state", "status": "active", "monitorId": monitor_id}),
                 );
+                let mon_num = monitor_id.parse::<usize>().unwrap_or(1);
+                crate::webview_host::post_window_cmd(
+                    crate::webview_host::WM_APP_STAGE_SHOW,
+                    mon_num,
+                );
                 return;
             }
         }
@@ -1258,6 +1303,7 @@ impl HubEngine {
         *self.stage_owner_peer.write().unwrap() = None;
         *self.stage_monitor_id.write().unwrap() = None;
         *self.stage_latest_frame.lock().unwrap() = None;
+        crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_STAGE_HIDE, 0);
         input_win32::set_prevent_display_sleep(false);
     }
 

@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OneGlass</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="platform-win32">
+  <div class="win-caption-controls" id="winCaptionControls">
+    <button class="win-cap-btn" id="winMinBtn" aria-label="Minimize">
+      <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1"/></svg>
+    </button>
+    <button class="win-cap-btn" id="winMaxBtn" aria-label="Maximize">
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" stroke-width="1"/></svg>
+    </button>
+    <button class="win-cap-btn close" id="winCloseBtn" aria-label="Close">
+      <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" stroke-width="1.1"/></svg>
+    </button>
+  </div>
+  <div class="app-container" id="appShell">
+    <!-- Fixed-Height 44px Native Top Chrome (Never jumps across pages) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="back-pill-btn hidden" id="backFromSettingsBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          <span data-i18n="back">Back</span>
+        </button>
+
+        <div class="host-tabs hidden" id="hostTabs"></div>
+      </div>
+
+      <div class="topbar-drag-spacer"></div>
+
+      <div class="topbar-center hidden" id="topbarPageTitle" data-i18n="settings">Settings</div>
+
+      <div class="topbar-right">
+        <div class="pin-header-badge" id="pinHeaderBadge" data-i18n-title="pinTip">
+          <span class="pin-header-label" data-i18n="connectionCode">Code</span>
+          <strong class="pin-header-code" id="selfPinBadge">0000</strong>
+        </div>
+
+        <div class="self-pill" id="selfIdentityPill" data-i18n-title="selfNameTip">
+          <span class="status-dot"></span>
+          <span id="selfNameLabel">MacBook</span>
+        </div>
+
+        <button class="icon-btn" id="openSettingsBtn" data-i18n-title="settings" data-i18n-aria="settings">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- =====================================================================
+         VIEW 0: Step-by-Step Illustrated Onboarding (macOS Permissions)
+         Strictly: 1 Miniature UI Diagram + 1 Title + 1 Subtitle + 1 Primary CTA
+         ===================================================================== -->
+    <div class="onboarding-view hidden" id="onboardingPageView">
+      <div class="onboarding-stage">
+        <!-- Miniature Native macOS System Settings Illustration -->
+        <div class="ob-mini-macos">
+          <div class="ob-mini-titlebar">
+            <span class="ob-dot red"></span>
+            <span class="ob-dot amber"></span>
+            <span class="ob-dot green"></span>
+            <span class="ob-mini-win-label" data-i18n="obMockPrivacy">Privacy &amp; Security</span>
+          </div>
+          <div class="ob-mini-section-label" id="obMockCategoryLabel">Screen Recording</div>
+          <div class="ob-mini-app-row">
+            <div class="ob-mini-app-left">
+              <img src="/assets/icon.png" alt="" class="ob-mini-app-icon" />
+              <span class="ob-mini-app-name">OneGlass</span>
+            </div>
+            <div class="ob-mini-switch is-on" id="obMockSwitch">
+              <span class="ob-mini-knob"></span>
+            </div>
+          </div>
+        </div>
+
+        <h1 class="ob-title" id="obTitle">Allow Screen Recording</h1>
+        <p class="ob-subtitle" id="obSubtitle">Advances automatically once enabled.</p>
+
+        <button class="btn-primary ob-primary-btn" id="obPrimaryBtn">Open System Settings</button>
+
+        <div class="ob-foot-links">
+          <button class="text-quiet-link hidden" id="obPrevBtn">← Back</button>
+          <button class="text-quiet-link" id="obSkipBtn">Skip →</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- =====================================================================
+         VIEW 1: Home Display Stage View (Symmetrical Whitespace + Single Primary CTA)
+         ===================================================================== -->
+    <div class="page-view" id="stagePageView">
+      <main class="stage-center">
+        <div class="monitor-seg-bar hidden" id="stageMonitorTabs"></div>
+
+        <div class="monitor-sculpture">
+          <div class="monitor-bezel">
+            <div class="monitor-screen" id="monitorScreen">
+              <div class="screen-glass-hud">
+                <div class="radar-ring hidden" id="searchingRing"></div>
+                <div class="screen-eyebrow" id="screenEyebrow"></div>
+                <div class="screen-headline" id="screenHeadline">OneGlass</div>
+                <div class="screen-pin-hero hidden" id="screenPinHero">
+                  <span class="screen-pin-label" data-i18n="connectionCode">Code</span>
+                  <span class="screen-pin-digits" id="screenPinDigits">0000</span>
+                </div>
+                <div class="screen-caption" id="screenCaption"></div>
+              </div>
+            </div>
+            <div class="monitor-chin">One Glass</div>
+          </div>
+          <div class="monitor-stand-neck"></div>
+          <div class="monitor-stand-foot"></div>
+        </div>
+
+        <div class="queue-capsule hidden" id="queueCapsule">
+          <span class="queue-live-dot"></span>
+          <span id="queueCapsuleText"></span>
+        </div>
+
+        <!-- Single Primary CTA + Quiet Secondary Actions -->
+        <div class="primary-actions" id="primaryActions"></div>
+
+        <!-- Quiet Inline Mode & Arrangement Bar (No heavy pill clutter) -->
+        <div class="stage-inline-meta hidden" id="stageQuickParams">
+          <select id="stageModeQuickSelect" class="inline-quiet-select" aria-label="Mode">
+            <option value="extend" data-i18n="modeExtend">Extend Display</option>
+            <option value="main" data-i18n="modeMain">Main Display</option>
+            <option value="second_only" data-i18n="modeSecondOnly">Second Screen Only</option>
+            <option value="mirror" data-i18n="modeMirror">Mirror Display</option>
+          </select>
+          <span class="inline-meta-dot" id="stagePlacementDot">·</span>
+          <select id="stagePlacementQuickSelect" class="inline-quiet-select" aria-label="Arrangement">
+            <option value="right" data-i18n="posRight">Right</option>
+            <option value="left" data-i18n="posLeft">Left</option>
+            <option value="top" data-i18n="posTop">Above</option>
+            <option value="bottom" data-i18n="posBottom">Below</option>
+          </select>
+          <span class="inline-meta-dot" id="stageTelemetryDot">·</span>
+          <span class="inline-telemetry-text" id="stageNetStatusBar"></span>
+        </div>
+      </main>
+
+      <footer class="peripheral-footer hidden" id="peripheralFooter">
+        <span class="footer-label" data-i18n="otherDevices">Other Computers</span>
+        <div id="peripheralList" class="peripheral-chip-row"></div>
+      </footer>
+    </div>
+
+    <!-- =====================================================================
+         VIEW 2: Settings & About View
+         Strict Right-Edge Vertical Baseline Alignment on Every Control
+         ===================================================================== -->
+    <div class="settings-page-view hidden" id="settingsPageView">
+      <div class="settings-page-inner">
+        <section class="group-section">
+          <div class="group-caption" data-i18n="secDeviceShare">Device &amp; Display Sharing</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <span class="row-title" data-i18n="deviceName">Device Name</span>
+              <input type="text" id="deviceNameInput" class="clean-input" data-i18n-placeholder="deviceName" />
+            </div>
+            <div class="group-row">
+              <span class="row-title" data-i18n="language">Language</span>
+              <select id="languageSelect" class="clean-select">
+                <option value="system" data-i18n="langSystem">Follow System</option>
+                <option value="zh-Hans">&#31616;&#20307;&#20013;&#25991;</option>
+                <option value="zh-Hant">&#32321;&#39636;&#20013;&#25991;</option>
+                <option value="en">English</option>
+                <option value="ja">&#26085;&#26412;&#35486;</option>
+              </select>
+            </div>
+            <div class="group-row">
+              <div class="row-label-stack">
+                <div class="row-title" data-i18n="shareConnectedDisplay">Share Connected Monitors</div>
+                <div class="row-sub" data-i18n="shareConnectedSub">Keep enabled on the computer wired to your monitor</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="isDisplayHostToggle" />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+            <div class="group-row hidden" id="hostMonitorRow">
+              <span class="row-title" data-i18n="sharedScreen">Default Monitor</span>
+              <select id="hostMonitorSelect" class="clean-select"></select>
+            </div>
+            <div class="group-row">
+              <span class="row-title" data-i18n="lanAddress">Local Network IP</span>
+              <span class="row-trailing-value mono" id="localIpSummary">-</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="group-section">
+          <div class="group-caption" data-i18n="secDisplayInput">Display &amp; Stream</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <span class="row-title" data-i18n="defaultDisplayMode">Display Mode</span>
+              <select id="extendModeSelect" class="clean-select">
+                <option value="extend" data-i18n="modeExtend">Extend Display</option>
+                <option value="main" data-i18n="modeMain">Main Display</option>
+                <option value="second_only" data-i18n="modeSecondOnly">Second Screen Only</option>
+                <option value="mirror" data-i18n="modeMirror">Mirror Display</option>
+              </select>
+            </div>
+            <div class="group-row" id="extendPlacementRow">
+              <span class="row-title" data-i18n="displayPlacement">Monitor Arrangement</span>
+              <select id="extendPlacementSelect" class="clean-select">
+                <option value="right" data-i18n="posRight">Right</option>
+                <option value="left" data-i18n="posLeft">Left</option>
+                <option value="top" data-i18n="posTop">Above</option>
+                <option value="bottom" data-i18n="posBottom">Below</option>
+              </select>
+            </div>
+            <div class="group-row" id="extendResRow">
+              <span class="row-title" data-i18n="displayResolution">Resolution</span>
+              <select id="extendResSelect" class="clean-select">
+                <option value="2560x1440_hidpi" data-i18n="res2kHidpi">2560 × 1440 HiDPI</option>
+                <option value="2048x1152_hidpi" data-i18n="res2kComfort">2048 × 1152 HiDPI</option>
+                <option value="1920x1080_hidpi" data-i18n="res1080Hidpi">1920 × 1080 HiDPI</option>
+                <option value="2560x1440_1x" data-i18n="res2k1x">2560 × 1440 Standard</option>
+              </select>
+            </div>
+            <div class="group-row">
+              <span class="row-title" data-i18n="refreshRate">Refresh Rate</span>
+              <select id="fpsSelect" class="clean-select">
+                <option value="120" data-i18n="fps120">120 Hz</option>
+                <option value="90" data-i18n="fps90">90 Hz</option>
+                <option value="60" data-i18n="fps60">60 Hz</option>
+                <option value="30" data-i18n="fps30">30 Hz</option>
+              </select>
+            </div>
+            <div class="group-row">
+              <span class="row-title" data-i18n="streamBitrate">Stream Bitrate</span>
+              <select id="bitrateSelect" class="clean-select">
+                <option value="35" data-i18n="br35">35 Mbps</option>
+                <option value="60" data-i18n="br60">60 Mbps</option>
+                <option value="100" data-i18n="br100">100 Mbps</option>
+                <option value="15" data-i18n="br15">15 Mbps</option>
+              </select>
+            </div>
+            <div class="group-row">
+              <div class="row-label-stack">
+                <div class="row-title" data-i18n="swapCtrlCmd">Swap Windows Ctrl &amp; Mac ⌘</div>
+                <div class="row-sub" data-i18n="swapCtrlCmdSub">Keep familiar shortcuts across platforms</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="swapCtrlCmdToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="group-section">
+          <div class="group-caption" data-i18n="secAudio">Audio Routing</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <div class="row-label-stack">
+                <div class="row-title" data-i18n="audioOnDisplay">Play Audio Through Shared Monitor</div>
+                <div class="row-sub" data-i18n="audioOnDisplaySub">Route audio to the monitor and mute built-in speakers</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="playAudioOnDisplayToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+            <div class="group-row">
+              <div class="row-label-stack">
+                <div class="row-title" data-i18n="streamRemoteAudio">Play Remote Computer Audio</div>
+                <div class="row-sub" data-i18n="streamRemoteAudioSub">Listen to system audio from the controlled computer</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="streamTargetAudioToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+            <div class="group-row">
+              <div class="row-label-stack">
+                <div class="row-title" data-i18n="muteRemoteSpeaker">Mute Remote Speakers While Streaming</div>
+                <div class="row-sub" data-i18n="muteRemoteSpeakerSub">Prevent echo on the same desk</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="muteTargetSpeakersToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="group-section">
+          <div class="group-caption" data-i18n="secSecurity">Connection &amp; Security</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <div class="row-label-stack">
+                <div class="row-title" data-i18n="selfPinTitle">Connection Code</div>
+                <div class="row-sub" data-i18n="selfPinSub">New devices verify once and stay trusted</div>
+              </div>
+              <div class="row-trailing-group">
+                <strong id="settingsPinValue" class="pin-inline-digits">0000</strong>
+                <button class="row-action-link" id="regenPinBtn" data-i18n="changePin">Reset</button>
+              </div>
+            </div>
+            <div class="group-row">
+              <span class="row-title" data-i18n="requirePinNew">Require Code for New Devices</span>
+              <label class="apple-switch">
+                <input type="checkbox" id="requirePinToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+            <div class="group-row">
+              <div class="row-label-stack">
+                <div class="row-title" data-i18n="manualIpTitle">Connect via IP Address</div>
+                <div class="row-sub" data-i18n="manualIpSub">For networks with multicast isolation</div>
+              </div>
+              <div class="row-trailing-group">
+                <input type="text" id="manualIpInput" class="clean-input mono" placeholder="192.168.x.x" />
+                <button class="row-action-link" id="addManualIpBtn" data-i18n="connectBtn">Connect</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- About, Compliance Links & Gentle Buyout Status -->
+        <section class="group-section">
+          <div class="group-caption" data-i18n="secAbout">About &amp; Support</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <span class="row-title" data-i18n="versionLabel">Version</span>
+              <span class="row-trailing-value mono" id="aboutVersionValue">1.1.0</span>
+            </div>
+            <div class="group-row">
+              <span class="row-title" data-i18n="licenseStatusLabel">Edition</span>
+              <div class="row-trailing-group">
+                <span class="row-trailing-value" id="aboutLicenseValue">Lifetime Pro</span>
+                <button class="row-action-link hidden" id="openBuyoutBtn" data-i18n="unlockProLink">Unlock…</button>
+              </div>
+            </div>
+            <div class="group-row hidden" id="reopenOnboardingRow">
+              <span class="row-title" data-i18n="reopenOnboarding">Permissions Setup Guide</span>
+              <button class="row-action-link" id="reopenOnboardingBtn" data-i18n="reopenAction">Open Guide</button>
+            </div>
+            <div class="group-row">
+              <span class="row-title" data-i18n="rateApp">Rate OneGlass</span>
+              <button class="row-action-link" data-open-link="appStoreReview" data-i18n="rateAction">Rate</button>
+            </div>
+            <div class="group-row">
+              <span class="row-title" data-i18n="feedbackTitle">Support &amp; Feedback</span>
+              <button class="row-action-link" data-open-link="support" data-i18n="feedbackAction">Open Support</button>
+            </div>
+            <div class="group-row">
+              <span class="row-title" data-i18n="privacyTitle">Privacy Policy</span>
+              <button class="row-action-link" data-open-link="privacy" data-i18n="privacyAction">View</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- DEBUG-ONLY License State Switcher (Automatically hidden in packaged Release builds) -->
+        <section class="group-section hidden" id="debugLicenseSection">
+          <div class="group-caption" data-i18n="debugSectionTitle">DEBUG License State</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <span class="row-title">DEBUG</span>
+              <div class="debug-seg-bar" id="debugLicenseSeg">
+                <button class="debug-seg-btn" data-debug-tier="pro" data-i18n="debugStatePro">Lifetime Pro</button>
+                <button class="debug-seg-btn" data-debug-tier="trial" data-i18n="debugStateTrial">In Trial</button>
+                <button class="debug-seg-btn" data-debug-tier="expired" data-i18n="debugStateExpired">Expired</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       Native Screen-Sharing Style Remote Workspace
+       Single-surface menus (no nested box-in-box)
+       ======================================================================= -->
+  <div class="remote-workspace hidden" id="remoteViewerOverlay">
+    <header class="remote-titlebar" id="remoteTitlebar">
+      <div class="remote-titlebar-left">
+        <span class="remote-window-title" id="remoteTargetTitle">Windows</span>
+        <div class="remote-screen-seg hidden" id="remoteMonitorSeg" role="tablist"></div>
+      </div>
+
+      <div class="remote-titlebar-drag"></div>
+
+      <div class="remote-titlebar-actions">
+        <button class="remote-net-pill" id="remoteNetStatusBtn" data-i18n-title="tuningTip">
+          <span class="net-dot excellent" id="remoteNetDot"></span>
+          <span id="remoteNetSummary">-- ms</span>
+        </button>
+
+        <button class="toolbar-icon-btn" id="remoteAudioToggleBtn" data-i18n-title="audioOnTip" data-i18n-aria="audioOnTip">
+          <svg class="icon-vol-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg class="icon-vol-off hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="22" y1="9" x2="16" y2="15"></line>
+            <line x1="16" y1="9" x2="22" y2="15"></line>
+          </svg>
+        </button>
+
+        <button class="toolbar-icon-btn" id="remoteFitToggleBtn" data-i18n-title="fitWindowTip" data-i18n-aria="fitWindowTip">
+          <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="4" width="20" height="16" rx="2.5"></rect>
+            <path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"></path>
+          </svg>
+        </button>
+
+        <div class="toolbar-dropdown-wrap">
+          <button class="toolbar-icon-btn" id="remoteFileBtn" data-i18n-title="fileTransferTip" data-i18n-aria="fileTransferTip">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+              <line x1="12" y1="11" x2="12" y2="17"></line>
+              <polyline points="9.5 13.5 12 11 14.5 13.5"></polyline>
+            </svg>
+          </button>
+          <!-- Single-Surface File Transfer Menu (Zero nested card-in-card) -->
+          <div class="toolbar-menu file-popover hidden" id="remoteFileMenu">
+            <button class="file-send-hero-btn" id="sendLocalFilesBtn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <span data-i18n="sendLocalFiles">Send Local Files…</span>
+            </button>
+            <div class="file-drop-hint" data-i18n="dropFileHint">Drop files onto remote view to send to Downloads</div>
+
+            <div class="toolbar-menu-sep"></div>
+
+            <div class="file-pull-header">
+              <span class="tc-label" data-i18n="pullFromRemote">Pull from Remote Folders</span>
+              <button class="file-nav-up-btn hidden" id="remoteFileUpBtn" data-i18n="navUp">↑ Up</button>
+            </div>
+
+            <div class="flat-tab-row" id="remoteFileRootRow">
+              <button class="flat-tab-btn active" data-file-root="downloads" data-i18n="dirDownloads">Downloads</button>
+              <button class="flat-tab-btn" data-file-root="desktop" data-i18n="dirDesktop">Desktop</button>
+              <button class="flat-tab-btn" data-file-root="documents" data-i18n="dirDocuments">Documents</button>
+            </div>
+
+            <div class="file-browser-path hidden" id="remoteFilePathBar"></div>
+
+            <div class="file-browser-list" id="remoteFileList">
+              <div class="file-empty-tip" data-i18n="loadingDir">Loading…</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar-dropdown-wrap">
+          <button class="toolbar-icon-btn has-chevron" id="remoteMoreKeysBtn" data-i18n-title="keysMenuTip" data-i18n-aria="keysMenuTip">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="2.5"></rect>
+              <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 13h6"></path>
+            </svg>
+            <svg class="mini-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <div class="toolbar-menu hidden" id="remoteKeysMenu">
+            <button class="toolbar-menu-item" id="remoteCursorModeBtn" data-i18n="zeroLagCursorOn">Zero-Latency Cursor: On</button>
+            <button class="toolbar-menu-item" id="remoteCmdSwapBtn" data-i18n="cmdSwapOn">Map ⌘ to Ctrl: On</button>
+            <div class="toolbar-menu-sep"></div>
+            <button class="toolbar-menu-item" data-combo="win" data-i18n="sendWinKey">Send Windows Start Key</button>
+            <button class="toolbar-menu-item" data-combo="alt_tab" data-i18n="sendAltTab">Switch Remote Window</button>
+            <button class="toolbar-menu-item" data-combo="win_d" data-i18n="sendWinD">Show Remote Desktop</button>
+            <button class="toolbar-menu-item" data-combo="task_mgr" data-i18n="sendTaskMgr">Open Task Manager</button>
+          </div>
+        </div>
+
+        <div class="toolbar-dropdown-wrap">
+          <button class="toolbar-icon-btn" id="remoteSettingsBtn" data-i18n-title="tuningTip" data-i18n-aria="tuningTip">
+            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+          <!-- Clean Single-Surface Network & Quality Popover (No codec badge, no nested metric cards) -->
+          <div class="toolbar-menu tuning-popover hidden" id="remoteSettingsMenu">
+            <div class="tuning-head">
+              <div class="tuning-grade-wrap">
+                <span class="net-dot excellent" id="tuningGradeDot"></span>
+                <span class="tuning-grade-title" id="tuningGradeText">Excellent</span>
+              </div>
+              <span class="tuning-rtt-text mono" id="tmRtt">-- ms</span>
+            </div>
+
+            <div class="tuning-stat-line">
+              <span><span data-i18n="fpsLabel">FPS</span> <strong id="tmFps">--</strong></span>
+              <span>·</span>
+              <span><span data-i18n="bitrateLabel">Bitrate</span> <strong id="tmMbps">--</strong></span>
+              <span>·</span>
+              <span id="tmResLoss">--</span>
+            </div>
+
+            <div class="toolbar-menu-sep"></div>
+
+            <div class="tuning-control-group">
+              <div class="tc-label" data-i18n="targetFpsLabel">Refresh Rate</div>
+              <div class="flat-tab-row" id="tuningFpsRow">
+                <button class="flat-tab-btn" data-remote-fps="30">30Hz</button>
+                <button class="flat-tab-btn" data-remote-fps="60">60Hz</button>
+                <button class="flat-tab-btn" data-remote-fps="90">90Hz</button>
+                <button class="flat-tab-btn active" data-remote-fps="120">120Hz</button>
+              </div>
+            </div>
+
+            <div class="tuning-control-group">
+              <div class="tc-label" data-i18n="targetBitrateLabel">Bitrate</div>
+              <div class="flat-tab-row" id="tuningBitrateRow">
+                <button class="flat-tab-btn" data-remote-bitrate="15">15M</button>
+                <button class="flat-tab-btn" data-remote-bitrate="35">35M</button>
+                <button class="flat-tab-btn active" data-remote-bitrate="60">60M</button>
+                <button class="flat-tab-btn" data-remote-bitrate="100">100M</button>
+              </div>
+            </div>
+
+            <div class="toolbar-menu-sep"></div>
+            <button class="toolbar-menu-item" data-remote-open-settings="1" data-i18n="openFullSettings">Open Full Settings…</button>
+          </div>
+        </div>
+
+        <button class="toolbar-icon-btn" id="remoteFullscreenBtn" data-i18n-title="enterFullscreen" data-i18n-aria="enterFullscreen">
+          <svg class="icon-fs-enter" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+          <svg class="icon-fs-exit hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 14 10 14 10 20"></polyline>
+            <polyline points="20 10 14 10 14 4"></polyline>
+            <line x1="14" y1="10" x2="21" y2="3"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
+
+        <span class="toolbar-v-sep"></span>
+
+        <button class="toolbar-end-btn" id="closeRemoteBtn" data-i18n="endSession">End</button>
+      </div>
+    </header>
+
+    <div class="remote-menu-backdrop hidden" id="remoteMenuBackdrop"></div>
+
+    <!-- Drag-and-Drop File Send Shield -->
+    <div class="remote-drop-overlay hidden" id="remoteDropOverlay">
+      <div class="remote-drop-card">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="17 8 12 3 7 8"></polyline>
+          <line x1="12" y1="3" x2="12" y2="15"></line>
+        </svg>
+        <div class="remote-drop-title" id="remoteDropTitle">Drop to Send</div>
+        <div class="remote-drop-sub" data-i18n="dropOverlaySub">Direct LAN transfer</div>
+      </div>
+    </div>
+
+    <div class="remote-viewport-area" id="remoteViewportArea">
+      <canvas id="remoteVideo" class="remote-video-stage" tabindex="0"></canvas>
+    </div>
+  </div>
+
+  <!-- 4-Digit Connection Code Sheet (Single Surface, Zero Nested Boxes) -->
+  <div class="sheet-backdrop hidden" id="pinModal">
+    <div class="sheet-card pin-sheet-card">
+      <div class="sheet-title" id="pinModalTitle">Connect</div>
+      <div class="row-sub" id="pinModalDesc" data-i18n="pinModalDesc">Enter 4-digit code</div>
+      <div class="pin-boxes" id="pinInputGroup">
+        <input type="text" maxlength="1" class="pin-box" inputmode="numeric" />
+        <input type="text" maxlength="1" class="pin-box" inputmode="numeric" />
+        <input type="text" maxlength="1" class="pin-box" inputmode="numeric" />
+        <input type="text" maxlength="1" class="pin-box" inputmode="numeric" />
+      </div>
+      <div id="pinErrorMsg" class="pin-error-text"></div>
+      <button class="text-quiet-link" id="cancelPinBtn" data-i18n="cancelBtn">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Gentle Lifetime Buyout Sheet (Single Primary CTA + Restore / Privacy / Support Links) -->
+  <div class="sheet-backdrop hidden" id="proBuyoutModal">
+    <div class="sheet-card buyout-sheet-card">
+      <img src="/assets/icon.png" alt="OneGlass" class="buyout-app-icon" />
+      <div class="sheet-title" data-i18n="proSheetTitle">Unlock OneGlass Lifetime Pro</div>
+      <div class="row-sub buyout-sub" data-i18n="proSheetSub">One-time purchase, yours forever.</div>
+
+      <ul class="buyout-feature-list">
+        <li data-i18n="proFeat1">120Hz high-refresh streaming</li>
+        <li data-i18n="proFeat2">Main Display &amp; Second Screen Only modes</li>
+        <li data-i18n="proFeat3">High-speed LAN file transfer</li>
+      </ul>
+
+      <button class="btn-primary buyout-primary-btn" id="confirmBuyoutBtn" data-i18n="proBuyBtn">Unlock Lifetime Pro</button>
+
+      <div class="buyout-footer-links">
+        <button class="text-quiet-link" id="restorePurchaseBtn" data-i18n="proRestoreBtn">Restore Purchase</button>
+        <span class="inline-meta-dot">·</span>
+        <button class="text-quiet-link" data-open-link="privacy" data-i18n="privacyTitle">Privacy Policy</button>
+        <span class="inline-meta-dot">·</span>
+        <button class="text-quiet-link" data-open-link="support" data-i18n="feedbackTitle">Support</button>
+      </div>
+      <button class="text-quiet-link" id="closeBuyoutBtn" data-i18n="proLaterBtn">Continue with Free Basic Features</button>
+    </div>
+  </div>
+
+  <!-- Live File Transfer Progress Capsule -->
+  <div class="file-transfer-hud hidden" id="fileTransferHud">
+    <div class="fth-top">
+      <span class="fth-title" id="fthTitle">Transferring…</span>
+      <span class="fth-meta" id="fthMeta">0%</span>
+    </div>
+    <div class="fth-bar-track" id="fthBarTrack">
+      <div class="fth-bar-fill" id="fthBarFill"></div>
+    </div>
+    <div class="fth-actions hidden" id="fthActions">
+      <button class="fth-link-btn" id="fthRevealBtn" data-i18n="revealInFolder">Show in Folder</button>
+      <button class="fth-close-btn" id="fthDismissBtn" aria-label="Close">✕</button>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastContainer"></div>
+
+  <script src="/app_win.js"></script>
+</body>
+</html>
