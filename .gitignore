@@ -1,6 +1,7 @@
-node_modules/
 dist/
+macos/.build/
+macos/build/
+windows/target/
 .DS_Store
 .icon-designer/
-native/bin/
 *.log

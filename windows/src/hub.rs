@@ -1,0 +1,1547 @@
+use crate::audio_wasapi::{WasapiLoopbackCapture, WasapiPcmPlayer};
+use crate::capture_wgc::{enumerate_monitors, WgcMonitorCapturer};
+use crate::config::{
+    fnv1a_hash32, hmac_sign_hex, hmac_verify_hex, now_ms, random_hex, ConfigStore, MonitorInfo,
+    StackMember, TrustedPeer,
+};
+use crate::files::{
+    list_local_directory, parse_query_map, percent_encode, resolve_safe_local_path,
+    unique_destination_path, user_root_dir, RemoteFileEntry, TransferProgress,
+};
+use crate::h264_mf::{DecodedRgbaFrame, MfH264Decoder, MfH264Encoder};
+use crate::input_win32;
+use crate::media_udp::{MediaDatagramSocket, MediaIncomingEvent};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PeerSnapshot {
+    pub device_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub ip: String,
+    pub ctrl_port: u16,
+    pub media_port: u16,
+    pub is_display_host: bool,
+    pub require_pin: bool,
+    pub monitors: Vec<MonitorInfo>,
+    pub monitor_stacks: HashMap<String, Vec<StackMember>>,
+    pub last_seen_ms: u64,
+}
+
+pub struct PeerConnHandle {
+    pub peer_id: Mutex<String>,
+    pub remote_ip: String,
+    pub authenticated: AtomicBool,
+    writer: Mutex<TcpStream>,
+}
+
+impl PeerConnHandle {
+    pub fn send_json(&self, val: &Value) {
+        let Ok(mut s) = serde_json::to_vec(val) else {
+            return;
+        };
+        s.push(b'\n');
+        if let Ok(mut w) = self.writer.lock() {
+            let _ = w.write_all(&s);
+            let _ = w.flush();
+        }
+    }
+}
+
+pub struct HubEngine {
+    pub config: Arc<ConfigStore>,
+    pub media_udp: RwLock<Option<Arc<MediaDatagramSocket>>>,
+    pub ctrl_port: AtomicU32,
+    pub lan_ips: RwLock<Vec<String>>,
+    pub monitors: RwLock<Vec<MonitorInfo>>,
+    pub peers: RwLock<HashMap<String, PeerSnapshot>>,
+    pub connections: RwLock<HashMap<String, Arc<PeerConnHandle>>>,
+
+    // Host Stage LIFO Stack
+    pub local_stacks: RwLock<HashMap<String, Vec<StackMember>>>,
+    pub stack_session_hashes: RwLock<HashMap<String, u32>>,
+    pub stage_session_hash: AtomicU32,
+    pub stage_owner_peer: RwLock<Option<String>>,
+    pub stage_monitor_id: RwLock<Option<String>>,
+    pub stage_latest_frame: Mutex<Option<DecodedRgbaFrame>>,
+    stage_decoder: Mutex<Option<MfH264Decoder>>,
+
+    // Outbound Client Cast (Mirror to another Host)
+    pub extend_status: RwLock<String>, // "idle" | "connecting" | "active" | "parked"
+    pub extend_host_id: RwLock<Option<String>>,
+    pub extend_monitor_id: RwLock<Option<String>>,
+    pub outbound_extend_hash: AtomicU32,
+    pub outbound_extend_dest: RwLock<Option<SocketAddr>>,
+    outbound_capture: Mutex<Option<WgcMonitorCapturer>>,
+    outbound_force_idr: Arc<AtomicBool>,
+
+    // Inbound Remote Control (Being Controlled — WGC Cursor-Free!)
+    pub inbound_remote_hash: AtomicU32,
+    pub inbound_remote_monitor: RwLock<String>,
+    pub inbound_remote_dest: RwLock<Option<SocketAddr>>,
+    inbound_capture: Mutex<Option<WgcMonitorCapturer>>,
+    inbound_force_idr: Arc<AtomicBool>,
+    inbound_audio: Mutex<Option<WasapiLoopbackCapture>>,
+
+    // Outbound Remote Control (Controlling another Mac/PC)
+    pub remote_target: RwLock<Option<PeerSnapshot>>,
+    pub remote_session_id: RwLock<Option<String>>,
+    pub remote_monitor_id: RwLock<Option<String>>,
+    pub remote_session_hash: AtomicU32,
+    pub remote_cursor_shape: RwLock<String>,
+    pub remote_latest_frame: Mutex<Option<DecodedRgbaFrame>>,
+    remote_decoder: Mutex<Option<MfH264Decoder>>,
+    pub audio_player: Mutex<WasapiPcmPlayer>,
+
+    // Live Telemetry & UI Notifications
+    pub rx_bytes_accum: AtomicU64,
+    pub rx_frames_accum: AtomicU32,
+    pub live_fps: AtomicU32,
+    pub live_kbps: AtomicU32,
+    pub remote_dir_entries: RwLock<Vec<RemoteFileEntry>>,
+    pub remote_dir_loading: AtomicBool,
+    pub transfer_hud: RwLock<Option<TransferProgress>>,
+    pub toast_msg: RwLock<Option<(String, u64)>>,
+    pub pending_pin_peer: RwLock<Option<(PeerSnapshot, String)>>, // (peer, action: "extend"|"remote")
+    pub pin_error_code: RwLock<Option<String>>,
+    pair_waiters: Mutex<HashMap<String, std::sync::mpsc::Sender<(bool, Option<String>, Option<String>)>>>,
+
+    running: AtomicBool,
+}
+
+impl HubEngine {
+    pub fn new(config: Arc<ConfigStore>) -> Arc<Self> {
+        Arc::new(Self {
+            config,
+            media_udp: RwLock::new(None),
+            ctrl_port: AtomicU32::new(42890),
+            lan_ips: RwLock::new(Vec::new()),
+            monitors: RwLock::new(Vec::new()),
+            peers: RwLock::new(HashMap::new()),
+            connections: RwLock::new(HashMap::new()),
+            local_stacks: RwLock::new(HashMap::new()),
+            stack_session_hashes: RwLock::new(HashMap::new()),
+            stage_session_hash: AtomicU32::new(0),
+            stage_owner_peer: RwLock::new(None),
+            stage_monitor_id: RwLock::new(None),
+            stage_latest_frame: Mutex::new(None),
+            stage_decoder: Mutex::new(None),
+            extend_status: RwLock::new("idle".into()),
+            extend_host_id: RwLock::new(None),
+            extend_monitor_id: RwLock::new(None),
+            outbound_extend_hash: AtomicU32::new(0),
+            outbound_extend_dest: RwLock::new(None),
+            outbound_capture: Mutex::new(None),
+            outbound_force_idr: Arc::new(AtomicBool::new(false)),
+            inbound_remote_hash: AtomicU32::new(0),
+            inbound_remote_monitor: RwLock::new("1".into()),
+            inbound_remote_dest: RwLock::new(None),
+            inbound_capture: Mutex::new(None),
+            inbound_force_idr: Arc::new(AtomicBool::new(false)),
+            inbound_audio: Mutex::new(None),
+            remote_target: RwLock::new(None),
+            remote_session_id: RwLock::new(None),
+            remote_monitor_id: RwLock::new(None),
+            remote_session_hash: AtomicU32::new(0),
+            remote_cursor_shape: RwLock::new("default".into()),
+            remote_latest_frame: Mutex::new(None),
+            remote_decoder: Mutex::new(None),
+            audio_player: Mutex::new(WasapiPcmPlayer::start()),
+            rx_bytes_accum: AtomicU64::new(0),
+            rx_frames_accum: AtomicU32::new(0),
+            live_fps: AtomicU32::new(0),
+            live_kbps: AtomicU32::new(0),
+            remote_dir_entries: RwLock::new(Vec::new()),
+            remote_dir_loading: AtomicBool::new(false),
+            transfer_hud: RwLock::new(None),
+            toast_msg: RwLock::new(None),
+            pending_pin_peer: RwLock::new(None),
+            pin_error_code: RwLock::new(None),
+            pair_waiters: Mutex::new(HashMap::new()),
+            running: AtomicBool::new(false),
+        })
+    }
+
+    pub fn start(self: &Arc<Self>, ctrl_port: u16, media_port: u16, enable_discovery: bool) {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.refresh_hardware();
+
+        let eng_media = self.clone();
+        if let Ok(udp) = MediaDatagramSocket::bind_and_start(media_port, move |ev| {
+            eng_media.on_media_event(ev);
+        }) {
+            *self.media_udp.write().unwrap() = Some(udp);
+        }
+
+        let listener = TcpListener::bind(("0.0.0.0", ctrl_port))
+            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
+            .expect("Failed to bind TCP control listener");
+        let actual_ctrl = listener.local_addr().map(|a| a.port()).unwrap_or(ctrl_port);
+        self.ctrl_port.store(actual_ctrl as u32, Ordering::SeqCst);
+
+        let eng_accept = self.clone();
+        let _ = thread::Builder::new()
+            .name("og-ctrl-accept".into())
+            .spawn(move || {
+                for incoming in listener.incoming().flatten() {
+                    if !eng_accept.running.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let e = eng_accept.clone();
+                    let _ = thread::spawn(move || e.handle_tcp_socket(incoming));
+                }
+            });
+
+        if enable_discovery {
+            let eng_disc = self.clone();
+            let _ = thread::Builder::new()
+                .name("og-discovery".into())
+                .spawn(move || eng_disc.discovery_loop());
+        }
+
+        let eng_tick = self.clone();
+        let _ = thread::Builder::new()
+            .name("og-telemetry".into())
+            .spawn(move || {
+                while eng_tick.running.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_secs(1));
+                    let frames = eng_tick.rx_frames_accum.swap(0, Ordering::Relaxed);
+                    let bytes = eng_tick.rx_bytes_accum.swap(0, Ordering::Relaxed);
+                    eng_tick.live_fps.store(frames, Ordering::Relaxed);
+                    eng_tick
+                        .live_kbps
+                        .store(((bytes * 8) / 1000) as u32, Ordering::Relaxed);
+                    let cutoff = now_ms().saturating_sub(8_500);
+                    eng_tick
+                        .peers
+                        .write()
+                        .unwrap()
+                        .retain(|_, p| p.last_seen_ms >= cutoff);
+                }
+            });
+    }
+
+    pub fn shutdown(&self) {
+        self.running.store(false, Ordering::SeqCst);
+        self.stop_remote_session();
+        self.stop_extend_session(true);
+        self.stop_inbound_remote();
+        if let Some(ref udp) = *self.media_udp.read().unwrap() {
+            udp.stop();
+        }
+        input_win32::set_prevent_display_sleep(false);
+    }
+
+    pub fn set_inbound_speaker_mute(&self, mute: bool) {
+        if let Ok(guard) = self.inbound_audio.lock() {
+            if let Some(ref cap) = *guard {
+                cap.set_mute_speakers(mute);
+            }
+        }
+    }
+
+    pub fn show_toast(&self, text: String) {
+        *self.toast_msg.write().unwrap() = Some((text, now_ms() + 2600));
+    }
+
+    pub fn refresh_hardware(&self) {
+        let cfg = self.config.read();
+        let mons = enumerate_monitors("Display");
+        {
+            let mut stacks = self.local_stacks.write().unwrap();
+            for m in &mons {
+                let entry = stacks.entry(m.id.clone()).or_default();
+                if entry.is_empty() {
+                    entry.push(StackMember {
+                        device_id: cfg.device_id.clone(),
+                        device_name: cfg.device_name.clone(),
+                        platform: "win32".into(),
+                        role: "host".into(),
+                    });
+                } else {
+                    entry[0].device_name = cfg.device_name.clone();
+                }
+            }
+        }
+        *self.monitors.write().unwrap() = mons;
+        *self.lan_ips.write().unwrap() = detect_local_ipv4s();
+    }
+
+    pub fn build_info_json(&self) -> Value {
+        let cfg = self.config.read();
+        let m_port = self
+            .media_udp
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|u| u.bound_port())
+            .unwrap_or(42891);
+        json!({
+            "magic": "ONEGLASS_V2",
+            "deviceId": cfg.device_id,
+            "deviceName": cfg.device_name,
+            "platform": "win32",
+            "ctrlPort": self.ctrl_port.load(Ordering::Relaxed),
+            "mediaPort": m_port,
+            "isDisplayHost": cfg.is_display_host,
+            "requirePin": cfg.require_pin_pairing,
+            "monitors": *self.monitors.read().unwrap(),
+            "monitorStacks": *self.local_stacks.read().unwrap(),
+        })
+    }
+
+    fn on_media_event(&self, ev: MediaIncomingEvent) {
+        match ev {
+            MediaIncomingEvent::VideoFrame {
+                session_hash,
+                annex_b,
+                ..
+            } => {
+                let rem_h = self.remote_session_hash.load(Ordering::Relaxed);
+                let stg_h = self.stage_session_hash.load(Ordering::Relaxed);
+                if session_hash != 0 && session_hash == rem_h {
+                    self.rx_frames_accum.fetch_add(1, Ordering::Relaxed);
+                    self.rx_bytes_accum
+                        .fetch_add(annex_b.len() as u64, Ordering::Relaxed);
+                    let mut dec_guard = self.remote_decoder.lock().unwrap();
+                    if dec_guard.is_none() {
+                        *dec_guard = MfH264Decoder::new().ok();
+                    }
+                    if let Some(ref mut dec) = *dec_guard {
+                        if let Some(rgb) = dec.decode_annex_b(&annex_b) {
+                            *self.remote_latest_frame.lock().unwrap() = Some(rgb);
+                        }
+                    }
+                } else if session_hash != 0 && session_hash == stg_h {
+                    let mut dec_guard = self.stage_decoder.lock().unwrap();
+                    if dec_guard.is_none() {
+                        *dec_guard = MfH264Decoder::new().ok();
+                    }
+                    if let Some(ref mut dec) = *dec_guard {
+                        if let Some(rgb) = dec.decode_annex_b(&annex_b) {
+                            *self.stage_latest_frame.lock().unwrap() = Some(rgb);
+                        }
+                    }
+                }
+            }
+            MediaIncomingEvent::NeedKeyframe { session_hash } => {
+                if session_hash != 0 && session_hash == self.remote_session_hash.load(Ordering::Relaxed) {
+                    if let Some(ref peer) = *self.remote_target.read().unwrap() {
+                        self.send_to_peer(&peer.device_id, &json!({"type": "request_idr"}));
+                    }
+                } else if session_hash != 0
+                    && session_hash == self.stage_session_hash.load(Ordering::Relaxed)
+                {
+                    if let Some(ref owner) = *self.stage_owner_peer.read().unwrap() {
+                        self.send_to_peer(owner, &json!({"type": "request_idr"}));
+                    }
+                }
+            }
+            MediaIncomingEvent::AudioPcm {
+                session_hash,
+                pcm_bytes,
+                ..
+            } => {
+                let rem_h = self.remote_session_hash.load(Ordering::Relaxed);
+                let stg_h = self.stage_session_hash.load(Ordering::Relaxed);
+                if session_hash != 0 && (session_hash == rem_h || session_hash == stg_h) {
+                    if let Ok(player) = self.audio_player.lock() {
+                        player.enqueue_stereo_i16(&pcm_bytes);
+                    }
+                }
+            }
+            MediaIncomingEvent::PointerMove {
+                session_hash,
+                nx,
+                ny,
+                ..
+            } => {
+                if session_hash != 0
+                    && session_hash == self.inbound_remote_hash.load(Ordering::Relaxed)
+                {
+                    let mon_id = self.inbound_remote_monitor.read().unwrap().clone();
+                    input_win32::inject_pointer_move(&mon_id, nx, ny);
+                }
+            }
+        }
+    }
+
+    fn discovery_loop(self: &Arc<Self>) {
+        let Ok(sock) = UdpSocket::bind(("0.0.0.0", 42899)).or_else(|_| UdpSocket::bind(("0.0.0.0", 0))) else {
+            return;
+        };
+        let _ = sock.set_broadcast(true);
+        let _ = sock.join_multicast_v4(&Ipv4Addr::new(239, 255, 42, 99), &Ipv4Addr::UNSPECIFIED);
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(400)));
+
+        let mut last_bcast = Instant::now() - Duration::from_secs(5);
+        let mut buf = [0u8; 8192];
+
+        while self.running.load(Ordering::Relaxed) {
+            if last_bcast.elapsed() >= Duration::from_millis(2000) {
+                last_bcast = Instant::now();
+                self.refresh_hardware();
+                if let Ok(bytes) = serde_json::to_vec(&self.build_info_json()) {
+                    let _ = sock.send_to(&bytes, "239.255.42.99:42899");
+                    let _ = sock.send_to(&bytes, "255.255.255.255:42899");
+                    for ip in self.lan_ips.read().unwrap().iter() {
+                        if let Some((prefix, _)) = ip.rsplit_once('.') {
+                            let _ = sock.send_to(&bytes, format!("{}.255:42899", prefix));
+                        }
+                    }
+                }
+                for mip in self.config.read().manual_peers {
+                    let e = self.clone();
+                    let _ = thread::spawn(move || e.probe_http_peer(&mip, 42890));
+                }
+            }
+
+            if let Ok((n, src)) = sock.recv_from(&mut buf) {
+                if let Ok(val) = serde_json::from_slice::<Value>(&buf[..n]) {
+                    self.ingest_peer_json(&val, &src.ip().to_string());
+                }
+            }
+        }
+    }
+
+    pub fn probe_http_peer(&self, ip: &str, port: u16) -> bool {
+        let Ok(addr) = format!("{}:{}", ip.trim(), port).parse::<SocketAddr>() else {
+            return false;
+        };
+        let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(1500)) else {
+            return false;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
+        let req = format!("GET /info HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", ip);
+        if stream.write_all(req.as_bytes()).is_err() {
+            return false;
+        }
+        let mut raw = Vec::new();
+        let _ = stream.read_to_end(&mut raw);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            if let Ok(val) = serde_json::from_slice::<Value>(&raw[pos + 4..]) {
+                self.ingest_peer_json(&val, ip.trim());
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn ingest_peer_json(&self, val: &Value, fallback_ip: &str) {
+        if val.get("magic").and_then(|v| v.as_str()) != Some("ONEGLASS_V2") {
+            return;
+        }
+        let Some(dev_id) = val.get("deviceId").and_then(|v| v.as_str()) else {
+            return;
+        };
+        if dev_id == self.config.read().device_id {
+            return;
+        }
+        let mons: Vec<MonitorInfo> = val
+            .get("monitors")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let stacks: HashMap<String, Vec<StackMember>> = val
+            .get("monitorStacks")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+
+        let snap = PeerSnapshot {
+            device_id: dev_id.to_string(),
+            device_name: val
+                .get("deviceName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Peer")
+                .to_string(),
+            platform: val
+                .get("platform")
+                .and_then(|v| v.as_str())
+                .unwrap_or("darwin")
+                .to_string(),
+            ip: fallback_ip.to_string(),
+            ctrl_port: val.get("ctrlPort").and_then(|v| v.as_u64()).unwrap_or(42890) as u16,
+            media_port: val
+                .get("mediaPort")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(42891) as u16,
+            is_display_host: val
+                .get("isDisplayHost")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            require_pin: val
+                .get("requirePin")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            monitors: mons,
+            monitor_stacks: stacks,
+            last_seen_ms: now_ms(),
+        };
+        self.peers
+            .write()
+            .unwrap()
+            .insert(dev_id.to_string(), snap);
+    }
+
+    pub fn send_to_peer(&self, peer_id: &str, msg: &Value) {
+        if let Some(conn) = self.connections.read().unwrap().get(peer_id).cloned() {
+            conn.send_json(msg);
+        }
+    }
+
+    pub fn connect_or_reuse(self: &Arc<Self>, peer: &PeerSnapshot) -> Option<Arc<PeerConnHandle>> {
+        if let Some(existing) = self.connections.read().unwrap().get(&peer.device_id).cloned() {
+            return Some(existing);
+        }
+        let addr: SocketAddr = format!("{}:{}", peer.ip, peer.ctrl_port).parse().ok()?;
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).ok()?;
+        let _ = stream.set_nodelay(true);
+        let req = format!(
+            "GET /control HTTP/1.1\r\nHost: {}\r\nUpgrade: oneglass\r\nConnection: Upgrade\r\n\r\n",
+            peer.ip
+        );
+        stream.write_all(req.as_bytes()).ok()?;
+
+        let mut hdr = Vec::new();
+        let mut b = [0u8; 1];
+        while hdr.len() < 4096 {
+            let n = stream.read(&mut b).ok()?;
+            if n == 0 {
+                return None;
+            }
+            hdr.push(b[0]);
+            if hdr.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+
+        let writer_clone = stream.try_clone().ok()?;
+        let handle = Arc::new(PeerConnHandle {
+            peer_id: Mutex::new(peer.device_id.clone()),
+            remote_ip: peer.ip.clone(),
+            authenticated: AtomicBool::new(false),
+            writer: Mutex::new(writer_clone),
+        });
+        self.connections
+            .write()
+            .unwrap()
+            .insert(peer.device_id.clone(), handle.clone());
+
+        let cfg = self.config.read();
+        let ts = now_ms();
+        let sig = cfg
+            .trusted_peers
+            .get(&peer.device_id)
+            .map(|tp| hmac_sign_hex(&tp.shared_secret, &format!("{}:{}", cfg.device_id, ts)))
+            .unwrap_or_default();
+        handle.send_json(&json!({
+            "type": "hello",
+            "deviceId": cfg.device_id,
+            "deviceName": cfg.device_name,
+            "platform": "win32",
+            "ts": ts,
+            "sig": sig,
+        }));
+
+        let eng = self.clone();
+        let h_read = handle.clone();
+        let _ = thread::spawn(move || eng.read_json_lines(stream, h_read, Vec::new()));
+        Some(handle)
+    }
+
+    fn handle_tcp_socket(self: &Arc<Self>, mut stream: TcpStream) {
+        let _ = stream.set_nodelay(true);
+        let remote_ip = stream
+            .peer_addr()
+            .map(|a| a.ip().to_string())
+            .unwrap_or_else(|_| "127.0.0.1".into());
+
+        let mut hdr = Vec::with_capacity(2048);
+        let mut temp = [0u8; 2048];
+        let body_prefix;
+        loop {
+            let Ok(n) = stream.read(&mut temp) else { return };
+            if n == 0 {
+                return;
+            }
+            hdr.extend_from_slice(&temp[..n]);
+            if let Some(pos) = hdr.windows(4).position(|w| w == b"\r\n\r\n") {
+                body_prefix = hdr[pos + 4..].to_vec();
+                hdr.truncate(pos);
+                break;
+            }
+            if hdr.len() > 16_384 {
+                return;
+            }
+        }
+
+        let head_str = String::from_utf8_lossy(&hdr);
+        let mut lines = head_str.split("\r\n");
+        let req_line = lines.next().unwrap_or("");
+        let mut parts = req_line.split_whitespace();
+        let method = parts.next().unwrap_or("");
+        let full_path = parts.next().unwrap_or("");
+
+        let mut headers = HashMap::new();
+        for l in lines {
+            if let Some((k, v)) = l.split_once(':') {
+                headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            }
+        }
+
+        if method == "GET" && full_path == "/control" {
+            let _ = stream.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: oneglass\r\n\r\n",
+            );
+            let Ok(w_clone) = stream.try_clone() else { return };
+            let handle = Arc::new(PeerConnHandle {
+                peer_id: Mutex::new(String::new()),
+                remote_ip,
+                authenticated: AtomicBool::new(false),
+                writer: Mutex::new(w_clone),
+            });
+            self.read_json_lines(stream, handle, body_prefix);
+            return;
+        }
+
+        if method == "GET" && full_path.starts_with("/ping") {
+            write_http_json(&mut stream, "200 OK", &json!({"ok": true, "ts": now_ms()}));
+            return;
+        }
+        if method == "GET" && full_path.starts_with("/info") {
+            write_http_json(&mut stream, "200 OK", &self.build_info_json());
+            return;
+        }
+        if full_path.starts_with("/file/") {
+            self.serve_file_http(&mut stream, method, full_path, &headers, &body_prefix);
+            return;
+        }
+        write_http_json(&mut stream, "404 Not Found", &json!({"ok": false}));
+    }
+
+    fn serve_file_http(
+        &self,
+        stream: &mut TcpStream,
+        method: &str,
+        full_path: &str,
+        headers: &HashMap<String, String>,
+        body_prefix: &[u8],
+    ) {
+        let peer_id = headers.get("x-oneglass-peer").map(|s| s.as_str()).unwrap_or("");
+        let ts = headers.get("x-oneglass-ts").map(|s| s.as_str()).unwrap_or("0");
+        let sig = headers.get("x-oneglass-sig").map(|s| s.as_str()).unwrap_or("");
+        let cfg = self.config.read();
+        let authed = cfg
+            .trusted_peers
+            .get(peer_id)
+            .map(|tp| hmac_verify_hex(&tp.shared_secret, peer_id, ts, sig))
+            .unwrap_or(false);
+        if !authed {
+            write_http_json(
+                stream,
+                "401 Unauthorized",
+                &json!({"ok": false, "errorCode": "ERR_AUTH_REQUIRED"}),
+            );
+            return;
+        }
+
+        let (path_only, query_str) = full_path.split_once('?').unwrap_or((full_path, ""));
+        let q = parse_query_map(query_str);
+
+        if method == "GET" && path_only == "/file/list" {
+            let root = q.get("root").map(|s| s.as_str()).unwrap_or("downloads");
+            let sub = q.get("sub").map(|s| s.as_str()).unwrap_or("");
+            if let Some(entries) = list_local_directory(root, sub) {
+                write_http_json(
+                    stream,
+                    "200 OK",
+                    &json!({"ok": true, "root": root, "subPath": sub, "entries": entries}),
+                );
+            } else {
+                write_http_json(
+                    stream,
+                    "404 Not Found",
+                    &json!({"ok": false, "errorCode": "ERR_DIR_NOT_FOUND"}),
+                );
+            }
+            return;
+        }
+
+        if method == "GET" && path_only == "/file/download" {
+            let root = q.get("root").map(|s| s.as_str()).unwrap_or("downloads");
+            let rel = q.get("rel").map(|s| s.as_str()).unwrap_or("");
+            let Some((fpath, _)) = resolve_safe_local_path(root, rel) else {
+                write_http_json(stream, "404 Not Found", &json!({"ok": false}));
+                return;
+            };
+            let Ok(meta) = fs::metadata(&fpath) else {
+                write_http_json(stream, "404 Not Found", &json!({"ok": false}));
+                return;
+            };
+            if !meta.is_file() {
+                write_http_json(stream, "404 Not Found", &json!({"ok": false}));
+                return;
+            }
+            let Ok(mut f) = File::open(&fpath) else { return };
+            let fname = fpath
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file.bin");
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nX-OneGlass-Filename: {}\r\nConnection: close\r\n\r\n",
+                meta.len(),
+                percent_encode(fname)
+            );
+            if stream.write_all(head.as_bytes()).is_err() {
+                return;
+            }
+            let mut buf = vec![0u8; 256 * 1024];
+            while let Ok(n) = f.read(&mut buf) {
+                if n == 0 || stream.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            return;
+        }
+
+        if method == "POST" && path_only == "/file/upload" {
+            let raw_name = q.get("name").map(|s| s.as_str()).unwrap_or("transfer.bin");
+            let expected = headers
+                .get("content-length")
+                .or_else(|| q.get("size"))
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            let tid = q.get("tid").cloned().unwrap_or_else(|| random_hex(8));
+            let final_path = unique_destination_path(&user_root_dir("downloads"), raw_name);
+            let part_path = PathBuf::from(format!("{}.part", final_path.display()));
+            let final_name = final_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file.bin")
+                .to_string();
+
+            let Ok(mut out) = File::create(&part_path) else {
+                write_http_json(stream, "500 Internal Server Error", &json!({"ok": false}));
+                return;
+            };
+            let start = Instant::now();
+            let mut received: u64 = 0;
+            if !body_prefix.is_empty() {
+                let take = if expected > 0 {
+                    body_prefix.len().min(expected as usize)
+                } else {
+                    body_prefix.len()
+                };
+                let _ = out.write_all(&body_prefix[..take]);
+                received += take as u64;
+            }
+            let mut buf = vec![0u8; 256 * 1024];
+            while expected == 0 || received < expected {
+                let want = if expected > 0 {
+                    buf.len().min((expected - received) as usize)
+                } else {
+                    buf.len()
+                };
+                let Ok(n) = stream.read(&mut buf[..want]) else {
+                    break;
+                };
+                if n == 0 || out.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+                received += n as u64;
+            }
+            let _ = out.flush();
+            drop(out);
+            if expected > 0 && received < expected {
+                let _ = fs::remove_file(&part_path);
+                return;
+            }
+            let _ = fs::rename(&part_path, &final_path);
+            let secs = start.elapsed().as_secs_f64().max(0.05);
+            let mbps = ((received as f64) / 1_048_576.0 / secs * 10.0).round() / 10.0;
+            *self.transfer_hud.write().unwrap() = Some(TransferProgress {
+                transfer_id: tid,
+                direction: "receive".into(),
+                file_name: final_name.clone(),
+                saved_path: Some(final_path.to_string_lossy().to_string()),
+                percent: 100,
+                speed_mbps: mbps,
+                total_bytes: received,
+                status: "done".into(),
+                error_text: None,
+            });
+            write_http_json(
+                stream,
+                "200 OK",
+                &json!({"ok": true, "savedName": final_name, "bytes": received}),
+            );
+        }
+    }
+
+    fn read_json_lines(self: &Arc<Self>, mut stream: TcpStream, conn: Arc<PeerConnHandle>, init: Vec<u8>) {
+        let mut buf = init;
+        let mut chunk = [0u8; 4096];
+        loop {
+            while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=nl).collect();
+                if let Ok(val) = serde_json::from_slice::<Value>(&line) {
+                    self.on_control_json(&conn, &val);
+                }
+            }
+            let Ok(n) = stream.read(&mut chunk) else { break };
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.len() > 512 * 1024 {
+                break;
+            }
+        }
+
+        let pid = conn.peer_id.lock().unwrap().clone();
+        if !pid.is_empty() {
+            self.connections.write().unwrap().remove(&pid);
+            self.handle_peer_disconnected(&pid);
+        }
+    }
+
+    fn on_control_json(self: &Arc<Self>, conn: &Arc<PeerConnHandle>, msg: &Value) {
+        let Some(mtype) = msg.get("type").and_then(|v| v.as_str()) else {
+            return;
+        };
+        match mtype {
+            "hello" => {
+                let pid = msg.get("deviceId").and_then(|v| v.as_str()).unwrap_or("");
+                let ts = msg
+                    .get("ts")
+                    .and_then(|v| v.as_i64())
+                    .map(|n| n.to_string())
+                    .unwrap_or_default();
+                let sig = msg.get("sig").and_then(|v| v.as_str()).unwrap_or("");
+                let cfg = self.config.read();
+                let trusted = cfg
+                    .trusted_peers
+                    .get(pid)
+                    .map(|tp| hmac_verify_hex(&tp.shared_secret, pid, &ts, sig))
+                    .unwrap_or(false);
+                conn.authenticated.store(trusted, Ordering::SeqCst);
+                if !pid.is_empty() {
+                    *conn.peer_id.lock().unwrap() = pid.to_string();
+                    self.connections
+                        .write()
+                        .unwrap()
+                        .insert(pid.to_string(), conn.clone());
+                }
+                conn.send_json(&json!({
+                    "type": "hello_ack",
+                    "deviceId": cfg.device_id,
+                    "deviceName": cfg.device_name,
+                    "platform": "win32",
+                    "trusted": trusted,
+                }));
+            }
+            "hello_ack" => {
+                if let Some(pid) = msg.get("deviceId").and_then(|v| v.as_str()) {
+                    *conn.peer_id.lock().unwrap() = pid.to_string();
+                    self.connections
+                        .write()
+                        .unwrap()
+                        .insert(pid.to_string(), conn.clone());
+                }
+                if msg.get("trusted").and_then(|v| v.as_bool()) == Some(true) {
+                    conn.authenticated.store(true, Ordering::SeqCst);
+                }
+            }
+            "pair_request" => {
+                let req_id = msg.get("requestId").and_then(|v| v.as_str()).unwrap_or("");
+                let pin = msg.get("pin").and_then(|v| v.as_str()).unwrap_or("");
+                let pid = msg.get("deviceId").and_then(|v| v.as_str()).unwrap_or("");
+                let pname = msg.get("deviceName").and_then(|v| v.as_str()).unwrap_or("Peer");
+                let pplat = msg.get("platform").and_then(|v| v.as_str()).unwrap_or("darwin");
+                let cfg = self.config.read();
+                if pin != cfg.pin_code {
+                    conn.send_json(&json!({
+                        "type": "pair_result",
+                        "ok": false,
+                        "requestId": req_id,
+                        "errorCode": "ERR_INVALID_PIN"
+                    }));
+                    return;
+                }
+                let secret = random_hex(32);
+                let secret_ret = secret.clone();
+                let pid_s = pid.to_string();
+                let pname_s = pname.to_string();
+                let pplat_s = pplat.to_string();
+                self.config.update(|c| {
+                    c.trusted_peers.insert(
+                        pid_s.clone(),
+                        TrustedPeer {
+                            device_id: pid_s,
+                            device_name: pname_s,
+                            platform: pplat_s,
+                            shared_secret: secret,
+                            paired_at: now_ms(),
+                        },
+                    );
+                });
+                conn.authenticated.store(true, Ordering::SeqCst);
+                *conn.peer_id.lock().unwrap() = pid.to_string();
+                self.connections
+                    .write()
+                    .unwrap()
+                    .insert(pid.to_string(), conn.clone());
+                conn.send_json(&json!({
+                    "type": "pair_result",
+                    "ok": true,
+                    "requestId": req_id,
+                    "sharedSecret": secret_ret,
+                    "hostDeviceId": cfg.device_id,
+                    "hostDeviceName": cfg.device_name,
+                    "hostPlatform": "win32"
+                }));
+            }
+            "pair_result" => {
+                let req_id = msg.get("requestId").and_then(|v| v.as_str()).unwrap_or("");
+                let ok = msg.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                let secret = msg
+                    .get("sharedSecret")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let err = msg
+                    .get("errorCode")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                if let Some(tx) = self.pair_waiters.lock().unwrap().remove(req_id) {
+                    let _ = tx.send((ok, secret, err));
+                }
+            }
+            "extend_join" => {
+                let cfg = self.config.read();
+                if !conn.authenticated.load(Ordering::Relaxed) && cfg.require_pin_pairing {
+                    conn.send_json(&json!({"type": "auth_required"}));
+                    return;
+                }
+                if !cfg.is_display_host {
+                    conn.send_json(
+                        &json!({"type": "extend_rejected", "errorCode": "ERR_NOT_DISPLAY_HOST"}),
+                    );
+                    return;
+                }
+                let pid = msg
+                    .get("deviceId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let pname = msg
+                    .get("deviceName")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Peer")
+                    .to_string();
+                let pplat = msg
+                    .get("platform")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("darwin")
+                    .to_string();
+                let mon_id = msg
+                    .get("monitorId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("1")
+                    .to_string();
+                let sid = msg.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
+                self.push_host_stack(pid, pname, pplat, mon_id, sid);
+            }
+            "extend_leave" => {
+                let pid = conn.peer_id.lock().unwrap().clone();
+                let fallback = msg.get("deviceId").and_then(|v| v.as_str()).unwrap_or("");
+                self.remove_from_host_stack(if pid.is_empty() { fallback } else { &pid });
+            }
+            "extend_state" => {
+                let status = msg.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                match status {
+                    "active" => {
+                        *self.extend_status.write().unwrap() = "active".into();
+                        self.start_outbound_extend_sender();
+                    }
+                    "parked" => {
+                        *self.extend_status.write().unwrap() = "parked".into();
+                        if let Ok(mut cap) = self.outbound_capture.lock() {
+                            *cap = None;
+                        }
+                    }
+                    "released" => self.stop_extend_session(false),
+                    _ => {}
+                }
+            }
+            "remote_start" => {
+                let cfg = self.config.read();
+                if !conn.authenticated.load(Ordering::Relaxed) && cfg.require_pin_pairing {
+                    conn.send_json(&json!({"type": "auth_required"}));
+                    return;
+                }
+                let sid = msg.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
+                let mon_id = msg.get("monitorId").and_then(|v| v.as_str()).unwrap_or("1");
+                let m_port = msg.get("mediaPort").and_then(|v| v.as_u64()).unwrap_or(42891) as u16;
+                let fps = msg.get("fps").and_then(|v| v.as_u64()).unwrap_or(60) as u32;
+                let br = msg.get("bitrateMbps").and_then(|v| v.as_u64()).unwrap_or(35) as u32;
+                let aud = msg
+                    .get("streamAudio")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let mute_spk = msg
+                    .get("muteTargetSpeakers")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(cfg.remote_options.mute_target_speakers);
+                self.start_inbound_remote(
+                    &conn.remote_ip,
+                    m_port,
+                    sid,
+                    mon_id,
+                    fps,
+                    br,
+                    aud,
+                    mute_spk,
+                    conn.clone(),
+                );
+            }
+            "remote_stop" => self.stop_inbound_remote(),
+            "request_idr" => {
+                self.outbound_force_idr.store(true, Ordering::Relaxed);
+                self.inbound_force_idr.store(true, Ordering::Relaxed);
+            }
+            "cursor_shape" => {
+                if let Some(sh) = msg.get("shape").and_then(|v| v.as_str()) {
+                    *self.remote_cursor_shape.write().unwrap() = sh.to_string();
+                }
+            }
+            "clipboard_sync" => {
+                if let Some(txt) = msg.get("text").and_then(|v| v.as_str()) {
+                    input_win32::write_clipboard_text(txt);
+                }
+            }
+            "input_event" => {
+                let kind = msg.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                let nx = msg.get("nx").and_then(|v| v.as_f64()).unwrap_or(0.5);
+                let ny = msg.get("ny").and_then(|v| v.as_f64()).unwrap_or(0.5);
+                let mon_id = self.inbound_remote_monitor.read().unwrap().clone();
+                match kind {
+                    "mousedown" | "mouseup" => {
+                        let btn = msg.get("button").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                        input_win32::inject_mouse_button(&mon_id, nx, ny, btn, kind == "mousedown");
+                    }
+                    "wheel" => {
+                        let dx = msg.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                        let dy = msg.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                        input_win32::inject_scroll_wheel(dx, dy);
+                    }
+                    "keydown" | "keyup" => {
+                        let code = msg.get("code").and_then(|v| v.as_str()).unwrap_or("");
+                        let swap = msg
+                            .get("swapCtrlCmd")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        input_win32::inject_key_code(code, kind == "keydown", swap);
+                    }
+                    "reset_modifiers" => input_win32::reset_modifiers(),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn push_host_stack(
+        &self,
+        peer_id: String,
+        peer_name: String,
+        platform: String,
+        monitor_id: String,
+        session_id: &str,
+    ) {
+        let mut stacks = self.local_stacks.write().unwrap();
+        for vec in stacks.values_mut() {
+            vec.retain(|m| !(m.device_id == peer_id && m.role == "extend"));
+        }
+        let cfg = self.config.read();
+        let stack = stacks.entry(monitor_id.clone()).or_insert_with(|| {
+            vec![StackMember {
+                device_id: cfg.device_id,
+                device_name: cfg.device_name,
+                platform: "win32".into(),
+                role: "host".into(),
+            }]
+        });
+        if stack.len() >= 2 {
+            let prev = stack.last().unwrap().clone();
+            if prev.role == "extend" {
+                self.send_to_peer(
+                    &prev.device_id,
+                    &json!({"type": "extend_state", "status": "parked", "monitorId": monitor_id}),
+                );
+            }
+        }
+        stack.push(StackMember {
+            device_id: peer_id.clone(),
+            device_name: peer_name,
+            platform,
+            role: "extend".into(),
+        });
+        drop(stacks);
+
+        let s_hash = fnv1a_hash32(session_id);
+        self.stack_session_hashes
+            .write()
+            .unwrap()
+            .insert(peer_id.clone(), s_hash);
+        self.stage_session_hash.store(s_hash, Ordering::SeqCst);
+        *self.stage_owner_peer.write().unwrap() = Some(peer_id.clone());
+        *self.stage_monitor_id.write().unwrap() = Some(monitor_id.clone());
+        if let Ok(mut d) = self.stage_decoder.lock() {
+            if let Some(ref mut dec) = *d {
+                dec.flush();
+            }
+        }
+        input_win32::set_prevent_display_sleep(true);
+        self.send_to_peer(
+            &peer_id,
+            &json!({"type": "extend_state", "status": "active", "monitorId": monitor_id}),
+        );
+    }
+
+    pub fn pop_host_top(&self, monitor_id: Option<&str>) {
+        let key = monitor_id
+            .map(|s| s.to_string())
+            .or_else(|| self.stage_monitor_id.read().unwrap().clone())
+            .unwrap_or_else(|| "1".into());
+        let mut popped_id = None;
+        {
+            let mut stacks = self.local_stacks.write().unwrap();
+            if let Some(stack) = stacks.get_mut(&key) {
+                if stack.len() > 1 {
+                    if let Some(p) = stack.pop() {
+                        popped_id = Some(p.device_id);
+                    }
+                }
+            }
+        }
+        if let Some(pid) = popped_id {
+            self.stack_session_hashes.write().unwrap().remove(&pid);
+            self.send_to_peer(
+                &pid,
+                &json!({"type": "extend_state", "status": "released", "monitorId": key}),
+            );
+            self.reconcile_host_top(&key);
+        }
+    }
+
+    fn remove_from_host_stack(&self, peer_id: &str) {
+        self.stack_session_hashes.write().unwrap().remove(peer_id);
+        let keys: Vec<String> = self.local_stacks.read().unwrap().keys().cloned().collect();
+        for k in keys {
+            let mut changed = false;
+            if let Some(stack) = self.local_stacks.write().unwrap().get_mut(&k) {
+                let before = stack.len();
+                stack.retain(|m| !(m.device_id == peer_id && m.role == "extend"));
+                changed = stack.len() != before;
+            }
+            if changed {
+                self.reconcile_host_top(&k);
+            }
+        }
+    }
+
+    fn reconcile_host_top(&self, monitor_id: &str) {
+        let top_opt = self
+            .local_stacks
+            .read()
+            .unwrap()
+            .get(monitor_id)
+            .and_then(|s| s.last().cloned());
+        if let Some(top) = top_opt {
+            if top.role == "extend" {
+                let h = self
+                    .stack_session_hashes
+                    .read()
+                    .unwrap()
+                    .get(&top.device_id)
+                    .copied()
+                    .unwrap_or(0);
+                self.stage_session_hash.store(h, Ordering::SeqCst);
+                *self.stage_owner_peer.write().unwrap() = Some(top.device_id.clone());
+                if let Ok(mut d) = self.stage_decoder.lock() {
+                    if let Some(ref mut dec) = *d {
+                        dec.flush();
+                    }
+                }
+                self.send_to_peer(
+                    &top.device_id,
+                    &json!({"type": "extend_state", "status": "active", "monitorId": monitor_id}),
+                );
+                return;
+            }
+        }
+        self.stage_session_hash.store(0, Ordering::SeqCst);
+        *self.stage_owner_peer.write().unwrap() = None;
+        *self.stage_monitor_id.write().unwrap() = None;
+        *self.stage_latest_frame.lock().unwrap() = None;
+        input_win32::set_prevent_display_sleep(false);
+    }
+
+    fn handle_peer_disconnected(&self, peer_id: &str) {
+        self.remove_from_host_stack(peer_id);
+        if self.extend_host_id.read().unwrap().as_deref() == Some(peer_id) {
+            self.stop_extend_session(false);
+        }
+        if self
+            .remote_target
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|p| p.device_id.as_str())
+            == Some(peer_id)
+        {
+            self.stop_remote_session();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_inbound_remote(
+        &self,
+        remote_ip: &str,
+        media_port: u16,
+        session_id: &str,
+        monitor_id: &str,
+        fps: u32,
+        bitrate_mbps: u32,
+        stream_audio: bool,
+        mute_speakers: bool,
+        ctrl_conn: Arc<PeerConnHandle>,
+    ) {
+        self.stop_inbound_remote();
+        let Ok(dest) = format!("{}:{}", remote_ip, media_port).parse::<SocketAddr>() else {
+            return;
+        };
+        let s_hash = fnv1a_hash32(session_id);
+        self.inbound_remote_hash.store(s_hash, Ordering::SeqCst);
+        *self.inbound_remote_monitor.write().unwrap() = monitor_id.to_string();
+        *self.inbound_remote_dest.write().unwrap() = Some(dest);
+
+        let udp_opt = self.media_udp.read().unwrap().clone();
+        let Some(udp) = udp_opt else { return };
+
+        let force_idr = self.inbound_force_idr.clone();
+        force_idr.store(true, Ordering::Relaxed);
+        let mut enc_opt: Option<MfH264Encoder> = None;
+        let mut last_cursor: &'static str = "default";
+        let udp_vid = udp.clone();
+
+        if let Ok(cap) = WgcMonitorCapturer::start(monitor_id.to_string(), fps, move |bgra, stride, w, h, cur| {
+            if cur != last_cursor {
+                last_cursor = cur;
+                ctrl_conn.send_json(&json!({"type": "cursor_shape", "shape": cur}));
+            }
+            if enc_opt.is_none() {
+                enc_opt = MfH264Encoder::new(w, h, fps, bitrate_mbps).ok();
+            }
+            if let Some(ref mut enc) = enc_opt {
+                if force_idr.swap(false, Ordering::Relaxed) {
+                    enc.force_keyframe();
+                }
+                if let Some((annex_b, is_key)) = enc.encode_bgra(bgra, stride, w, h) {
+                    udp_vid.send_video_annex_b(s_hash, &annex_b, is_key, dest);
+                }
+            }
+        }) {
+            *self.inbound_capture.lock().unwrap() = Some(cap);
+        }
+
+        if stream_audio {
+            let udp_aud = udp;
+            if let Ok(aud_cap) = WasapiLoopbackCapture::start(mute_speakers, move |pcm, frames, sr| {
+                udp_aud.send_audio_stereo_i16(s_hash, pcm, frames, sr, dest);
+            }) {
+                *self.inbound_audio.lock().unwrap() = Some(aud_cap);
+            }
+        }
+    }
+
+    pub fn stop_inbound_remote(&self) {
+        self.inbound_remote_hash.store(0, Ordering::SeqCst);
+        *self.inbound_remote_dest.write().unwrap() = None;
+        if let Ok(mut c) = self.inbound_capture.lock() {
+            *c = None;
+        }
+        if let Ok(mut a) = self.inbound_audio.lock() {
+            *a = None;
+        }
+        input_win32::reset_modifiers();
+    }
+
+    pub fn pair_with_pin(self: &Arc<Self>, peer: &PeerSnapshot, pin: &str) -> Result<(), String> {
+        let conn = self
+            .connect_or_reuse(peer)
+            .ok_or_else(|| "ERR_CONNECT_FAILED".to_string())?;
+        let req_id = random_hex(6);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.pair_waiters.lock().unwrap().insert(req_id.clone(), tx);
+
+        let cfg = self.config.read();
+        conn.send_json(&json!({
+            "type": "pair_request",
+            "requestId": req_id,
+            "pin": pin.trim(),
+            "deviceId": cfg.device_id,
+            "deviceName": cfg.device_name,
+            "platform": "win32"
+        }));
+
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok((true, Some(secret), _)) => {
+                let p_clone = peer.clone();
+                self.config.update(|c| {
+                    c.trusted_peers.insert(
+                        p_clone.device_id.clone(),
+                        TrustedPeer {
+                            device_id: p_clone.device_id,
+                            device_name: p_clone.device_name,
+                            platform: p_clone.platform,
+                            shared_secret: secret,
+                            paired_at: now_ms(),
+                        },
+                    );
+                });
+                Ok(())
+            }
+            Ok((_, _, err)) => Err(err.unwrap_or_else(|| "ERR_INVALID_PIN".into())),
+            Err(_) => Err("ERR_PAIR_TIMEOUT".into()),
+        }
+    }
+
+    pub fn initiate_extend(self: &Arc<Self>, peer: &PeerSnapshot, monitor_id: &str) {
+        let cfg = self.config.read();
+        if peer.require_pin && !cfg.trusted_peers.contains_key(&peer.device_id) {
+            *self.pin_error_code.write().unwrap() = None;
+            *self.pending_pin_peer.write().unwrap() = Some((peer.clone(), "extend".into()));
+            return;
+        }
+        let Some(conn) = self.connect_or_reuse(peer) else {
+            return;
+        };
+        let sid = format!("extend:{}:{}", cfg.device_id, now_ms());
+        let s_hash = fnv1a_hash32(&sid);
+        self.outbound_extend_hash.store(s_hash, Ordering::SeqCst);
+        *self.outbound_extend_dest.write().unwrap() =
+            format!("{}:{}", peer.ip, peer.media_port).parse().ok();
+        *self.extend_host_id.write().unwrap() = Some(peer.device_id.clone());
+        *self.extend_monitor_id.write().unwrap() = Some(monitor_id.to_string());
+        *self.extend_status.write().unwrap() = "connecting".into();
+
+        conn.send_json(&json!({
+            "type": "extend_join",
+            "deviceId": cfg.device_id,
+            "deviceName": cfg.device_name,
+            "platform": "win32",
+            "monitorId": monitor_id,
+            "sessionId": sid,
+        }));
+    }
+
+    fn start_outbound_extend_sender(&self) {
+        let Some(dest) = *self.outbound_extend_dest.read().unwrap() else {
+            return;
+        };
+        let Some(udp) = self.media_udp.read().unwrap().clone() else {
+            return;
+        };
+        let s_hash = self.outbound_extend_hash.load(Ordering::Relaxed);
+        let cfg = self.config.read();
+        let lic = self.config.effective_license();
+        let fps = if !lic.unlocked && cfg.display.fps > 60 {
+            60
+        } else {
+            cfg.display.fps
+        };
+        let br = if !lic.unlocked && cfg.display.bitrate_mbps > 60 {
+            60
+        } else {
+            cfg.display.bitrate_mbps
+        };
+        let force_idr = self.outbound_force_idr.clone();
+        force_idr.store(true, Ordering::Relaxed);
+        let mut enc_opt: Option<MfH264Encoder> = None;
+
+        if let Ok(cap) = WgcMonitorCapturer::start("1".into(), fps, move |bgra, stride, w, h, _| {
+            if enc_opt.is_none() {
+                enc_opt = MfH264Encoder::new(w, h, fps, br).ok();
+            }
+            if let Some(ref mut enc) = enc_opt {
+                if force_idr.swap(false, Ordering::Relaxed) {
+                    enc.force_keyframe();
+                }
+                if let Some((annex_b, is_key)) = enc.encode_bgra(bgra, stride, w, h) {
+                    udp.send_video_annex_b(s_hash, &annex_b, is_key, dest);
+                }
+            }
+        }) {
+            *self.outbound_capture.lock().unwrap() = Some(cap);
+        }
+    }
+
+    pub fn stop_extend_session(&self, notify: bool) {
+        if notify {
+            if let Some(ref hid) = *self.extend_host_id.read().unwrap() {
+                self.send_to_peer(
+                    hid,
+                    &json!({"type": "extend_leave", "deviceId": self.config.read().device_id}),
+                );
+            }
+        }
+        *self.extend_status.write().unwrap() = "idle".into();
+        *self.extend_host_id.write().unwrap() = None;
+        self.outbound_extend_hash.store(0, Ordering::SeqCst);
+        if let Ok(mut c) = self.outbound_capture.lock() {
+            *c = None;
+        }
+    }
+
+    pub fn initiate_remote(self: &Arc<Self>, peer: &PeerSnapshot, monitor_id: Option<String>) {
+        let cfg = self.config.read();
+        if peer.require_pin && !cfg.trusted_peers.contains_key(&peer.device_id) {
+            *self.pin_error_code.write().unwrap() = None;
+            *self.pending_pin_peer.write().unwrap() = Some((peer.clone(), "remote".into()));
+            return;
+        }
+        let Some(conn) = self.connect_or_reuse(peer) else {
+            return;
+        };
+        let chosen_mon = monitor_id
+            .or_else(|| peer.monitors.first().map(|m| m.id.clone()))
+            .unwrap_or_else(|| "1".into());
+        let sid = format!("remote:{}:{}", cfg.device_id, now_ms());
+        let s_hash = fnv1a_hash32(&sid);
+        self.remote_session_hash.store(s_hash, Ordering::SeqCst);
+        *self.remote_target.write().unwrap() = Some(peer.clone());
+        *self.remote_session_id.write().unwrap() = Some(sid.clone());
+        *self.remote_monitor_id.write().unwrap() = Some(chosen_mon.clone());
+        *self.remote_cursor_shape.write().unwrap() = "default".into();
+        *self.remote_latest_frame.lock().unwrap() = None;
+        if let Ok(mut d) = self.remote_decoder.lock() {
+            if let Some(ref mut dec) = *d {
+                dec.flush();
+            }
+        }
+
+        let m_port = self
+            .media_udp
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|u| u.bound_port())
+            .unwrap_or(42891);
+        let lic = self.config.effective_license();
+        let fps = if !lic.unlocked && cfg.display.fps > 60 {
+            60
+        } else {
+            cfg.display.fps
+        };
+        let br = if !lic.unlocked && cfg.display.bitrate_mbps > 60 {
+            60
+        } else {
+            cfg.display.bitrate_mbps
+        };
+
+        conn.send_json(&json!({
+            "type": "remote_start",
+            "sessionId": sid,
+            "monitorId": chosen_mon,
+            "mediaPort": m_port,
+            "fps": fps,
+            "bitrateMbps": br,
+            "streamAudio": cfg.remote_options.stream_target_audio,
+            "muteTargetSpeakers": cfg.remote_options.mute_target_speakers,
+            "deviceId": cfg.device_id,
+            "deviceName": cfg.device_name,
+        }));
+
+        if cfg.remote_options.sync_clipboard {
+            if let Some(clip) = input_win32::read_clipboard_text() {
+                conn.send_json(&json!({"type": "clipboard_sync", "text": clip}));
+            }
+        }
+        self.refresh_remote_files("downloads", "");
+    }
+
+    pub fn stop_remote_session(&self) {
+        if let Some(ref peer) = *self.remote_target.read().unwrap() {
+            self.send_to_peer(
+                &peer.device_id,
+                &json!({"type": "input_event", "kind": "reset_modifiers"}),
+            );
+            if let Some(ref sid) = *self.remote_session_id.read().unwrap() {
+                self.send_to_peer(&peer.device_id, &json!({"type": "remote_stop", "sessionId": sid}));
+            }
+        }
+        self.remote_session_hash.store(0, Ordering::SeqCst);
+        *self.remote_target.write().unwrap() = None;
+        *self.remote_session_id.write().unwrap() = None;
+        *self.remote_latest_frame.lock().unwrap() = None;
+    }
+
+    pub fn refresh_remote_files(self: &Arc<Self>, root_key: &str, sub_path: &str) {
+        let Some(peer) = self.remote_target.read().unwrap().clone() else {
+            return;
+        };
+        let Ok(addr) = format!("{}:{}", peer.ip, peer.ctrl_port).parse::<SocketAddr>() else {
+            return;
+        };
+        self.remote_dir_loading.store(true, Ordering::Relaxed);
+        let eng = self.clone();
+        let rk = root_key.to_string();
+        let sp = sub_path.to_string();
+        let _ = thread::spawn(move || {
+            if let Ok(list) = crate::files::fetch_remote_directory(&eng.config, &peer.device_id, addr, &rk, &sp) {
+                *eng.remote_dir_entries.write().unwrap() = list;
+            }
+            eng.remote_dir_loading.store(false, Ordering::Relaxed);
+        });
+    }
+}
+
+fn write_http_json(stream: &mut TcpStream, status: &str, val: &Value) {
+    let body = serde_json::to_vec(val).unwrap_or_default();
+    let head = format!(
+        "HTTP/1.1 {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status,
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&body);
+}
+
+fn detect_local_ipv4s() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(sock) = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)) {
+        if sock.connect("192.168.1.1:80").is_ok() {
+            if let Ok(local) = sock.local_addr() {
+                let ip = local.ip().to_string();
+                if ip != "127.0.0.1" && ip != "0.0.0.0" {
+                    out.push(ip);
+                }
+            }
+        }
+    }
+    out
+}

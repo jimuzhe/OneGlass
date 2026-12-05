@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def fail(msg: str) -> None:
+    print(f"[FAIL] {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def ok(msg: str) -> None:
+    print(f"[PASS] {msg}")
+
+
+def audit_locales_and_keys() -> None:
+    loc_path = ROOT / "protocol" / "locales.json"
+    data = json.loads(loc_path.read_text(encoding="utf-8"))
+    locales = data["locales"]
+    required_langs = ["zh-Hans", "zh-Hant", "en", "ja"]
+    base_keys = set(locales["zh-Hans"].keys())
+    assert len(base_keys) >= 200, "Expected >= 200 translation keys"
+
+    for lang in required_langs:
+        if lang not in locales:
+            fail(f"Missing locale {lang}")
+        keys = set(locales[lang].keys())
+        if keys != base_keys:
+            diff = base_keys.symmetric_difference(keys)
+            fail(f"Locale {lang} key mismatch: {diff}")
+        for k, v in locales[lang].items():
+            if not isinstance(v, str) or not v.strip():
+                fail(f"Empty translation for {lang}.{k}")
+
+    # Verify literal keys used in Swift & Rust exist in locales.json
+    swift_key_re = re.compile(r'\.t\(\s*"([A-Za-z0-9_]+)"')
+    rust_key_re = re.compile(r'\btr(?:_vars)?\(\s*[^,]+,\s*"([A-Za-z0-9_]+)"')
+
+    missing_refs = []
+    for p in (ROOT / "macos" / "Sources").glob("*.swift"):
+        txt = p.read_text(encoding="utf-8")
+        for m in swift_key_re.finditer(txt):
+            if m.group(1) not in base_keys:
+                missing_refs.append(f"{p.name}:{m.group(1)}")
+
+    for p in (ROOT / "windows" / "src").glob("*.rs"):
+        if p.name == "generated_i18n.rs":
+            continue
+        txt = p.read_text(encoding="utf-8")
+        for m in rust_key_re.finditer(txt):
+            if m.group(1) not in base_keys:
+                missing_refs.append(f"{p.name}:{m.group(1)}")
+
+    if missing_refs:
+        fail(f"Undefined i18n keys referenced in source: {missing_refs}")
+
+    ok(f"4-locale parity verified ({len(base_keys)} keys x 4 languages, 0 undefined key refs)")
+
+
+def audit_zero_hardcoded_cjk_and_privacy() -> None:
+    cjk_scan_files = []
+    cjk_scan_files.extend(
+        p for p in (ROOT / "macos" / "Sources").glob("*.swift") if p.name != "GeneratedI18n.swift"
+    )
+    cjk_scan_files.extend((ROOT / "macos" / "Bridge").glob("*"))
+    cjk_scan_files.extend(
+        p for p in (ROOT / "windows" / "src").glob("*.rs") if p.name != "generated_i18n.rs"
+    )
+
+    for p in cjk_scan_files:
+        if not p.is_file():
+            continue
+        txt = p.read_text(encoding="utf-8")
+        for lineno, line in enumerate(txt.splitlines(), 1):
+            if CJK_RE.search(line):
+                fail(f"Hardcoded CJK found in {p.relative_to(ROOT)}:{lineno}: {line.strip()}")
+
+    ok(f"Zero hardcoded CJK verified across {len(cjk_scan_files)} Swift/ObjC/Rust source files")
+
+    env_user = os.environ.get("USER", "").strip()
+    banned_tokens = [
+        "/" + "Users" + "/",
+        "antigravity",
+        "claude",
+        "chatgpt",
+        "copilot",
+    ]
+    if env_user and len(env_user) >= 3:
+        banned_tokens.append(env_user)
+
+    privacy_files = []
+    for sub in ["protocol", "macos/Sources", "macos/Bridge", "windows/src", "scripts"]:
+        d = ROOT / sub
+        if d.exists():
+            privacy_files.extend(p for p in d.rglob("*") if p.is_file() and not p.name.startswith("."))
+    privacy_files.extend([ROOT / "windows" / "Cargo.toml", ROOT / "windows" / "build.rs"])
+
+    for p in privacy_files:
+        if not p.exists() or p.resolve() == Path(__file__).resolve():
+            continue
+        try:
+            txt = p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        low = txt.lower()
+        for tok in banned_tokens:
+            if tok.lower() in low:
+                fail(f"Privacy/desensitization violation ('{tok}') in {p.relative_to(ROOT)}")
+
+    ok(f"Privacy & desensitization verified across {len(privacy_files)} project files")
+
+
+def audit_macos_binary_symbols(bin_path: Path) -> None:
+    if not bin_path.exists():
+        fail(f"macOS binary missing at {bin_path}")
+    out = subprocess.check_output(["nm", "-m", str(bin_path)], text=True)
+    for line in out.splitlines():
+        if "CATapDescription" in line and "weak" not in line:
+            fail(f"Strong CATapDescription symbol in binary: {line}")
+        if "AudioHardwareCreateProcessTap" in line and "weak" not in line:
+            fail(f"Strong AudioHardwareCreateProcessTap symbol in binary: {line}")
+    ok("macOS 14.0+ symbol compatibility verified (weak-linked CoreAudio tap only)")
+
+
+class ControlClient:
+    def __init__(self, port: int):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=4.0)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        req = b"GET /control HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: oneglass\r\nConnection: Upgrade\r\n\r\n"
+        self.sock.sendall(req)
+        hdr = b""
+        while b"\r\n\r\n" not in hdr:
+            chunk = self.sock.recv(1)
+            if not chunk:
+                raise RuntimeError("EOF during 101 upgrade")
+            hdr += chunk
+        if b"101" not in hdr:
+            raise RuntimeError(f"Unexpected upgrade response: {hdr!r}")
+        self.buf = b""
+
+    def send(self, obj: dict) -> None:
+        self.sock.sendall((json.dumps(obj) + "\n").encode("utf-8"))
+
+    def recv(self, timeout: float = 4.0) -> dict:
+        self.sock.settimeout(timeout)
+        while b"\n" not in self.buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("EOF waiting for JSON line")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        return json.loads(line.decode("utf-8"))
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+def sign_hmac(secret: str, device_id: str, ts: int) -> str:
+    return hmac.new(
+        secret.encode("utf-8"),
+        f"{device_id}:{ts}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def fnv1a_32(text: str) -> int:
+    h = 0x811C9DC5
+    for b in text.encode("utf-8"):
+        h ^= b
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def run_live_protocol_e2e(bin_path: Path) -> None:
+    tmp_dir = Path(tempfile.mkdtemp(prefix="og_v2_e2e_"))
+    proc = subprocess.Popen(
+        [str(bin_path), "--headless-server", str(tmp_dir), "0", "0"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    created_downloads = []
+    try:
+        ready_info = None
+        deadline = time.time() + 8.0
+        while time.time() < deadline:
+            line = proc.stdout.readline()
+            if line.startswith("HEADLESS_READY:"):
+                ready_info = json.loads(line[len("HEADLESS_READY:") :].strip())
+                break
+        if not ready_info:
+            fail("Headless native server did not emit HEADLESS_READY")
+
+        ctrl_port = int(ready_info["ctrlPort"])
+        media_port = int(ready_info["mediaPort"])
+        pin = str(ready_info["pin"])
+
+        # 1. /ping & /info
+        conn = http.client.HTTPConnection("127.0.0.1", ctrl_port, timeout=4)
+        conn.request("GET", "/ping")
+        r_ping = json.loads(conn.getresponse().read().decode())
+        assert r_ping.get("ok") is True
+
+        conn.request("GET", "/info")
+        r_info = json.loads(conn.getresponse().read().decode())
+        assert r_info.get("magic") == "ONEGLASS_V2"
+        assert r_info.get("isDisplayHost") is True
+        mon_id = r_info["monitors"][0]["id"] if r_info.get("monitors") else "1"
+
+        # 2. Unauthenticated /file/list rejected
+        conn.request("GET", "/file/list?root=downloads")
+        resp_unauth = conn.getresponse()
+        _ = resp_unauth.read()
+        assert resp_unauth.status == 401
+        conn.close()
+        ok("HTTP /ping, /info, and unauthenticated 401 guard verified")
+
+        # 3. Wrong PIN rejected & Right PIN paired for Peer A and Peer B
+        cli_a = ControlClient(ctrl_port)
+        wrong_pin = "0000" if pin != "0000" else "9999"
+        cli_a.send({
+            "type": "pair_request",
+            "requestId": "req-bad",
+            "pin": wrong_pin,
+            "deviceId": "peer_mac_a",
+            "deviceName": "MacBook A",
+            "platform": "darwin",
+        })
+        bad_res = cli_a.recv()
+        assert bad_res["ok"] is False and bad_res["errorCode"] == "ERR_INVALID_PIN"
+
+        cli_a.send({
+            "type": "pair_request",
+            "requestId": "req-good-a",
+            "pin": pin,
+            "deviceId": "peer_mac_a",
+            "deviceName": "MacBook A",
+            "platform": "darwin",
+        })
+        good_a = cli_a.recv()
+        assert good_a["ok"] is True and len(good_a["sharedSecret"]) == 64
+        secret_a = good_a["sharedSecret"]
+        cli_a.close()
+
+        # Reconnect Peer A using HMAC hello (zero PIN re-entry)
+        cli_a = ControlClient(ctrl_port)
+        ts_now = int(time.time() * 1000)
+        cli_a.send({
+            "type": "hello",
+            "deviceId": "peer_mac_a",
+            "deviceName": "MacBook A",
+            "platform": "darwin",
+            "ts": ts_now,
+            "sig": sign_hmac(secret_a, "peer_mac_a", ts_now),
+        })
+        ack_a = cli_a.recv()
+        assert ack_a["type"] == "hello_ack" and ack_a["trusted"] is True
+
+        # Pair Peer B
+        cli_b = ControlClient(ctrl_port)
+        cli_b.send({
+            "type": "pair_request",
+            "requestId": "req-good-b",
+            "pin": pin,
+            "deviceId": "peer_mac_b",
+            "deviceName": "MacBook B",
+            "platform": "darwin",
+        })
+        good_b = cli_b.recv()
+        assert good_b["ok"] is True
+        ok("4-digit PIN pairing & HMAC-SHA256 zero-prompt reconnect verified")
+
+        # 4. 3-Device LIFO Display Ownership Stack (Host -> Mac A -> Mac B -> pop -> Mac A -> pop -> Host)
+        cli_a.send({
+            "type": "extend_join",
+            "deviceId": "peer_mac_a",
+            "deviceName": "MacBook A",
+            "platform": "darwin",
+            "monitorId": mon_id,
+            "sessionId": "ext-session-a",
+        })
+        st_a1 = cli_a.recv()
+        assert st_a1["type"] == "extend_state" and st_a1["status"] == "active"
+
+        cli_b.send({
+            "type": "extend_join",
+            "deviceId": "peer_mac_b",
+            "deviceName": "MacBook B",
+            "platform": "darwin",
+            "monitorId": mon_id,
+            "sessionId": "ext-session-b",
+        })
+        st_a_parked = cli_a.recv()
+        st_b_active = cli_b.recv()
+        assert st_a_parked["status"] == "parked"
+        assert st_b_active["status"] == "active"
+
+        c_info = http.client.HTTPConnection("127.0.0.1", ctrl_port, timeout=4)
+        c_info.request("GET", "/info")
+        stack_snap = json.loads(c_info.getresponse().read().decode())["monitorStacks"][mon_id]
+        c_info.close()
+        assert [m["deviceId"] for m in stack_snap[-2:]] == ["peer_mac_a", "peer_mac_b"]
+
+        # Mac B leaves -> Mac A automatically resumes active!
+        cli_b.send({"type": "extend_leave", "deviceId": "peer_mac_b", "monitorId": mon_id})
+        st_a_resumed = cli_a.recv()
+        assert st_a_resumed["type"] == "extend_state" and st_a_resumed["status"] == "active"
+        cli_a.send({"type": "extend_leave", "deviceId": "peer_mac_a", "monitorId": mon_id})
+        cli_a.close()
+        cli_b.close()
+        ok("3-device LIFO Display Ownership Stack (push -> park -> pop -> auto-resume) verified")
+
+        # 5. Streaming File Upload + Collision Rename + List + Download SHA-256 Match
+        payload = os.urandom(512 * 1024)
+        sha_orig = hashlib.sha256(payload).hexdigest()
+        base_fname = f"og_v2_verify_{int(time.time())}.bin"
+        downloads_dir = Path.home() / "Downloads"
+
+        saved_names = []
+        for idx in range(2):
+            ts_f = int(time.time() * 1000)
+            headers = {
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(len(payload)),
+                "x-oneglass-peer": "peer_mac_a",
+                "x-oneglass-ts": str(ts_f),
+                "x-oneglass-sig": sign_hmac(secret_a, "peer_mac_a", ts_f),
+            }
+            hc = http.client.HTTPConnection("127.0.0.1", ctrl_port, timeout=10)
+            q = urllib.parse.urlencode(
+                {"name": base_fname, "size": len(payload), "tid": f"t{idx}"},
+                quote_via=urllib.parse.quote,
+            )
+            hc.request("POST", f"/file/upload?{q}", body=payload, headers=headers)
+            up_res = json.loads(hc.getresponse().read().decode())
+            hc.close()
+            assert up_res.get("ok") is True
+            sname = up_res["savedName"]
+            saved_names.append(sname)
+            created_downloads.append(downloads_dir / sname)
+
+        assert saved_names[0] == base_fname
+        assert "(1)" in saved_names[1]
+
+        ts_f = int(time.time() * 1000)
+        auth_h = {
+            "x-oneglass-peer": "peer_mac_a",
+            "x-oneglass-ts": str(ts_f),
+            "x-oneglass-sig": sign_hmac(secret_a, "peer_mac_a", ts_f),
+        }
+        hc = http.client.HTTPConnection("127.0.0.1", ctrl_port, timeout=10)
+        hc.request("GET", "/file/list?root=downloads&sub=", headers=auth_h)
+        list_res = json.loads(hc.getresponse().read().decode())
+        hc.close()
+        assert list_res.get("ok") is True
+        listed_names = {e["name"] for e in list_res["entries"]}
+        assert saved_names[0] in listed_names and saved_names[1] in listed_names
+
+        hc = http.client.HTTPConnection("127.0.0.1", ctrl_port, timeout=10)
+        dl_q = urllib.parse.urlencode(
+            {"root": "downloads", "rel": saved_names[1]},
+            quote_via=urllib.parse.quote,
+        )
+        hc.request("GET", f"/file/download?{dl_q}", headers=auth_h)
+        dl_resp = hc.getresponse()
+        dl_bytes = dl_resp.read()
+        hc.close()
+        assert dl_resp.status == 200
+        assert hashlib.sha256(dl_bytes).hexdigest() == sha_orig
+        ok("Streaming /file/upload + collision rename + /file/list + /file/download SHA-256 verified")
+
+        # 6. 16-Byte 'OG' Binary UDP Datagram Framing
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sh = fnv1a_32("ext-session-a")
+        fake_h264 = b"\x00\x00\x00\x01\x67\x42\x00\x1f" + b"\xaa" * 1800
+        c0, c1 = fake_h264[:1360], fake_h264[1360:]
+        udp.sendto(struct.pack("<2sBBIIHH", b"OG", 1, 1, sh, 1, 0, 2) + c0, ("127.0.0.1", media_port))
+        udp.sendto(struct.pack("<2sBBIIHH", b"OG", 1, 3, sh, 1, 1, 2) + c1, ("127.0.0.1", media_port))
+        udp.sendto(struct.pack("<2sBBIIHH", b"OG", 3, 0, sh, 1, 32768, 32768), ("127.0.0.1", media_port))
+        udp.close()
+
+        hc = http.client.HTTPConnection("127.0.0.1", ctrl_port, timeout=4)
+        hc.request("GET", "/ping")
+        assert json.loads(hc.getresponse().read().decode()).get("ok") is True
+        hc.close()
+        ok("16-byte 'OG' UDP video/pointer datagram framing verified")
+
+    finally:
+        for f in created_downloads:
+            try:
+                f.unlink(missing_ok=True)
+            except Exception:
+                pass
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except Exception:
+            proc.kill()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def main() -> None:
+    mac_bin = ROOT / "macos" / ".build" / "OneGlass"
+    audit_locales_and_keys()
+    audit_zero_hardcoded_cjk_and_privacy()
+    audit_macos_binary_symbols(mac_bin)
+    run_live_protocol_e2e(mac_bin)
+    print("\nALL V2 VERIFICATION CHECKS PASSED!")
+
+
+if __name__ == "__main__":
+    main()

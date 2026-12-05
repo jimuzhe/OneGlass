@@ -1,0 +1,381 @@
+#[cfg(windows)]
+use windows::{
+    core::PCWSTR,
+    Win32::Foundation::{HANDLE, HGLOBAL, HWND},
+    Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+    },
+    Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
+    Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+    },
+    Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    },
+    Win32::UI::Input::KeyboardAndMouse::{
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+        KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE,
+        MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+        MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+        MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY,
+    },
+    Win32::UI::Shell::ShellExecuteW,
+    Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN, SW_SHOWNORMAL,
+    },
+};
+
+pub fn enable_per_monitor_dpi_v2() {
+    #[cfg(windows)]
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+pub fn set_prevent_display_sleep(active: bool) {
+    #[cfg(windows)]
+    unsafe {
+        if active {
+            let _ = SetThreadExecutionState(
+                ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED,
+            );
+        } else {
+            let _ = SetThreadExecutionState(ES_CONTINUOUS);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = active;
+    }
+}
+
+#[cfg(windows)]
+fn normalized_to_virtual_desk(monitor_id: &str, nx: f64, ny: f64) -> (i32, i32) {
+    unsafe {
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+
+        let (px, py) = if let Some((_hm, r)) = crate::capture_wgc::resolve_monitor_handle(monitor_id) {
+            let mw = (r.right - r.left).max(1) as f64;
+            let mh = (r.bottom - r.top).max(1) as f64;
+            let x = r.left as f64 + nx.clamp(0.0, 1.0) * (mw - 1.0);
+            let y = r.top as f64 + ny.clamp(0.0, 1.0) * (mh - 1.0);
+            (x, y)
+        } else {
+            let x = vx as f64 + nx.clamp(0.0, 1.0) * ((vw - 1) as f64);
+            let y = vy as f64 + ny.clamp(0.0, 1.0) * ((vh - 1) as f64);
+            (x, y)
+        };
+
+        let abs_x = (((px - vx as f64) * 65535.0) / ((vw - 1).max(1) as f64)).round() as i32;
+        let abs_y = (((py - vy as f64) * 65535.0) / ((vh - 1).max(1) as f64)).round() as i32;
+        (abs_x.clamp(0, 65535), abs_y.clamp(0, 65535))
+    }
+}
+
+pub fn inject_pointer_move(monitor_id: &str, nx: f64, ny: f64) {
+    #[cfg(windows)]
+    unsafe {
+        let (dx, dy) = normalized_to_virtual_desk(monitor_id, nx, ny);
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let _ = SendInput(std::slice::from_ref(&input), std::mem::size_of::<INPUT>() as i32);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (monitor_id, nx, ny);
+    }
+}
+
+pub fn inject_mouse_button(monitor_id: &str, nx: f64, ny: f64, button: i32, down: bool) {
+    #[cfg(windows)]
+    unsafe {
+        let (dx, dy) = normalized_to_virtual_desk(monitor_id, nx, ny);
+        let btn_flag = match (button, down) {
+            (1, true) => MOUSEEVENTF_MIDDLEDOWN,
+            (1, false) => MOUSEEVENTF_MIDDLEUP,
+            (2, true) => MOUSEEVENTF_RIGHTDOWN,
+            (2, false) => MOUSEEVENTF_RIGHTUP,
+            (_, true) => MOUSEEVENTF_LEFTDOWN,
+            (_, false) => MOUSEEVENTF_LEFTUP,
+        };
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE
+                        | MOUSEEVENTF_ABSOLUTE
+                        | MOUSEEVENTF_VIRTUALDESK
+                        | btn_flag,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let _ = SendInput(std::slice::from_ref(&input), std::mem::size_of::<INPUT>() as i32);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (monitor_id, nx, ny, button, down);
+    }
+}
+
+pub fn inject_scroll_wheel(dx: i32, dy: i32) {
+    #[cfg(windows)]
+    unsafe {
+        if dy != 0 {
+            let wheel_delta = (-dy * 3).clamp(-480, 480);
+            let input = INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouseData: wheel_delta as u32,
+                        dwFlags: MOUSEEVENTF_WHEEL,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            let _ = SendInput(std::slice::from_ref(&input), std::mem::size_of::<INPUT>() as i32);
+        }
+        if dx != 0 {
+            let h_delta = (dx * 3).clamp(-480, 480);
+            let input = INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouseData: h_delta as u32,
+                        dwFlags: MOUSEEVENTF_HWHEEL,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            let _ = SendInput(std::slice::from_ref(&input), std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (dx, dy);
+    }
+}
+
+pub fn inject_key_code(code: &str, down: bool, swap_ctrl_cmd: bool) {
+    #[cfg(windows)]
+    unsafe {
+        let Some((vk, extended)) = map_dom_code_to_vk(code, swap_ctrl_cmd) else {
+            return;
+        };
+        send_vk_event(vk, extended, down);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (code, down, swap_ctrl_cmd);
+    }
+}
+
+pub fn reset_modifiers() {
+    #[cfg(windows)]
+    unsafe {
+        for &(vk, ext) in &[
+            (0xA0u16, false), // VK_LSHIFT
+            (0xA1u16, true),  // VK_RSHIFT
+            (0xA2u16, false), // VK_LCONTROL
+            (0xA3u16, true),  // VK_RCONTROL
+            (0xA4u16, false), // VK_LMENU
+            (0xA5u16, true),  // VK_RMENU
+            (0x5Bu16, true),  // VK_LWIN
+            (0x5Cu16, true),  // VK_RWIN
+        ] {
+            send_vk_event(vk, ext, false);
+        }
+    }
+}
+
+#[cfg(windows)]
+unsafe fn send_vk_event(vk: u16, extended: bool, down: bool) {
+    let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16;
+    let mut flags = KEYBD_EVENT_FLAGS(0);
+    if !down {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    if extended {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    let input = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let _ = SendInput(std::slice::from_ref(&input), std::mem::size_of::<INPUT>() as i32);
+}
+
+#[cfg(windows)]
+fn map_dom_code_to_vk(code: &str, swap_ctrl_cmd: bool) -> Option<(u16, bool)> {
+    if code.len() == 4 && code.starts_with("Key") {
+        let ch = code.as_bytes()[3];
+        if ch.is_ascii_uppercase() {
+            return Some((ch as u16, false));
+        }
+    }
+    if code.len() == 6 && code.starts_with("Digit") {
+        let ch = code.as_bytes()[5];
+        if ch.is_ascii_digit() {
+            return Some((ch as u16, false));
+        }
+    }
+    match code {
+        "MetaLeft" => Some(if swap_ctrl_cmd { (0xA2, false) } else { (0x5B, true) }),
+        "MetaRight" => Some(if swap_ctrl_cmd { (0xA3, true) } else { (0x5C, true) }),
+        "ControlLeft" => Some(if swap_ctrl_cmd { (0x5B, true) } else { (0xA2, false) }),
+        "ControlRight" => Some(if swap_ctrl_cmd { (0x5C, true) } else { (0xA3, true) }),
+        "ShiftLeft" => Some((0xA0, false)),
+        "ShiftRight" => Some((0xA1, true)),
+        "AltLeft" => Some((0xA4, false)),
+        "AltRight" => Some((0xA5, true)),
+        "Enter" | "NumpadEnter" => Some((0x0D, code == "NumpadEnter")),
+        "Escape" => Some((0x1B, false)),
+        "Backspace" => Some((0x08, false)),
+        "Tab" => Some((0x09, false)),
+        "Space" => Some((0x20, false)),
+        "CapsLock" => Some((0x14, false)),
+        "Delete" => Some((0x2E, true)),
+        "Insert" => Some((0x2D, true)),
+        "Home" => Some((0x24, true)),
+        "End" => Some((0x23, true)),
+        "PageUp" => Some((0x21, true)),
+        "PageDown" => Some((0x22, true)),
+        "ArrowLeft" => Some((0x25, true)),
+        "ArrowUp" => Some((0x26, true)),
+        "ArrowRight" => Some((0x27, true)),
+        "ArrowDown" => Some((0x28, true)),
+        "Minus" => Some((0xBD, false)),
+        "Equal" => Some((0xBB, false)),
+        "BracketLeft" => Some((0xDB, false)),
+        "BracketRight" => Some((0xDD, false)),
+        "Backslash" => Some((0xDC, false)),
+        "Semicolon" => Some((0xBA, false)),
+        "Quote" => Some((0xDE, false)),
+        "Backquote" => Some((0xC0, false)),
+        "Comma" => Some((0xBC, false)),
+        "Period" => Some((0xBE, false)),
+        "Slash" => Some((0xBF, false)),
+        "F1" => Some((0x70, false)),
+        "F2" => Some((0x71, false)),
+        "F3" => Some((0x72, false)),
+        "F4" => Some((0x73, false)),
+        "F5" => Some((0x74, false)),
+        "F6" => Some((0x75, false)),
+        "F7" => Some((0x76, false)),
+        "F8" => Some((0x77, false)),
+        "F9" => Some((0x78, false)),
+        "F10" => Some((0x79, false)),
+        "F11" => Some((0x7A, false)),
+        "F12" => Some((0x7B, false)),
+        _ => None,
+    }
+}
+
+pub fn read_clipboard_text() -> Option<String> {
+    #[cfg(windows)]
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return None;
+        }
+        let mut out = None;
+        if let Ok(handle) = GetClipboardData(13) {
+            // CF_UNICODETEXT = 13
+            let hglob = HGLOBAL(handle.0);
+            let ptr = GlobalLock(hglob) as *const u16;
+            if !ptr.is_null() {
+                let mut len = 0usize;
+                while *ptr.add(len) != 0 && len < 262_144 {
+                    len += 1;
+                }
+                let slice = std::slice::from_raw_parts(ptr, len);
+                out = Some(String::from_utf16_lossy(slice));
+                let _ = GlobalUnlock(hglob);
+            }
+        }
+        let _ = CloseClipboard();
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+pub fn write_clipboard_text(text: &str) {
+    #[cfg(windows)]
+    unsafe {
+        if text.is_empty() || OpenClipboard(HWND::default()).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        let utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let byte_len = utf16.len() * 2;
+        if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, byte_len) {
+            let dst = GlobalLock(hmem) as *mut u16;
+            if !dst.is_null() {
+                std::ptr::copy_nonoverlapping(utf16.as_ptr(), dst, utf16.len());
+                let _ = GlobalUnlock(hmem);
+                let _ = SetClipboardData(13, HANDLE(hmem.0));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+    }
+}
+
+pub fn open_external_target(target: &str) {
+    #[cfg(windows)]
+    unsafe {
+        let op: Vec<u16> = "open\0".encode_utf16().collect();
+        let mut path_w: Vec<u16> = target.encode_utf16().collect();
+        path_w.push(0);
+        let _ = ShellExecuteW(
+            HWND::default(),
+            PCWSTR(op.as_ptr()),
+            PCWSTR(path_w.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+    }
+}
