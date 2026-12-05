@@ -4,6 +4,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const { WebSocketServer, WebSocket } = require('ws');
+const { resolveLocale, translate } = require('../shared/i18n');
 
 const DISCOVERY_PORT = 42899;
 const MULTICAST_ADDR = '239.255.42.99';
@@ -531,11 +532,13 @@ class LanHubServer extends EventEmitter {
         const pin = String(msg.pin || '').trim();
         const myPin = String(this.configStore.data.pinCode);
         if (pin !== myPin) {
+          const loc = resolveLocale(this.configStore.data.language);
           this._sendWs(ws, {
             type: 'pair_result',
             ok: false,
             requestId: msg.requestId,
-            error: '配对码不正确，请核对目标电脑上显示的 4 位数字'
+            errorCode: 'ERR_INVALID_PIN',
+            error: translate(loc, 'ERR_INVALID_PIN')
           });
           return;
         }
@@ -575,7 +578,12 @@ class LanHubServer extends EventEmitter {
           return;
         }
         if (!this.configStore.data.isDisplayHost) {
-          this._sendWs(ws, { type: 'extend_rejected', error: '目标设备未开启显示器宿主共享' });
+          const loc = resolveLocale(this.configStore.data.language);
+          this._sendWs(ws, {
+            type: 'extend_rejected',
+            errorCode: 'ERR_NOT_DISPLAY_HOST',
+            error: translate(loc, 'ERR_NOT_DISPLAY_HOST')
+          });
           return;
         }
         const peerId = ws._peerId;

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -104,13 +104,14 @@
 </head>
 <body>
   <div id="cornerHotspot"></div>
-  <button id="cornerExitAction" title="快捷键 Ctrl+Alt+Shift+Q">断开拓展显示</button>
+  <button id="cornerExitAction" data-i18n="stageDisconnect" data-i18n-title="stageDisconnectTip">Disconnect</button>
 
   <div id="stageWrap">
     <video id="stageVideo" autoplay playsinline tabindex="0"></video>
     <div id="waitingSpinner"></div>
   </div>
 
+  <script src="../shared/i18n.js"></script>
   <script src="./audioPlayer.js"></script>
   <script src="./webrtcEngine.js"></script>
   <script src="./stage.js"></script>

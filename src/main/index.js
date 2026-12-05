@@ -22,6 +22,7 @@ const { ConfigStore } = require('./configStore');
 const { NativeBridge } = require('./nativeBridge');
 const { LanHubServer, getLocalIPv4Interfaces } = require('./lanHubServer');
 const { FileTransferService } = require('./fileTransferService');
+const { resolveLocale, translate } = require('../shared/i18n');
 
 // Keep high-FPS WebRTC media pipelines unthrottled and unlock GPU hardware encoders on hybrid laptops
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -50,6 +51,23 @@ let powerSaveId = null;
 let pendingDisplayCaptureSource = null;
 let pendingAudioLoopbackMode = 'none'; // 'none' | 'loopback' | 'loopbackWithMute'
 
+function isDebugBuild() {
+  return !app.isPackaged || process.env.ONEGLASS_DEBUG === '1';
+}
+
+function getActiveLocale() {
+  const pref = configStore && configStore.data ? configStore.data.language : 'system';
+  let sysLoc = 'en';
+  try {
+    sysLoc = app.getLocale() || 'en';
+  } catch (_) {}
+  return resolveLocale(pref, sysLoc);
+}
+
+function tMain(key, vars) {
+  return translate(getActiveLocale(), key, vars);
+}
+
 function getFormattedMonitors() {
   const primary = screen.getPrimaryDisplay();
   const all = screen.getAllDisplays();
@@ -65,11 +83,12 @@ function getFormattedMonitors() {
         physBounds = screen.dipToScreenRect(null, d.bounds);
       } catch (_) {}
     }
-    const fallbackLabel = d.internal
-      ? `内置屏幕 (${d.size.width}×${d.size.height})`
+    const baseName = d.internal
+      ? tMain('builtInScreen')
       : all.length > 1
-      ? `外接显示器 ${idx + 1} (${d.size.width}×${d.size.height})`
-      : `显示器 (${d.size.width}×${d.size.height})`;
+      ? tMain('monitorItem', { n: idx + 1 })
+      : tMain('externalMonitor');
+    const fallbackLabel = `${baseName} (${d.size.width}×${d.size.height})`;
     return {
       id: d.id,
       label: d.label || fallbackLabel,
@@ -304,7 +323,7 @@ async function resolveCaptureSource({ targetDisplayId, excludeDisplayId }) {
     await new Promise((r) => setTimeout(r, 160));
   }
 
-  return { ok: false, error: '未找到对应的屏幕采集源，请检查屏幕录制权限' };
+  return { ok: false, errorCode: 'ERR_NO_CAPTURE_SOURCE', error: tMain('ERR_NO_CAPTURE_SOURCE') };
 }
 
 function wireLanHubEvents() {
@@ -403,8 +422,13 @@ function registerIpcHandlers() {
 
   ipcMain.handle('hub:get-bootstrap', async () => {
     const perms = await getAccuratePermissions();
+    let sysLoc = 'en';
+    try {
+      sysLoc = app.getLocale() || 'en';
+    } catch (_) {}
     return {
-      profile: configStore.getPublicProfile(),
+      profile: configStore.getPublicProfile(isDebugBuild()),
+      systemLocale: sysLoc,
       wsPort: lanHub.wsPort,
       interfaces: getLocalIPv4Interfaces(),
       monitors: getFormattedMonitors(),
@@ -417,9 +441,22 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('hub:update-settings', async (_, patch) => {
-    const updated = configStore.updateSettings(patch || {});
+    const updated = configStore.updateSettings({ ...(patch || {}), _isDebugBuild: isDebugBuild() });
     lanHub.syncHostIdentity();
+    const activeLoc = getActiveLocale();
+    for (const k of stageWindows.keys()) {
+      sendToStageRenderer(k, 'stage:locale-changed', { locale: activeLoc });
+    }
     return updated;
+  });
+
+  ipcMain.handle('hub:open-external', async (_, { url }) => {
+    const target = String(url || '').trim();
+    if (/^(https:\/\/|mailto:)/i.test(target)) {
+      await shell.openExternal(target);
+      return { ok: true };
+    }
+    return { ok: false };
   });
 
   ipcMain.handle('hub:regenerate-pin', async () => {
@@ -430,7 +467,7 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:remove-trusted-peer', async (_, peerId) => {
     configStore.removeTrustedPeer(peerId);
     lanHub.emit('peers-updated', lanHub.getPeersSnapshot());
-    return configStore.getPublicProfile();
+    return configStore.getPublicProfile(isDebugBuild());
   });
 
   ipcMain.handle('hub:add-manual-ip', async (_, { ip, port }) => {
@@ -478,7 +515,7 @@ function registerIpcHandlers() {
       return await new Promise((resolve) => {
         const timeout = setTimeout(() => {
           lanHub.removeListener('pair-result', onResult);
-          resolve({ ok: false, error: '配对请求超时' });
+          resolve({ ok: false, errorCode: 'ERR_PAIR_TIMEOUT', error: tMain('ERR_PAIR_TIMEOUT') });
         }, 5000);
 
         function onResult(msg) {
@@ -524,7 +561,7 @@ function registerIpcHandlers() {
       return await new Promise((resolve) => {
         const timer = setTimeout(() => {
           cleanup();
-          resolve({ ok: false, error: '连接宿主显示器响应超时' });
+          resolve({ ok: false, errorCode: 'ERR_JOIN_TIMEOUT', error: tMain('ERR_JOIN_TIMEOUT') });
         }, 5000);
 
         const onMsg = (raw) => {
@@ -890,7 +927,7 @@ function registerIpcHandlers() {
       return { ok: false, canceled: true };
     }
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: '选择要发送到对方电脑「下载」目录的文件',
+      title: tMain('dialogPickFilesTitle'),
       properties: ['openFile', 'multiSelections']
     });
     if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
@@ -904,7 +941,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('file:send-paths', async (_, { targetPeerId, filePaths }) => {
-    if (!fileTransferService) return { ok: false, error: '文件传输服务未就绪' };
+    if (!fileTransferService) return { ok: false, errorCode: 'ERR_CONNECT_FAILED', error: tMain('ERR_CONNECT_FAILED') };
     try {
       return await fileTransferService.sendFilesToPeer(targetPeerId, filePaths);
     } catch (err) {
@@ -913,12 +950,12 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('file:list-remote', async (_, { targetPeerId, rootKey, subPath }) => {
-    if (!fileTransferService) return { ok: false, error: '文件传输服务未就绪' };
+    if (!fileTransferService) return { ok: false, errorCode: 'ERR_CONNECT_FAILED', error: tMain('ERR_CONNECT_FAILED') };
     return fileTransferService.listRemoteDirectory(targetPeerId, rootKey, subPath);
   });
 
   ipcMain.handle('file:pull-remote', async (_, { targetPeerId, rootKey, relPath }) => {
-    if (!fileTransferService) return { ok: false, error: '文件传输服务未就绪' };
+    if (!fileTransferService) return { ok: false, errorCode: 'ERR_CONNECT_FAILED', error: tMain('ERR_CONNECT_FAILED') };
     return fileTransferService.pullRemoteFile(targetPeerId, rootKey, relPath);
   });
 

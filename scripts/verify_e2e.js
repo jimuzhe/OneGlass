@@ -262,7 +262,34 @@ async function runTests() {
       winReportBuf.toString('utf8'),
       'Pulled file content in Mac Downloads must match Windows Desktop source'
     );
-    console.log('[PASS] 7/7 Bidirectional LAN file transfer (upload, collision-safe, browse, pull & auth) verified!');
+    console.log('[PASS] 7/8 Bidirectional LAN file transfer (upload, collision-safe, browse, pull & auth) verified!');
+
+    // 8. Privacy Desensitization, 14-Day Trial & Release vs DEBUG Switcher Verification:
+    const freshStore = new ConfigStore(path.join(tmpRoot, 'fresh-user'));
+    const rawHost = os.hostname().replace(/\.local$/i, '').trim();
+    if (rawHost && rawHost.length > 3 && !/^MacBook|^Windows/i.test(rawHost)) {
+      assert.strictEqual(
+        freshStore.data.deviceName.includes(rawHost),
+        false,
+        'Fresh deviceName must not leak raw os.hostname()'
+      );
+    }
+    const releaseTrial = freshStore.getPublicProfile(false);
+    assert.strictEqual(releaseTrial.isDebugBuild, false);
+    assert.strictEqual(releaseTrial.licenseState.status, 'trial');
+    assert.strictEqual(releaseTrial.licenseState.isProActive, true);
+    assert.strictEqual(releaseTrial.licenseState.daysLeft, 14);
+
+    // DEBUG override works in Debug build, and is strictly ignored in Release build
+    freshStore.updateSettings({ license: { debugOverride: 'expired' }, _isDebugBuild: true });
+    assert.strictEqual(freshStore.getPublicProfile(true).licenseState.status, 'expired');
+    assert.strictEqual(freshStore.getPublicProfile(true).licenseState.isProActive, false);
+    assert.strictEqual(
+      freshStore.getPublicProfile(false).licenseState.status,
+      'trial',
+      'Release build must ignore debugOverride'
+    );
+    console.log('[PASS] 8/8 Hostname privacy desensitization, 14-day trial & Release/Debug isolation verified!');
   } finally {
     winHub.stop();
     mbpHub.stop();

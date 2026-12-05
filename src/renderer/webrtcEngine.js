@@ -29,12 +29,12 @@
 
   function evaluateConnectionGrade(rttMs, lossPct) {
     if (lossPct >= 2.0 || rttMs >= 45) {
-      return { level: 'fair', label: '网络波动' };
+      return { level: 'fair', labelKey: 'netFair' };
     }
     if (lossPct >= 0.4 || rttMs >= 16) {
-      return { level: 'good', label: '连接良好' };
+      return { level: 'good', labelKey: 'netGood' };
     }
-    return { level: 'excellent', label: '连接极佳' };
+    return { level: 'excellent', labelKey: 'netExcellent' };
   }
 
   async function captureDesktopStream({ sourceId, width = 2560, height = 1440, fps = 120, includeAudio = false }) {
@@ -398,7 +398,7 @@
             lossPct,
             codec,
             gradeLevel: grade.level,
-            gradeLabel: grade.label,
+            gradeLabel: grade.labelKey,
             mbps: Math.max(0, Number(mbps.toFixed(1)))
           });
         } catch (_) {}
@@ -655,7 +655,7 @@
             lossPct,
             codec,
             gradeLevel: grade.level,
-            gradeLabel: grade.label,
+            gradeLabel: grade.labelKey,
             mbps: Math.max(0, Number(mbps.toFixed(1)))
           });
         } catch (_) {}

@@ -19,9 +19,9 @@ class ConfigStore {
   }
 
   _defaultDeviceName() {
-    const raw = os.hostname().replace(/\.local$/i, '').replace(/[-_]+/g, ' ').trim();
-    if (raw) return raw;
-    return process.platform === 'win32' ? 'Windows Workstation' : 'MacBook';
+    // Strictly privacy-desensitized generic device label: never read os.hostname() or OS username
+    const suffix = String(crypto.randomInt(10, 99));
+    return process.platform === 'win32' ? `Windows PC ${suffix}` : `MacBook ${suffix}`;
   }
 
   _generatePin() {
@@ -30,9 +30,17 @@ class ConfigStore {
 
   _load() {
     const defaults = {
-      schemaVersion: 5,
+      schemaVersion: 6,
       deviceId: crypto.randomUUID(),
       deviceName: this._defaultDeviceName(),
+      language: 'system', // 'system' | 'zh-Hans' | 'zh-Hant' | 'en' | 'ja'
+      onboardingCompleted: process.platform !== 'darwin',
+      license: {
+        tier: 'trial', // 'trial' | 'pro'
+        trialStartedAt: Date.now(),
+        trialDays: 14,
+        debugOverride: null // 'pro' | 'trial' | 'expired' | null (honored only in DEBUG builds)
+      },
       // Windows defaults to Display Host since it is permanently wired to the monitor
       isDisplayHost: process.platform === 'win32',
       hostMonitorId: null,
@@ -66,25 +74,35 @@ class ConfigStore {
         const merged = {
           ...defaults,
           ...parsed,
+          license: { ...defaults.license, ...(parsed.license || {}) },
           extendOptions: { ...defaults.extendOptions, ...(parsed.extendOptions || {}) },
           remoteOptions: { ...defaults.remoteOptions, ...(parsed.remoteOptions || {}) },
           trustedPeers: parsed.trustedPeers || {}
         };
+        if (!merged.language) {
+          merged.language = 'system';
+        }
         if (!merged.extendOptions.displayMode) {
           merged.extendOptions.displayMode = process.platform === 'darwin' ? 'extend' : 'mirror';
         }
         if (!merged.extendOptions.placement) {
           merged.extendOptions.placement = 'right';
         }
-        if (!parsed.schemaVersion || parsed.schemaVersion < 5) {
-          merged.schemaVersion = 5;
+        if (!parsed.schemaVersion || parsed.schemaVersion < 6) {
+          merged.schemaVersion = 6;
+          // Grandfather existing installations as permanently unlocked so existing devices never expire
+          merged.license = {
+            ...merged.license,
+            tier: 'pro',
+            debugOverride: null
+          };
           merged.extendOptions.fps = merged.extendOptions.fps || 120;
-          merged.extendOptions.bitrateMbps = 35;
+          merged.extendOptions.bitrateMbps = merged.extendOptions.bitrateMbps || 35;
           if (merged.extendOptions.playAudioOnDisplay === undefined) {
             merged.extendOptions.playAudioOnDisplay = true;
           }
           merged.remoteOptions.fps = merged.remoteOptions.fps || 120;
-          merged.remoteOptions.bitrateMbps = 35;
+          merged.remoteOptions.bitrateMbps = merged.remoteOptions.bitrateMbps || 35;
           if (merged.remoteOptions.streamTargetAudio === undefined) {
             merged.remoteOptions.streamTargetAudio = true;
           }
@@ -116,10 +134,40 @@ class ConfigStore {
     this._saveData(this.data);
   }
 
-  getPublicProfile() {
+  getEffectiveLicense(isDebugBuild = false) {
+    const lic = this.data.license || { tier: 'trial', trialStartedAt: Date.now(), trialDays: 14 };
+    if (isDebugBuild && lic.debugOverride) {
+      if (lic.debugOverride === 'pro') {
+        return { status: 'pro', daysLeft: 0, isProActive: true, debugOverride: 'pro' };
+      }
+      if (lic.debugOverride === 'trial') {
+        return { status: 'trial', daysLeft: 14, isProActive: true, debugOverride: 'trial' };
+      }
+      if (lic.debugOverride === 'expired') {
+        return { status: 'expired', daysLeft: 0, isProActive: false, debugOverride: 'expired' };
+      }
+    }
+    if (lic.tier === 'pro') {
+      return { status: 'pro', daysLeft: 0, isProActive: true, debugOverride: null };
+    }
+    const totalMs = (lic.trialDays || 14) * 86400000;
+    const remainMs = (lic.trialStartedAt || Date.now()) + totalMs - Date.now();
+    const daysLeft = Math.max(0, Math.ceil(remainMs / 86400000));
+    if (daysLeft > 0) {
+      return { status: 'trial', daysLeft, isProActive: true, debugOverride: null };
+    }
+    return { status: 'expired', daysLeft: 0, isProActive: false, debugOverride: null };
+  }
+
+  getPublicProfile(isDebugBuild = false) {
     return {
       deviceId: this.data.deviceId,
       deviceName: this.data.deviceName,
+      language: this.data.language || 'system',
+      onboardingCompleted: Boolean(this.data.onboardingCompleted),
+      licenseState: this.getEffectiveLicense(isDebugBuild),
+      isDebugBuild: Boolean(isDebugBuild),
+      appVersion: '1.1.0',
       platform: process.platform,
       arch: process.arch,
       isDisplayHost: this.data.isDisplayHost,
@@ -151,6 +199,15 @@ class ConfigStore {
     if (typeof patch.requirePinPairing === 'boolean') {
       this.data.requirePinPairing = patch.requirePinPairing;
     }
+    if (typeof patch.language === 'string') {
+      this.data.language = patch.language;
+    }
+    if (typeof patch.onboardingCompleted === 'boolean') {
+      this.data.onboardingCompleted = patch.onboardingCompleted;
+    }
+    if (patch.license && typeof patch.license === 'object') {
+      this.data.license = { ...(this.data.license || {}), ...patch.license };
+    }
     if (patch.extendOptions && typeof patch.extendOptions === 'object') {
       this.data.extendOptions = { ...this.data.extendOptions, ...patch.extendOptions };
     }
@@ -158,7 +215,7 @@ class ConfigStore {
       this.data.remoteOptions = { ...this.data.remoteOptions, ...patch.remoteOptions };
     }
     this.save();
-    return this.getPublicProfile();
+    return this.getPublicProfile(Boolean(patch._isDebugBuild));
   }
 
   regeneratePin() {

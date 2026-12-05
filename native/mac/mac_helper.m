@@ -536,7 +536,9 @@ static void stopAudioTapInternal(void) {
         gAggDeviceID = kAudioObjectUnknown;
     }
     if (gTapObjectID != kAudioObjectUnknown) {
-        AudioHardwareDestroyProcessTap(gTapObjectID);
+        if (@available(macOS 14.2, *)) {
+            AudioHardwareDestroyProcessTap(gTapObjectID);
+        }
         gTapObjectID = kAudioObjectUnknown;
     }
     if (gAudioUdpSock >= 0) {
@@ -546,7 +548,7 @@ static void stopAudioTapInternal(void) {
     gSilentFramesRun = 0;
 }
 
-static NSArray<NSNumber *> *collectOwnAudioProcessObjectIDs(void) {
+static NSArray<NSNumber *> *collectOwnAudioProcessObjectIDs(void) API_AVAILABLE(macos(14.2)) {
     NSMutableArray<NSNumber *> *excluded = [NSMutableArray array];
     AudioObjectPropertyAddress addr = {
         kAudioHardwarePropertyProcessObjectList,
@@ -592,162 +594,168 @@ static NSArray<NSNumber *> *collectOwnAudioProcessObjectIDs(void) {
 }
 
 static NSDictionary *handleStartAudioTap(NSDictionary *cmd) {
-    int udpPort = cmd[@"udpPort"] ? [cmd[@"udpPort"] intValue] : 0;
-    BOOL muteLocal = cmd[@"muteLocal"] != nil ? [cmd[@"muteLocal"] boolValue] : YES;
-    if (udpPort <= 0) {
-        return @{ @"ok": @NO, @"error": @"Invalid udpPort for audio tap" };
-    }
-
-    stopAudioTapInternal();
-
-    int sock = socket(AF_INET, SOCK_DGRAM, 0);
-    if (sock < 0) {
-        return @{ @"ok": @NO, @"error": @"Failed to open UDP socket" };
-    }
-    int flags = fcntl(sock, F_GETFL, 0);
-    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
-    int noSigPipe = 1;
-    setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe));
-
-    memset(&gAudioDestAddr, 0, sizeof(gAudioDestAddr));
-    gAudioDestAddr.sin_family = AF_INET;
-    gAudioDestAddr.sin_port = htons((uint16_t)udpPort);
-    inet_pton(AF_INET, "127.0.0.1", &gAudioDestAddr.sin_addr);
-    gAudioUdpSock = sock;
-
-    NSArray<NSNumber *> *excludedProcs = collectOwnAudioProcessObjectIDs();
-    CATapDescription *tap = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:excludedProcs];
-    tap.name = @"OneGlass System Audio Tap";
-    tap.UUID = [NSUUID UUID];
-    tap.privateTap = YES;
-    tap.muteBehavior = muteLocal ? CATapMuted : CATapUnmuted;
-
-    AudioObjectID tapID = kAudioObjectUnknown;
-    OSStatus st = AudioHardwareCreateProcessTap(tap, &tapID);
-    if (st != noErr || tapID == kAudioObjectUnknown) {
-        stopAudioTapInternal();
-        return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"AudioHardwareCreateProcessTap failed (%d)", (int)st] };
-    }
-    gTapObjectID = tapID;
-
-    AudioStreamBasicDescription asbd = {0};
-    UInt32 fmtSize = sizeof(asbd);
-    AudioObjectPropertyAddress fmtAddr = {
-        kAudioTapPropertyFormat,
-        kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
-    };
-    AudioObjectGetPropertyData(tapID, &fmtAddr, 0, NULL, &fmtSize, &asbd);
-    uint32_t sampleRate = asbd.mSampleRate > 0 ? (uint32_t)asbd.mSampleRate : 48000;
-
-    NSString *aggUID = [NSString stringWithFormat:@"com.oneglass.audiotap.%@", [[NSUUID UUID] UUIDString]];
-    NSDictionary *aggDesc = @{
-        @(kAudioAggregateDeviceNameKey): @"OneGlass Audio Tap Device",
-        @(kAudioAggregateDeviceUIDKey): aggUID,
-        @(kAudioAggregateDeviceIsPrivateKey): @YES,
-        @(kAudioAggregateDeviceTapAutoStartKey): @YES,
-        @(kAudioAggregateDeviceTapListKey): @[
-            @{
-                @(kAudioSubTapUIDKey): tap.UUID.UUIDString,
-                @(kAudioSubTapDriftCompensationKey): @NO
-            }
-        ]
-    };
-
-    AudioObjectID aggID = kAudioObjectUnknown;
-    st = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggDesc, &aggID);
-    if (st != noErr || aggID == kAudioObjectUnknown) {
-        stopAudioTapInternal();
-        return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"CreateAggregateDevice failed (%d)", (int)st] };
-    }
-    gAggDeviceID = aggID;
-
-    if (!gAudioTapQueue) {
-        gAudioTapQueue = dispatch_queue_create("com.lanscreen.audiotap", DISPATCH_QUEUE_SERIAL);
-    }
-
-    AudioDeviceIOProcID procID = NULL;
-    st = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, gAudioTapQueue, ^(const AudioTimeStamp *inNow, const AudioBufferList *inInputData, const AudioTimeStamp *inInputTime, AudioBufferList *outOutputData, const AudioTimeStamp *inOutputTime) {
-        if (gAudioUdpSock < 0 || !inInputData || inInputData->mNumberBuffers == 0) return;
-
-        const AudioBuffer *buf0 = &inInputData->mBuffers[0];
-        if (!buf0->mData || buf0->mDataByteSize == 0) return;
-
-        uint32_t channels = buf0->mNumberChannels >= 2 ? 2 : 1;
-        uint32_t totalFloats = buf0->mDataByteSize / sizeof(float);
-        uint32_t frames = channels == 2 ? (totalFloats / 2) : totalFloats;
-        if (frames == 0) return;
-        if (frames > 2048) frames = 2048;
-
-        const float *src0 = (const float *)buf0->mData;
-        const float *src1 = (inInputData->mNumberBuffers >= 2 && inInputData->mBuffers[1].mData)
-            ? (const float *)inInputData->mBuffers[1].mData
-            : NULL;
-
-        // Check peak amplitude to suppress continuous zero-silence packets when idle
-        float peak = 0.0f;
-        for (uint32_t i = 0; i < totalFloats && i < 4096; i += 4) {
-            float v = src0[i] < 0 ? -src0[i] : src0[i];
-            if (v > peak) peak = v;
-        }
-        if (peak < 0.00004f) {
-            gSilentFramesRun++;
-            if (gSilentFramesRun > 18) return;
-        } else {
-            gSilentFramesRun = 0;
+    if (@available(macOS 14.2, *)) {
+        int udpPort = cmd[@"udpPort"] ? [cmd[@"udpPort"] intValue] : 0;
+        BOOL muteLocal = cmd[@"muteLocal"] != nil ? [cmd[@"muteLocal"] boolValue] : YES;
+        if (udpPort <= 0) {
+            return @{ @"ok": @NO, @"error": @"Invalid udpPort for audio tap" };
         }
 
-        // Packet layout: [4B 'LSAU'][uint32 sampleRate][uint16 channels=2][uint16 frames][Int16 interleaved L,R...]
-        uint8_t packet[12 + 2048 * 4];
-        packet[0] = 'L'; packet[1] = 'S'; packet[2] = 'A'; packet[3] = 'U';
-        memcpy(packet + 4, &sampleRate, 4);
-        uint16_t outCh = 2;
-        uint16_t outFrames = (uint16_t)frames;
-        memcpy(packet + 8, &outCh, 2);
-        memcpy(packet + 10, &outFrames, 2);
+        stopAudioTapInternal();
 
-        int16_t *dst = (int16_t *)(packet + 12);
-        if (channels == 2) {
-            for (uint32_t f = 0; f < frames; f++) {
-                float l = src0[f * 2];
-                float r = src0[f * 2 + 1];
-                if (l > 1.0f) l = 1.0f; else if (l < -1.0f) l = -1.0f;
-                if (r > 1.0f) r = 1.0f; else if (r < -1.0f) r = -1.0f;
-                dst[f * 2] = (int16_t)(l * 32767.0f);
-                dst[f * 2 + 1] = (int16_t)(r * 32767.0f);
-            }
-        } else {
-            for (uint32_t f = 0; f < frames; f++) {
-                float l = src0[f];
-                float r = src1 ? src1[f] : l;
-                if (l > 1.0f) l = 1.0f; else if (l < -1.0f) l = -1.0f;
-                if (r > 1.0f) r = 1.0f; else if (r < -1.0f) r = -1.0f;
-                dst[f * 2] = (int16_t)(l * 32767.0f);
-                dst[f * 2 + 1] = (int16_t)(r * 32767.0f);
-            }
+        int sock = socket(AF_INET, SOCK_DGRAM, 0);
+        if (sock < 0) {
+            return @{ @"ok": @NO, @"error": @"Failed to open UDP socket" };
+        }
+        int flags = fcntl(sock, F_GETFL, 0);
+        fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+        int noSigPipe = 1;
+        setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe));
+
+        memset(&gAudioDestAddr, 0, sizeof(gAudioDestAddr));
+        gAudioDestAddr.sin_family = AF_INET;
+        gAudioDestAddr.sin_port = htons((uint16_t)udpPort);
+        inet_pton(AF_INET, "127.0.0.1", &gAudioDestAddr.sin_addr);
+        gAudioUdpSock = sock;
+
+        Class tapCls = NSClassFromString(@"CATapDescription");
+        if (!tapCls) {
+            stopAudioTapInternal();
+            return @{ @"ok": @NO, @"unsupportedOS": @YES, @"error": @"CATapDescription unavailable" };
+        }
+        NSArray<NSNumber *> *excludedProcs = collectOwnAudioProcessObjectIDs();
+        CATapDescription *tap = [(CATapDescription *)[tapCls alloc] initStereoGlobalTapButExcludeProcesses:excludedProcs];
+        tap.name = @"OneGlass System Audio Tap";
+        tap.UUID = [NSUUID UUID];
+        tap.privateTap = YES;
+        tap.muteBehavior = muteLocal ? CATapMuted : CATapUnmuted;
+
+        AudioObjectID tapID = kAudioObjectUnknown;
+        OSStatus st = AudioHardwareCreateProcessTap(tap, &tapID);
+        if (st != noErr || tapID == kAudioObjectUnknown) {
+            stopAudioTapInternal();
+            return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"AudioHardwareCreateProcessTap failed (%d)", (int)st] };
+        }
+        gTapObjectID = tapID;
+
+        AudioStreamBasicDescription asbd = {0};
+        UInt32 fmtSize = sizeof(asbd);
+        AudioObjectPropertyAddress fmtAddr = {
+            kAudioTapPropertyFormat,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        AudioObjectGetPropertyData(tapID, &fmtAddr, 0, NULL, &fmtSize, &asbd);
+        uint32_t sampleRate = asbd.mSampleRate > 0 ? (uint32_t)asbd.mSampleRate : 48000;
+
+        NSString *aggUID = [NSString stringWithFormat:@"com.oneglass.audiotap.%@", [[NSUUID UUID] UUIDString]];
+        NSDictionary *aggDesc = @{
+            @(kAudioAggregateDeviceNameKey): @"OneGlass Audio Tap Device",
+            @(kAudioAggregateDeviceUIDKey): aggUID,
+            @(kAudioAggregateDeviceIsPrivateKey): @YES,
+            @(kAudioAggregateDeviceTapAutoStartKey): @YES,
+            @(kAudioAggregateDeviceTapListKey): @[
+                @{
+                    @(kAudioSubTapUIDKey): tap.UUID.UUIDString,
+                    @(kAudioSubTapDriftCompensationKey): @NO
+                }
+            ]
+        };
+
+        AudioObjectID aggID = kAudioObjectUnknown;
+        st = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggDesc, &aggID);
+        if (st != noErr || aggID == kAudioObjectUnknown) {
+            stopAudioTapInternal();
+            return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"CreateAggregateDevice failed (%d)", (int)st] };
+        }
+        gAggDeviceID = aggID;
+
+        if (!gAudioTapQueue) {
+            gAudioTapQueue = dispatch_queue_create("com.oneglass.audiotap", DISPATCH_QUEUE_SERIAL);
         }
 
-        size_t packetBytes = 12 + (size_t)frames * 4;
-        sendto(gAudioUdpSock, packet, packetBytes, 0, (const struct sockaddr *)&gAudioDestAddr, sizeof(gAudioDestAddr));
-    });
+        AudioDeviceIOProcID procID = NULL;
+        st = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, gAudioTapQueue, ^(const AudioTimeStamp *inNow, const AudioBufferList *inInputData, const AudioTimeStamp *inInputTime, AudioBufferList *outOutputData, const AudioTimeStamp *inOutputTime) {
+            if (gAudioUdpSock < 0 || !inInputData || inInputData->mNumberBuffers == 0) return;
 
-    if (st != noErr || !procID) {
-        stopAudioTapInternal();
-        return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"CreateIOProcID failed (%d)", (int)st] };
+            const AudioBuffer *buf0 = &inInputData->mBuffers[0];
+            if (!buf0->mData || buf0->mDataByteSize == 0) return;
+
+            uint32_t channels = buf0->mNumberChannels >= 2 ? 2 : 1;
+            uint32_t totalFloats = buf0->mDataByteSize / sizeof(float);
+            uint32_t frames = channels == 2 ? (totalFloats / 2) : totalFloats;
+            if (frames == 0) return;
+            if (frames > 2048) frames = 2048;
+
+            const float *src0 = (const float *)buf0->mData;
+            const float *src1 = (inInputData->mNumberBuffers >= 2 && inInputData->mBuffers[1].mData)
+                ? (const float *)inInputData->mBuffers[1].mData
+                : NULL;
+
+            float peak = 0.0f;
+            for (uint32_t i = 0; i < totalFloats && i < 4096; i += 4) {
+                float v = src0[i] < 0 ? -src0[i] : src0[i];
+                if (v > peak) peak = v;
+            }
+            if (peak < 0.00004f) {
+                gSilentFramesRun++;
+                if (gSilentFramesRun > 18) return;
+            } else {
+                gSilentFramesRun = 0;
+            }
+
+            uint8_t packet[12 + 2048 * 4];
+            packet[0] = 'L'; packet[1] = 'S'; packet[2] = 'A'; packet[3] = 'U';
+            memcpy(packet + 4, &sampleRate, 4);
+            uint16_t outCh = 2;
+            uint16_t outFrames = (uint16_t)frames;
+            memcpy(packet + 8, &outCh, 2);
+            memcpy(packet + 10, &outFrames, 2);
+
+            int16_t *dst = (int16_t *)(packet + 12);
+            if (channels == 2) {
+                for (uint32_t f = 0; f < frames; f++) {
+                    float l = src0[f * 2];
+                    float r = src0[f * 2 + 1];
+                    if (l > 1.0f) l = 1.0f; else if (l < -1.0f) l = -1.0f;
+                    if (r > 1.0f) r = 1.0f; else if (r < -1.0f) r = -1.0f;
+                    dst[f * 2] = (int16_t)(l * 32767.0f);
+                    dst[f * 2 + 1] = (int16_t)(r * 32767.0f);
+                }
+            } else {
+                for (uint32_t f = 0; f < frames; f++) {
+                    float l = src0[f];
+                    float r = src1 ? src1[f] : l;
+                    if (l > 1.0f) l = 1.0f; else if (l < -1.0f) l = -1.0f;
+                    if (r > 1.0f) r = 1.0f; else if (r < -1.0f) r = -1.0f;
+                    dst[f * 2] = (int16_t)(l * 32767.0f);
+                    dst[f * 2 + 1] = (int16_t)(r * 32767.0f);
+                }
+            }
+
+            size_t packetBytes = 12 + (size_t)frames * 4;
+            sendto(gAudioUdpSock, packet, packetBytes, 0, (const struct sockaddr *)&gAudioDestAddr, sizeof(gAudioDestAddr));
+        });
+
+        if (st != noErr || !procID) {
+            stopAudioTapInternal();
+            return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"CreateIOProcID failed (%d)", (int)st] };
+        }
+        gTapIOProcID = procID;
+
+        st = AudioDeviceStart(aggID, procID);
+        if (st != noErr) {
+            stopAudioTapInternal();
+            return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"AudioDeviceStart failed (%d)", (int)st] };
+        }
+
+        return @{
+            @"ok": @YES,
+            @"sampleRate": @(sampleRate),
+            @"muteLocal": @(muteLocal)
+        };
     }
-    gTapIOProcID = procID;
-
-    st = AudioDeviceStart(aggID, procID);
-    if (st != noErr) {
-        stopAudioTapInternal();
-        return @{ @"ok": @NO, @"error": [NSString stringWithFormat:@"AudioDeviceStart failed (%d)", (int)st] };
-    }
-
-    return @{
-        @"ok": @YES,
-        @"sampleRate": @(sampleRate),
-        @"muteLocal": @(muteLocal)
-    };
+    return @{ @"ok": @NO, @"unsupportedOS": @YES, @"error": @"System audio tap requires macOS 14.2+" };
 }
 
 static void processCommandDict(NSDictionary *cmd) {

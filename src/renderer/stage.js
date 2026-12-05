@@ -1,6 +1,7 @@
 (function () {
   const api = window.lanHubAPI;
   const { LanStreamReceiver, computeNormalizedVideoCoords } = window.LanWebRTCEngine;
+  const { resolveLocale, applyDomTranslations } = window.OneGlassI18n;
 
   const videoEl = document.getElementById('stageVideo');
   const waitingSpinner = document.getElementById('waitingSpinner');
@@ -194,6 +195,19 @@
       await receiver.handleSignal(sig);
     }
   });
+
+  api.getBootstrap().then((boot) => {
+    if (boot && boot.profile) {
+      const loc = resolveLocale(boot.profile.language, boot.systemLocale);
+      applyDomTranslations(document, loc);
+    }
+  }).catch(() => {});
+
+  if (api.onStageLocaleChanged) {
+    api.onStageLocaleChanged(({ locale }) => {
+      applyDomTranslations(document, locale || 'en');
+    });
+  }
 
   api.notifyStageReady();
 })();

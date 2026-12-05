@@ -1,11 +1,13 @@
 (function () {
   const api = window.lanHubAPI;
   const { LanStreamSender, LanStreamReceiver, computeNormalizedVideoCoords } = window.LanWebRTCEngine;
+  const { APP_LINKS, resolveLocale, translate, applyDomTranslations } = window.OneGlassI18n;
 
   document.body.classList.add(`platform-${api.platform}`);
 
   const state = {
     profile: null,
+    systemLocale: '',
     wsPort: 42890,
     interfaces: [],
     monitors: [],
@@ -14,22 +16,22 @@
     localMonitorStacks: {},
     permissions: { accessibility: true, screenCapture: true },
 
-    // Selected host & per-host selected monitor (auto-prefers external displays)
+    activePage: 'stage', // 'onboarding' | 'stage' | 'settings'
+    onboardingStep: 0,   // 0: Screen Recording, 1: Accessibility
+
     selectedHostId: null,
     selectedMonitorByHost: {},
 
-    // Outbound Extended Display session (Mac -> Host Monitor)
     extendHostId: null,
     extendMonitorId: null,
     extendHostName: '',
-    extendStatus: 'idle', // 'idle' | 'connecting' | 'active' | 'parked'
+    extendStatus: 'idle',
     extendSender: null,
     extendLiveFps: 120,
     extendStats: null,
     extendAudioOnDisplay: true,
     activeExtendMode: api.platform === 'darwin' ? 'extend' : 'mirror',
 
-    // Active Remote Control Workspace
     remoteTarget: null,
     remoteMonitorId: null,
     remoteSessionId: null,
@@ -44,13 +46,8 @@
     remoteFileSubPath: '',
     lastSavedFilePath: '',
 
-    // Inbound Remote Control Senders
     inboundRemoteSenders: new Map(),
-
-    // Buffer early WebRTC signals by sessionId to prevent LAN sub-ms race conditions
     earlySignals: new Map(),
-
-    // Pending PIN callback
     pendingPinAction: null
   };
 
@@ -63,12 +60,17 @@
     selfPinBadge: document.getElementById('selfPinBadge'),
     openSettingsBtn: document.getElementById('openSettingsBtn'),
 
+    onboardingPageView: document.getElementById('onboardingPageView'),
+    obMockCategoryLabel: document.getElementById('obMockCategoryLabel'),
+    obMockSwitch: document.getElementById('obMockSwitch'),
+    obTitle: document.getElementById('obTitle'),
+    obSubtitle: document.getElementById('obSubtitle'),
+    obPrimaryBtn: document.getElementById('obPrimaryBtn'),
+    obPrevBtn: document.getElementById('obPrevBtn'),
+    obSkipBtn: document.getElementById('obSkipBtn'),
+
     stagePageView: document.getElementById('stagePageView'),
     settingsPageView: document.getElementById('settingsPageView'),
-
-    permissionStrip: document.getElementById('permissionStrip'),
-    permissionStripText: document.getElementById('permissionStripText'),
-    grantPermissionBtn: document.getElementById('grantPermissionBtn'),
 
     stageMonitorTabs: document.getElementById('stageMonitorTabs'),
     monitorScreen: document.getElementById('monitorScreen'),
@@ -80,21 +82,19 @@
     screenCaption: document.getElementById('screenCaption'),
     queueCapsule: document.getElementById('queueCapsule'),
     queueCapsuleText: document.getElementById('queueCapsuleText'),
-    stageNetStatusBar: document.getElementById('stageNetStatusBar'),
     primaryActions: document.getElementById('primaryActions'),
     stageQuickParams: document.getElementById('stageQuickParams'),
     stageModeQuickSelect: document.getElementById('stageModeQuickSelect'),
-    stagePlacementQuickPill: document.getElementById('stagePlacementQuickPill'),
+    stagePlacementDot: document.getElementById('stagePlacementDot'),
     stagePlacementQuickSelect: document.getElementById('stagePlacementQuickSelect'),
-    stageResQuickPill: document.getElementById('stageResQuickPill'),
-    stageResQuickSelect: document.getElementById('stageResQuickSelect'),
-    stageFpsQuickSelect: document.getElementById('stageFpsQuickSelect'),
-    stageBitrateQuickSelect: document.getElementById('stageBitrateQuickSelect'),
+    stageTelemetryDot: document.getElementById('stageTelemetryDot'),
+    stageNetStatusBar: document.getElementById('stageNetStatusBar'),
 
     peripheralFooter: document.getElementById('peripheralFooter'),
     peripheralList: document.getElementById('peripheralList'),
 
     deviceNameInput: document.getElementById('deviceNameInput'),
+    languageSelect: document.getElementById('languageSelect'),
     isDisplayHostToggle: document.getElementById('isDisplayHostToggle'),
     hostMonitorRow: document.getElementById('hostMonitorRow'),
     hostMonitorSelect: document.getElementById('hostMonitorSelect'),
@@ -115,6 +115,19 @@
     requirePinToggle: document.getElementById('requirePinToggle'),
     manualIpInput: document.getElementById('manualIpInput'),
     addManualIpBtn: document.getElementById('addManualIpBtn'),
+
+    aboutVersionValue: document.getElementById('aboutVersionValue'),
+    aboutLicenseValue: document.getElementById('aboutLicenseValue'),
+    openBuyoutBtn: document.getElementById('openBuyoutBtn'),
+    reopenOnboardingRow: document.getElementById('reopenOnboardingRow'),
+    reopenOnboardingBtn: document.getElementById('reopenOnboardingBtn'),
+    debugLicenseSection: document.getElementById('debugLicenseSection'),
+    debugLicenseSeg: document.getElementById('debugLicenseSeg'),
+
+    proBuyoutModal: document.getElementById('proBuyoutModal'),
+    confirmBuyoutBtn: document.getElementById('confirmBuyoutBtn'),
+    restorePurchaseBtn: document.getElementById('restorePurchaseBtn'),
+    closeBuyoutBtn: document.getElementById('closeBuyoutBtn'),
 
     remoteViewerOverlay: document.getElementById('remoteViewerOverlay'),
     remoteTitlebar: document.getElementById('remoteTitlebar'),
@@ -140,7 +153,6 @@
     remoteSettingsMenu: document.getElementById('remoteSettingsMenu'),
     tuningGradeDot: document.getElementById('tuningGradeDot'),
     tuningGradeText: document.getElementById('tuningGradeText'),
-    tuningCodecBadge: document.getElementById('tuningCodecBadge'),
     tmRtt: document.getElementById('tmRtt'),
     tmFps: document.getElementById('tmFps'),
     tmMbps: document.getElementById('tmMbps'),
@@ -170,6 +182,41 @@
     fthDismissBtn: document.getElementById('fthDismissBtn')
   };
 
+  function currentLocale() {
+    return resolveLocale(state.profile ? state.profile.language : 'system', state.systemLocale);
+  }
+
+  function t(key, vars) {
+    return translate(currentLocale(), key, vars);
+  }
+
+  function localizeError(res, fallbackKey = 'ERR_CONNECT_FAILED') {
+    if (res && res.errorCode) {
+      return t(res.errorCode);
+    }
+    if (res && res.error) {
+      return res.error;
+    }
+    return t(fallbackKey);
+  }
+
+  function isProActive() {
+    if (!state.profile || !state.profile.licenseState) return true;
+    return Boolean(state.profile.licenseState.isProActive);
+  }
+
+  function openBuyoutModal() {
+    if (els.proBuyoutModal) {
+      els.proBuyoutModal.classList.remove('hidden');
+    }
+  }
+
+  function closeBuyoutModal() {
+    if (els.proBuyoutModal) {
+      els.proBuyoutModal.classList.add('hidden');
+    }
+  }
+
   function showToast(msg) {
     const div = document.createElement('div');
     div.className = 'apple-toast';
@@ -179,7 +226,7 @@
       div.style.opacity = '0';
       div.style.transition = 'opacity 0.22s ease';
       setTimeout(() => div.remove(), 240);
-    }, 2600);
+    }, 2500);
   }
 
   function escapeHtml(str) {
@@ -190,7 +237,6 @@
       .replace(/"/g, '&quot;');
   }
 
-  // Prefer real private LAN IPv4s (192.168 / 10 / 172.16-31) over proxy TUN addresses (198.18.*)
   function getCleanLanIps() {
     const addrs = (state.interfaces || []).map((i) => i.address);
     const realLan = addrs.filter((ip) => !ip.startsWith('198.18.') && !ip.startsWith('169.254.'));
@@ -214,38 +260,226 @@
     const reversed = stack.slice().reverse();
     const top = reversed[0];
     const rest = reversed.slice(1).map((item) => item.deviceName).join(' → ');
-    return `${top.deviceName} 使用中 · 退出后回到 ${rest}`;
+    return t('queueChain', { top: top.deviceName, rest });
   }
 
   // =========================================================================
-  // Render UI (Strictly following P0 -> P3 Hierarchy)
+  // Step-by-Step Illustrated Onboarding (Auto-advance + Manual Fallback)
+  // =========================================================================
+  let onboardingPollTimer = null;
+  let lastObScreenGranted = false;
+  let lastObAxGranted = false;
+
+  function stopOnboardingPolling() {
+    if (onboardingPollTimer) {
+      clearInterval(onboardingPollTimer);
+      onboardingPollTimer = null;
+    }
+  }
+
+  function renderOnboardingStep() {
+    if (state.activePage !== 'onboarding') return;
+    const isStep0 = state.onboardingStep === 0;
+    const scOk = Boolean(state.permissions && state.permissions.screenCapture);
+    const axOk = Boolean(state.permissions && state.permissions.accessibility);
+    const currentGranted = isStep0 ? scOk : axOk;
+
+    els.obMockCategoryLabel.textContent = isStep0 ? t('obMockScreenRow') : t('obMockAxRow');
+    els.obMockSwitch.classList.toggle('is-on', true);
+    els.obTitle.textContent = isStep0 ? t('obStep1Title') : t('obStep2Title');
+    els.obSubtitle.textContent = isStep0 ? t('obStep1Hint') : t('obStep2Hint');
+
+    if (currentGranted) {
+      els.obPrimaryBtn.textContent = isStep0 ? t('obNextStep') : t('obFinish');
+    } else {
+      els.obPrimaryBtn.textContent = t('obOpenSettings');
+    }
+
+    els.obPrevBtn.textContent = t('obPrevStep');
+    els.obPrevBtn.classList.toggle('hidden', isStep0);
+    els.obSkipBtn.textContent = isStep0 ? t('obSkipNext') : t('obSkipFinish');
+  }
+
+  async function completeOnboarding() {
+    stopOnboardingPolling();
+    state.profile = await api.updateSettings({ onboardingCompleted: true });
+    switchPageView('stage');
+  }
+
+  function startOnboardingWizard(initialStep = 0) {
+    state.onboardingStep = initialStep;
+    lastObScreenGranted = Boolean(state.permissions && state.permissions.screenCapture);
+    lastObAxGranted = Boolean(state.permissions && state.permissions.accessibility);
+    switchPageView('onboarding');
+
+    stopOnboardingPolling();
+    onboardingPollTimer = setInterval(async () => {
+      if (state.activePage !== 'onboarding') {
+        stopOnboardingPolling();
+        return;
+      }
+      const nextPerms = await api.checkPermissions();
+      state.permissions = nextPerms;
+
+      if (state.onboardingStep === 0 && !lastObScreenGranted && nextPerms.screenCapture) {
+        lastObScreenGranted = true;
+        state.onboardingStep = 1;
+        lastObAxGranted = Boolean(nextPerms.accessibility);
+        renderOnboardingStep();
+        if (nextPerms.accessibility) {
+          await completeOnboarding();
+        }
+        return;
+      }
+
+      if (state.onboardingStep === 1 && !lastObAxGranted && nextPerms.accessibility) {
+        lastObAxGranted = true;
+        await completeOnboarding();
+        return;
+      }
+
+      lastObScreenGranted = Boolean(nextPerms.screenCapture);
+      lastObAxGranted = Boolean(nextPerms.accessibility);
+      renderOnboardingStep();
+    }, 900);
+  }
+
+  // =========================================================================
+  // Display Mode Metadata & Pro Lock Labels
+  // =========================================================================
+  function getDisplayModeMeta(rawMode) {
+    let mode =
+      api.platform !== 'darwin' && (rawMode === 'main' || rawMode === 'second_only')
+        ? 'mirror'
+        : rawMode || (api.platform === 'darwin' ? 'extend' : 'mirror');
+
+    if (!isProActive() && (mode === 'main' || mode === 'second_only')) {
+      mode = 'extend';
+    }
+
+    if (mode === 'main') {
+      return {
+        mode: 'main',
+        shortLabel: t('modeMain'),
+        joinBtnText: t('joinMain'),
+        leaveBtnText: t('leaveMain'),
+        activeEyebrow: t('activeMain')
+      };
+    }
+    if (mode === 'second_only') {
+      return {
+        mode: 'second_only',
+        shortLabel: t('modeSecondOnly'),
+        joinBtnText: t('joinSecondOnly'),
+        leaveBtnText: t('leaveSecondOnly'),
+        activeEyebrow: t('activeSecondOnly')
+      };
+    }
+    if (mode === 'mirror') {
+      return {
+        mode: 'mirror',
+        shortLabel: t('modeMirror'),
+        joinBtnText: t('joinMirror'),
+        leaveBtnText: t('leaveMirror'),
+        activeEyebrow: t('activeMirror')
+      };
+    }
+    return {
+      mode: 'extend',
+      shortLabel: t('modeExtend'),
+      joinBtnText: t('joinExtend'),
+      leaveBtnText: t('leaveExtend'),
+      activeEyebrow: t('activeExtend')
+    };
+  }
+
+  function syncModeAndProLabels() {
+    const proTag = isProActive() ? '' : ' · Pro';
+
+    if (api.platform === 'darwin') {
+      const modeItems = [
+        { val: 'extend', text: t('modeExtend') },
+        { val: 'main', text: `${t('modeMain')}${proTag}` },
+        { val: 'second_only', text: `${t('modeSecondOnly')}${proTag}` },
+        { val: 'mirror', text: t('modeMirror') }
+      ];
+      for (const sel of [els.stageModeQuickSelect, els.extendModeSelect]) {
+        if (!sel) continue;
+        const prev = sel.value;
+        sel.innerHTML = modeItems
+          .map((m) => `<option value="${m.val}">${escapeHtml(m.text)}</option>`)
+          .join('');
+        if (modeItems.some((m) => m.val === prev)) sel.value = prev;
+      }
+    } else {
+      const hasSecondary = (state.monitors || []).length > 1;
+      const winItems = hasSecondary
+        ? [
+            { val: 'mirror', text: t('modeMirror') },
+            { val: 'extend', text: t('modeExtend') }
+          ]
+        : [{ val: 'mirror', text: t('modeMirror') }];
+      for (const sel of [els.stageModeQuickSelect, els.extendModeSelect]) {
+        if (!sel) continue;
+        const prev = sel.value;
+        sel.innerHTML = winItems
+          .map((m) => `<option value="${m.val}">${escapeHtml(m.text)}</option>`)
+          .join('');
+        if (winItems.some((m) => m.val === prev)) sel.value = prev;
+      }
+    }
+
+    if (els.fpsSelect) {
+      const prevFps = els.fpsSelect.value;
+      const fpsItems = [
+        { val: '120', text: `${t('fps120')}${proTag}` },
+        { val: '90', text: `${t('fps90')}${proTag}` },
+        { val: '60', text: t('fps60') },
+        { val: '30', text: t('fps30') }
+      ];
+      els.fpsSelect.innerHTML = fpsItems
+        .map((x) => `<option value="${x.val}">${escapeHtml(x.text)}</option>`)
+        .join('');
+      if (fpsItems.some((x) => x.val === prevFps)) els.fpsSelect.value = prevFps;
+    }
+
+    if (els.bitrateSelect) {
+      const prevBr = els.bitrateSelect.value;
+      const brItems = [
+        { val: '35', text: t('br35') },
+        { val: '60', text: t('br60') },
+        { val: '100', text: `${t('br100')}${proTag}` },
+        { val: '15', text: t('br15') }
+      ];
+      els.bitrateSelect.innerHTML = brItems
+        .map((x) => `<option value="${x.val}">${escapeHtml(x.text)}</option>`)
+        .join('');
+      if (brItems.some((x) => x.val === prevBr)) els.bitrateSelect.value = prevBr;
+    }
+  }
+
+  // =========================================================================
+  // Render UI
   // =========================================================================
   function renderAll() {
     const p = state.profile;
     if (!p) return;
 
-    // Top-right Self Identity
+    applyDomTranslations(document, currentLocale());
+    syncModeAndProLabels();
+
     els.selfNameLabel.textContent = p.deviceName;
     els.selfPinBadge.textContent = p.pinCode;
 
-    // P1 Conditional macOS Permission Strip (Completely hidden once granted!)
-    if (api.platform === 'darwin') {
-      const scOk = Boolean(state.permissions && state.permissions.screenCapture);
-      const axOk = Boolean(state.permissions && state.permissions.accessibility);
-      if (!scOk || !axOk) {
-        els.permissionStrip.classList.remove('hidden');
-        const missing = !scOk && !axOk ? '屏幕录制与辅助功能' : !scOk ? '屏幕录制' : '辅助功能';
-        els.permissionStripText.textContent = `首次使用需开启「${missing}」权限`;
-      } else {
-        els.permissionStrip.classList.add('hidden');
-      }
-    } else {
-      els.permissionStrip.classList.add('hidden');
+    if (state.activePage === 'onboarding') {
+      els.hostTabs.classList.add('hidden');
+      els.pinHeaderBadge.classList.add('hidden');
+      renderOnboardingStep();
+      return;
     }
 
-    // Determine active Display Host for P0 Center Stage
     const hosts = getAvailableDisplayHosts();
-    const isSettingsOpen = !els.settingsPageView.classList.contains('hidden');
+    const isSettingsOpen = state.activePage === 'settings';
     if (hosts.length > 1 && !isSettingsOpen) {
       if (!hosts.some((h) => h.id === state.selectedHostId)) {
         state.selectedHostId = hosts[0].id;
@@ -253,7 +487,7 @@
       els.hostTabs.classList.remove('hidden');
       els.hostTabs.innerHTML = hosts
         .map((h) => {
-          const label = h.kind === 'self' ? `${p.deviceName} (本机)` : h.peer.deviceName;
+          const label = h.kind === 'self' ? `${p.deviceName} (${t('selfSuffix')})` : h.peer.deviceName;
           return `<button class="host-tab ${h.id === state.selectedHostId ? 'active' : ''}" data-select-host="${escapeHtml(h.id)}">${escapeHtml(label)}</button>`;
         })
         .join('');
@@ -266,13 +500,13 @@
     const currentHost = hosts.find((h) => h.id === state.selectedHostId) || hosts[0] || null;
     renderCenterStage(currentHost);
 
-    // Show topbar PIN badge ONLY when PIN is enabled AND not already shown on Settings page or center monitor hero!
     const heroPinShown = !els.screenPinHero.classList.contains('hidden');
     const showHeaderPin = Boolean(p.requirePinPairing) && !isSettingsOpen && !heroPinShown;
     els.pinHeaderBadge.classList.toggle('hidden', !showHeaderPin);
 
     renderPeripheralFooter();
     renderSettingsSheetValues();
+    syncRemoteDynamicLabels();
   }
 
   function sortMonitorsExternalFirst(monitors) {
@@ -280,9 +514,9 @@
   }
 
   function shortMonitorTitle(mon, idx, total) {
-    if (mon.internal) return `内置屏幕 · ${mon.width}×${mon.height}`;
+    if (mon.internal) return `${t('builtInScreen')} · ${mon.width}×${mon.height}`;
     if (total <= 1) return `${mon.width} × ${mon.height}`;
-    return `显示器 ${idx + 1} · ${mon.width}×${mon.height}`;
+    return `${t('monitorItem', { n: idx + 1 })} · ${mon.width}×${mon.height}`;
   }
 
   function getSelectedMonitorForHost(hostId, rawMonitors) {
@@ -323,67 +557,8 @@
       .join('');
   }
 
-  function getDisplayModeMeta(rawMode) {
-    const mode =
-      api.platform !== 'darwin' && (rawMode === 'main' || rawMode === 'second_only')
-        ? 'mirror'
-        : rawMode || (api.platform === 'darwin' ? 'extend' : 'mirror');
-
-    if (mode === 'main') {
-      return {
-        mode: 'main',
-        shortLabel: '设为主屏',
-        joinBtnText: '作为主显示器接入',
-        leaveBtnText: '退出主显示器',
-        activeEyebrow: '大屏已设为主显示器'
-      };
-    }
-    if (mode === 'second_only') {
-      return {
-        mode: 'second_only',
-        shortLabel: '仅第二屏幕',
-        joinBtnText: '仅第二屏幕接入',
-        leaveBtnText: '恢复本机屏并退出',
-        activeEyebrow: '仅第二屏幕独占运行中'
-      };
-    }
-    if (mode === 'mirror') {
-      return {
-        mode: 'mirror',
-        shortLabel: '镜像复制',
-        joinBtnText: '镜像本机屏幕接入',
-        leaveBtnText: '停止屏幕镜像',
-        activeEyebrow: '正在镜像本机屏幕'
-      };
-    }
-    return {
-      mode: 'extend',
-      shortLabel: '扩展副屏',
-      joinBtnText: '作为扩展副屏接入',
-      leaveBtnText: '退出扩展副屏',
-      activeEyebrow: '正在扩展本机副屏'
-    };
-  }
-
-  function syncPlatformDisplayModeOptions() {
-    if (api.platform === 'darwin') return;
-    const hasSecondary = (state.monitors || []).length > 1;
-    const winOptionsHtml = hasSecondary
-      ? '<option value="mirror">镜像复制主屏</option><option value="extend">投射第二屏幕</option>'
-      : '<option value="mirror">镜像复制主屏</option>';
-    if (els.stageModeQuickSelect && els.stageModeQuickSelect.dataset.winSynced !== String(hasSecondary)) {
-      els.stageModeQuickSelect.innerHTML = winOptionsHtml;
-      els.stageModeQuickSelect.dataset.winSynced = String(hasSecondary);
-    }
-    if (els.extendModeSelect && els.extendModeSelect.dataset.winSynced !== String(hasSecondary)) {
-      els.extendModeSelect.innerHTML = winOptionsHtml;
-      els.extendModeSelect.dataset.winSynced = String(hasSecondary);
-    }
-  }
-
   function syncQuickParamsSelectValues() {
     if (!state.profile) return;
-    syncPlatformDisplayModeOptions();
     const ext = state.profile.extendOptions || {};
     const { mode } = getDisplayModeMeta(ext.displayMode);
     const placement = ext.placement || 'right';
@@ -400,108 +575,68 @@
     }
 
     const showPlacement = api.platform === 'darwin' && (mode === 'extend' || mode === 'main');
-    const showRes = api.platform === 'darwin' && mode !== 'mirror';
-    if (els.stagePlacementQuickPill) {
-      els.stagePlacementQuickPill.classList.toggle('hidden', !showPlacement);
+    if (els.stagePlacementQuickSelect) {
+      els.stagePlacementQuickSelect.classList.toggle('hidden', !showPlacement);
     }
-    if (els.stageResQuickPill) {
-      els.stageResQuickPill.classList.toggle('hidden', !showRes);
-    }
-
-    const resKey = `${ext.width || 2560}x${ext.height || 1440}_${ext.hiDPI !== false ? 'hidpi' : '1x'}`;
-    if (els.stageResQuickSelect && document.activeElement !== els.stageResQuickSelect) {
-      if ([...els.stageResQuickSelect.options].some((o) => o.value === resKey)) {
-        els.stageResQuickSelect.value = resKey;
-      }
-    }
-    if (els.stageFpsQuickSelect && document.activeElement !== els.stageFpsQuickSelect) {
-      const fVal = String(ext.fps || 120);
-      if ([...els.stageFpsQuickSelect.options].some((o) => o.value === fVal)) {
-        els.stageFpsQuickSelect.value = fVal;
-      }
-    }
-    if (els.stageBitrateQuickSelect && document.activeElement !== els.stageBitrateQuickSelect) {
-      const bVal = String(ext.bitrateMbps || 60);
-      if ([...els.stageBitrateQuickSelect.options].some((o) => o.value === bVal)) {
-        els.stageBitrateQuickSelect.value = bVal;
-      }
+    if (els.stagePlacementDot) {
+      els.stagePlacementDot.classList.toggle('hidden', !showPlacement);
     }
   }
 
   function renderStageNetTelemetry(host, isOccupiedByMe) {
     if (!els.stageNetStatusBar) return;
     if (!host) {
-      els.stageNetStatusBar.classList.add('hidden');
+      els.stageNetStatusBar.textContent = '';
+      if (els.stageTelemetryDot) els.stageTelemetryDot.classList.add('hidden');
       return;
     }
+    if (els.stageTelemetryDot) els.stageTelemetryDot.classList.remove('hidden');
 
     if (isOccupiedByMe && state.extendStatus === 'active' && state.extendStats) {
       const st = state.extendStats;
       const lvl = st.gradeLevel || 'excellent';
-      const lbl = st.gradeLabel || '连接极佳';
-      const rttTxt = st.rttMs > 0 ? `${st.rttMs} ms` : '<1 ms';
-      const resTxt = st.width && st.height ? `${st.width}×${st.height}` : '';
+      const rttVal = st.rttMs > 0 ? st.rttMs : '<1';
       els.stageNetStatusBar.innerHTML = `
         <span class="net-dot ${escapeHtml(lvl)}"></span>
-        <strong>${escapeHtml(lbl)}</strong>
-        <span class="net-sep">·</span>
-        <span>延迟 ${escapeHtml(rttTxt)}</span>
-        <span class="net-sep">·</span>
-        <span>${st.fps || state.extendLiveFps} FPS</span>
-        <span class="net-sep">·</span>
-        <span>${st.mbps !== undefined ? st.mbps : '--'} Mbps</span>
-        ${resTxt ? `<span class="net-sep">·</span><span>${escapeHtml(resTxt)}</span>` : ''}
-        <span class="net-sep">·</span>
-        <span>丢包 ${st.lossPct !== undefined ? st.lossPct : 0}%</span>
+        <span>${escapeHtml(t('latencyVal', { ms: rttVal }))} · ${st.fps || state.extendLiveFps}FPS · ${st.mbps !== undefined ? st.mbps : '--'}M</span>
       `;
-      els.stageNetStatusBar.classList.remove('hidden');
       return;
     }
 
     const rtt = typeof host.latencyMs === 'number' ? host.latencyMs : null;
     const lvl = rtt === null || rtt < 16 ? 'excellent' : rtt < 45 ? 'good' : 'fair';
-    const lbl = rtt === null || rtt < 16 ? '网络极佳' : rtt < 45 ? '连接良好' : '信号一般';
-    const rttStr = rtt !== null ? `延迟 ${rtt} ms` : '局域网直连在线';
-    const trustStr = host.trusted || !host.requirePinPairing ? '已配对就绪' : '首次需 4 位连接码';
+    const rttStr = rtt !== null ? t('latencyVal', { ms: rtt }) : t('directReady');
+    const trustStr = host.trusted || !host.requirePinPairing ? t('pairedReady') : t('pinNeeded');
 
     els.stageNetStatusBar.innerHTML = `
       <span class="net-dot ${lvl}"></span>
-      <strong>${lbl}</strong>
-      <span class="net-sep">·</span>
-      <span>${escapeHtml(rttStr)}</span>
-      <span class="net-sep">·</span>
-      <span>${trustStr}</span>
+      <span>${escapeHtml(rttStr)} · ${escapeHtml(trustStr)}</span>
     `;
-    els.stageNetStatusBar.classList.remove('hidden');
   }
 
   function renderCenterStage(hostItem) {
     const p = state.profile;
 
-    // Case C: No Display Host online yet -> Serene Searching Stage
     if (!hostItem) {
       if (els.stageMonitorTabs) els.stageMonitorTabs.classList.add('hidden');
-      if (els.stageNetStatusBar) els.stageNetStatusBar.classList.add('hidden');
       if (els.stageQuickParams) els.stageQuickParams.classList.add('hidden');
       els.monitorScreen.className = 'monitor-screen is-searching';
       els.searchingRing.classList.remove('hidden');
       els.screenPinHero.classList.add('hidden');
       els.screenEyebrow.textContent = '';
-      els.screenHeadline.textContent = '正在寻找共享显示器';
-      els.screenCaption.textContent = '请在常连显示器的 Windows 电脑上打开 OneGlass';
+      els.screenHeadline.textContent = t('searchingTitle');
+      els.screenCaption.textContent = t('searchingCaption');
       els.queueCapsule.classList.add('hidden');
       els.primaryActions.innerHTML = `
-        <button class="btn-secondary" data-stage-action="refresh">重新扫描</button>
-        <button class="text-action-link" data-stage-action="manual-ip">通过 IP 手动连接…</button>
+        <button class="btn-primary" data-stage-action="refresh">${escapeHtml(t('rescan'))}</button>
+        <button class="text-quiet-link" data-stage-action="manual-ip">${escapeHtml(t('connectByIpLink'))}</button>
       `;
       return;
     }
 
     els.searchingRing.classList.add('hidden');
 
-    // Case B: Viewing Self as the Display Host (e.g., on the Windows laptop itself)
     if (hostItem.kind === 'self') {
-      if (els.stageNetStatusBar) els.stageNetStatusBar.classList.add('hidden');
       if (els.stageQuickParams) els.stageQuickParams.classList.add('hidden');
       const { ordered, chosen: mon } = getSelectedMonitorForHost(p.deviceId, state.monitors);
       renderMonitorSelectorBar(p.deviceId, ordered, mon.id, state.localMonitorStacks);
@@ -516,16 +651,16 @@
       els.monitorScreen.className = `monitor-screen ${isOccupied ? 'is-extending' : ''}`;
       if (isOccupied) {
         els.screenPinHero.classList.add('hidden');
-        els.screenEyebrow.textContent = '拓展屏幕投射中';
+        els.screenEyebrow.textContent = t('extendingEyebrow');
         els.screenHeadline.textContent = topOwner.deviceName;
-        els.screenCaption.textContent = `${mon.width} × ${mon.height} · 退出后自动恢复`;
+        els.screenCaption.textContent = t('returnAfterExit', { w: mon.width, h: mon.height });
         els.queueCapsule.classList.remove('hidden');
         els.queueCapsuleText.textContent = formatQueueChain(stack);
         els.primaryActions.innerHTML = `
-          <button class="btn-destructive" data-stage-action="host-pop" data-monitor-id="${escapeHtml(mon.id)}">切回上一画面</button>
+          <button class="btn-destructive" data-stage-action="host-pop" data-monitor-id="${escapeHtml(mon.id)}">${escapeHtml(t('switchBackPrev'))}</button>
         `;
       } else {
-        els.screenEyebrow.textContent = mon.internal ? '本机内置屏幕已就绪' : '本机显示器已就绪';
+        els.screenEyebrow.textContent = mon.internal ? t('selfBuiltinReady') : t('selfScreenReady');
         els.screenHeadline.textContent = p.deviceName;
         if (p.requirePinPairing) {
           els.screenPinDigits.textContent = p.pinCode;
@@ -533,7 +668,7 @@
         } else {
           els.screenPinHero.classList.add('hidden');
         }
-        els.screenCaption.textContent = `${mon.width} × ${mon.height} · 等待接入`;
+        els.screenCaption.textContent = t('waitingConnect', { w: mon.width, h: mon.height });
         els.queueCapsule.classList.add('hidden');
         els.primaryActions.innerHTML = '';
       }
@@ -542,7 +677,6 @@
 
     els.screenPinHero.classList.add('hidden');
 
-    // Case A: Viewing Remote Display Host (Daily workflow on MacBook Pro / Air!)
     const host = hostItem.peer;
     const { ordered, chosen: mon } = getSelectedMonitorForHost(host.deviceId, host.monitors);
     renderMonitorSelectorBar(host.deviceId, ordered, mon.id, host.monitorStacks);
@@ -568,23 +702,23 @@
 
     if (isOccupiedByMe) {
       els.screenEyebrow.textContent =
-        state.extendStatus === 'parked' ? '已在后台排队保留布局' : modeMeta.activeEyebrow;
-      els.screenHeadline.textContent = state.extendStatus === 'parked' ? `当前显示 ${topOwner.deviceName}` : host.deviceName;
+        state.extendStatus === 'parked' ? t('parkedEyebrow') : modeMeta.activeEyebrow;
+      els.screenHeadline.textContent =
+        state.extendStatus === 'parked' ? t('showingDevice', { name: topOwner.deviceName }) : host.deviceName;
       els.screenCaption.textContent =
         state.extendStatus === 'connecting'
-          ? '正在握手建立高清画面…'
-          : `${mon.width} × ${mon.height} · ${state.extendLiveFps}Hz 流畅连接中`;
+          ? t('connectingCaption')
+          : t('liveConnectedCaption', { w: mon.width, h: mon.height, fps: state.extendLiveFps });
     } else if (isOccupiedByAnyone) {
-      els.screenEyebrow.textContent = `${ host.deviceName } 的显示器`;
-      els.screenHeadline.textContent = `正在显示 ${topOwner.deviceName}`;
-      els.screenCaption.textContent = `${mon.width} × ${mon.height} · 接入后将切换至本机`;
+      els.screenEyebrow.textContent = t('hostMonitorTitle', { name: host.deviceName });
+      els.screenHeadline.textContent = t('showingDevice', { name: topOwner.deviceName });
+      els.screenCaption.textContent = t('switchOnConnect', { w: mon.width, h: mon.height });
     } else {
-      els.screenEyebrow.textContent = '可用共享显示器';
+      els.screenEyebrow.textContent = t('availableDisplay');
       els.screenHeadline.textContent = host.deviceName;
-      els.screenCaption.textContent = `${mon.width} × ${mon.height} · 当前显示桌面`;
+      els.screenCaption.textContent = t('showingDesktop', { w: mon.width, h: mon.height });
     }
 
-    // P1 Queue Breadcrumb only when someone is extending
     const chainText = formatQueueChain(stack);
     if (chainText) {
       els.queueCapsule.classList.remove('hidden');
@@ -593,22 +727,22 @@
       els.queueCapsule.classList.add('hidden');
     }
 
-    // P0 Crisp Primary Actions (with live Audio Output toggle when extending)
+    // Single Primary CTA: only the main display connection button uses primary highlight
     const primaryBtnHtml = isOccupiedByMe
       ? `<button class="btn-destructive" data-stage-action="leave-extend" data-peer-id="${escapeHtml(host.deviceId)}" data-monitor-id="${escapeHtml(mon.id)}">${escapeHtml(modeMeta.leaveBtnText)}</button>`
       : `<button class="btn-primary" data-stage-action="join-extend" data-peer-id="${escapeHtml(host.deviceId)}" data-monitor-id="${escapeHtml(mon.id)}">${escapeHtml(modeMeta.joinBtnText)}</button>`;
 
     const audioRouteBtnHtml =
       isOccupiedByMe && state.extendStatus === 'active'
-        ? `<button class="btn-secondary" data-stage-action="toggle-extend-audio" title="切换音频输出设备">
-             ${state.extendAudioOnDisplay ? '声音：显示器' : '声音：本机'}
+        ? `<button class="btn-secondary" data-stage-action="toggle-extend-audio">
+             ${escapeHtml(state.extendAudioOnDisplay ? t('audioDisplay') : t('audioLocal'))}
            </button>`
         : '';
 
     els.primaryActions.innerHTML = `
       ${primaryBtnHtml}
       ${audioRouteBtnHtml}
-      <button class="btn-secondary" data-stage-action="remote-control" data-peer-id="${escapeHtml(host.deviceId)}" data-monitor-id="${escapeHtml(mon.id)}">远程控制</button>
+      <button class="btn-secondary" data-stage-action="remote-control" data-peer-id="${escapeHtml(host.deviceId)}" data-monitor-id="${escapeHtml(mon.id)}">${escapeHtml(t('remoteControl'))}</button>
     `;
 
     renderStageNetTelemetry(host, isOccupiedByMe);
@@ -628,10 +762,10 @@
     els.peripheralList.innerHTML = otherLaptops
       .map(
         (peer) => `
-        <button class="peer-chip" data-stage-action="remote-control" data-peer-id="${escapeHtml(peer.deviceId)}" title="点击远程控制 ${escapeHtml(peer.deviceName)}">
+        <button class="peer-chip" data-stage-action="remote-control" data-peer-id="${escapeHtml(peer.deviceId)}">
           <span class="status-dot"></span>
           <span>${escapeHtml(peer.deviceName)}</span>
-          <span style="color: var(--text-tertiary);">· 远程控制</span>
+          <span style="color: var(--text-tertiary);">· ${escapeHtml(t('remoteControl'))}</span>
         </button>
       `
       )
@@ -645,20 +779,22 @@
     if (document.activeElement !== els.deviceNameInput) {
       els.deviceNameInput.value = p.deviceName;
     }
+    if (els.languageSelect && document.activeElement !== els.languageSelect) {
+      els.languageSelect.value = p.language || 'system';
+    }
     els.isDisplayHostToggle.checked = Boolean(p.isDisplayHost);
     els.hostMonitorRow.classList.toggle('hidden', !p.isDisplayHost || state.monitors.length <= 1);
     els.hostMonitorSelect.innerHTML = state.monitors
       .map(
-        (m) =>
-          `<option value="${m.id}" ${String(p.hostMonitorId) === String(m.id) ? 'selected' : ''}>${escapeHtml(m.label)} (${m.width}×${m.height})</option>`
+        (m, idx) =>
+          `<option value="${m.id}" ${String(p.hostMonitorId) === String(m.id) ? 'selected' : ''}>${escapeHtml(shortMonitorTitle(m, idx, state.monitors.length))}</option>`
       )
       .join('');
 
     const ips = getCleanLanIps();
-    els.localIpSummary.textContent = ips.length > 0 ? ips.join(', ') : '未连接局域网';
+    els.localIpSummary.textContent = ips.length > 0 ? ips.join(', ') : t('noLan');
 
     const ext = p.extendOptions || {};
-    syncPlatformDisplayModeOptions();
     const { mode: cleanMode } = getDisplayModeMeta(ext.displayMode);
     if (els.extendModeSelect && [...els.extendModeSelect.options].some((o) => o.value === cleanMode)) {
       els.extendModeSelect.value = cleanMode;
@@ -674,15 +810,20 @@
       const showRes = api.platform === 'darwin' && cleanMode !== 'mirror';
       els.extendResRow.classList.toggle('hidden', !showRes);
     }
+
     const resKey = `${ext.width || 2560}x${ext.height || 1440}_${ext.hiDPI !== false ? 'hidpi' : '1x'}`;
     if ([...els.extendResSelect.options].some((o) => o.value === resKey)) {
       els.extendResSelect.value = resKey;
     }
-    if (els.fpsSelect && [...els.fpsSelect.options].some((o) => o.value === String(ext.fps || 120))) {
-      els.fpsSelect.value = String(ext.fps || 120);
+
+    const effectiveFps = !isProActive() && (ext.fps || 120) > 60 ? 60 : ext.fps || 120;
+    const effectiveBr = !isProActive() && (ext.bitrateMbps || 35) > 60 ? 60 : ext.bitrateMbps || 35;
+
+    if (els.fpsSelect && [...els.fpsSelect.options].some((o) => o.value === String(effectiveFps))) {
+      els.fpsSelect.value = String(effectiveFps);
     }
-    if ([...els.bitrateSelect.options].some((o) => o.value === String(ext.bitrateMbps || 60))) {
-      els.bitrateSelect.value = String(ext.bitrateMbps || 60);
+    if ([...els.bitrateSelect.options].some((o) => o.value === String(effectiveBr))) {
+      els.bitrateSelect.value = String(effectiveBr);
     }
     els.swapCtrlCmdToggle.checked = ext.swapCtrlCmd !== false;
     if (els.playAudioOnDisplayToggle) {
@@ -697,15 +838,47 @@
     }
     els.settingsPinValue.textContent = p.pinCode || '0000';
     els.requirePinToggle.checked = Boolean(p.requirePinPairing);
+
+    // About & License Status
+    if (els.aboutVersionValue) {
+      els.aboutVersionValue.textContent = p.appVersion || '1.1.0';
+    }
+    const lic = p.licenseState || { status: 'pro', daysLeft: 0, isProActive: true };
+    if (els.aboutLicenseValue) {
+      if (lic.status === 'pro') {
+        els.aboutLicenseValue.textContent = t('statusPro');
+      } else if (lic.status === 'trial') {
+        els.aboutLicenseValue.textContent = t('statusTrial', { days: lic.daysLeft || 14 });
+      } else {
+        els.aboutLicenseValue.textContent = t('statusExpired');
+      }
+    }
+    if (els.openBuyoutBtn) {
+      els.openBuyoutBtn.classList.toggle('hidden', lic.status === 'pro');
+    }
+    if (els.reopenOnboardingRow) {
+      els.reopenOnboardingRow.classList.toggle('hidden', api.platform !== 'darwin');
+    }
+
+    // DEBUG-ONLY License State Switcher (Automatically stripped/hidden in Release builds)
+    if (els.debugLicenseSection) {
+      const showDebug = Boolean(p.isDebugBuild);
+      els.debugLicenseSection.classList.toggle('hidden', !showDebug);
+      if (showDebug && els.debugLicenseSeg) {
+        els.debugLicenseSeg.querySelectorAll('[data-debug-tier]').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.debugTier === lic.status);
+        });
+      }
+    }
   }
 
   // =========================================================================
-  // Zero-Click 4-Digit PIN Sheet (Auto-submits immediately on 4th digit)
+  // 4-Digit PIN Sheet
   // =========================================================================
   function openPinModal(peer, onPairedCallback) {
     state.pendingPinAction = { peer, onPairedCallback, busy: false };
-    els.pinModalTitle.textContent = `连接「${peer.deviceName}」`;
-    els.pinModalDesc.textContent = `输入「${peer.deviceName}」右上角显示的 4 位配对码，验证一次后永久免密连接。`;
+    els.pinModalTitle.textContent = t('pinModalTitle', { name: peer.deviceName });
+    els.pinModalDesc.textContent = t('pinModalDesc');
     els.pinErrorMsg.textContent = '';
 
     const inputs = [...els.pinInputGroup.querySelectorAll('.pin-box')];
@@ -741,7 +914,7 @@
         i.disabled = false;
         i.value = '';
       });
-      els.pinErrorMsg.textContent = (res && res.error) || '配对码有误，请重输';
+      els.pinErrorMsg.textContent = localizeError(res, 'ERR_INVALID_PIN');
       inputs[0].focus();
       return;
     }
@@ -752,7 +925,7 @@
   }
 
   // =========================================================================
-  // Core Actions: Extended Screen & Remote Control
+  // Core Actions: Display Modes & Remote Control
   // =========================================================================
   async function startExtendToHost(hostId, monitorId = null) {
     const host = state.peers.find((p) => p.deviceId === hostId);
@@ -786,7 +959,7 @@
       if (joinRes && joinRes.authRequired) {
         openPinModal(host, () => startExtendToHost(hostId, chosenMonId));
       } else {
-        showToast((joinRes && joinRes.error) || '连接显示器失败');
+        showToast(localizeError(joinRes, 'ERR_CONNECT_FAILED'));
       }
       return;
     }
@@ -825,16 +998,16 @@
       state.extendSender = null;
     }
 
-    const extOpts = (state.profile && state.profile.extendOptions) || {
-      displayMode: api.platform === 'darwin' ? 'extend' : 'mirror',
-      placement: 'right',
-      width: 2560,
-      height: 1440,
-      hiDPI: true,
-      fps: 120,
-      bitrateMbps: 60,
-      swapCtrlCmd: true,
-      playAudioOnDisplay: true
+    const rawOpts = (state.profile && state.profile.extendOptions) || {};
+    const { mode: effectiveMode } = getDisplayModeMeta(rawOpts.displayMode);
+    const effectiveFps = !isProActive() && (rawOpts.fps || 120) > 60 ? 60 : rawOpts.fps || 120;
+    const effectiveBr = !isProActive() && (rawOpts.bitrateMbps || 35) > 60 ? 60 : rawOpts.bitrateMbps || 35;
+
+    const extOpts = {
+      ...rawOpts,
+      displayMode: effectiveMode,
+      fps: effectiveFps,
+      bitrateMbps: effectiveBr
     };
     state.extendAudioOnDisplay = extOpts.playAudioOnDisplay !== false;
 
@@ -844,13 +1017,13 @@
 
     const prep = await api.prepareVirtualScreen(extOpts);
     if (!prep || !prep.ok) {
-      showToast((prep && prep.error) || '需要开启屏幕录制权限');
+      showToast(localizeError(prep, 'ERR_NO_CAPTURE_SOURCE'));
       state.permissions = await api.checkPermissions();
       await stopExtendToHost();
       return;
     }
 
-    state.activeExtendMode = prep.displayMode || extOpts.displayMode || 'extend';
+    state.activeExtendMode = prep.displayMode || effectiveMode;
     state.extendStatus = 'active';
     renderAll();
 
@@ -865,8 +1038,8 @@
       sourceId: prep.sourceId,
       width: prep.captureWidth || extOpts.width || 2560,
       height: prep.captureHeight || extOpts.height || 1440,
-      fps: extOpts.fps || 120,
-      bitrateMbps: extOpts.bitrateMbps || 60,
+      fps: effectiveFps,
+      bitrateMbps: effectiveBr,
       includeNativeAudio: api.platform === 'win32' && state.extendAudioOnDisplay,
       onInputMessage: (inputMsg) => {
         if (inputMsg && inputMsg.kind === 'clipboard_text' && typeof inputMsg.text === 'string') {
@@ -891,7 +1064,7 @@
           if (els.screenCaption && st.fps > 0) {
             const w = st.width || extOpts.width || 2560;
             const h = st.height || extOpts.height || 1440;
-            els.screenCaption.textContent = `${w} × ${h} · ${st.fps}Hz 超清连接中`;
+            els.screenCaption.textContent = t('liveConnectedCaption', { w, h, fps: st.fps });
           }
         }
       }
@@ -901,8 +1074,8 @@
     try {
       await sender.start();
       await syncMacAudioTapLifecycle();
-    } catch (err) {
-      showToast('画面启动失败，请确认已开启屏幕录制权限');
+    } catch (_) {
+      showToast(t('screenPermRequiredToast'));
       state.permissions = await api.checkPermissions();
       await stopExtendToHost();
     }
@@ -927,6 +1100,9 @@
     renderAll();
   }
 
+  // =========================================================================
+  // Remote Control Menus, File Transfer & Fullscreen Toolbar
+  // =========================================================================
   let fsHideTimer = null;
 
   function clearFsToolbarTimer() {
@@ -954,6 +1130,18 @@
     if (els.remoteFileBtn) els.remoteFileBtn.classList.remove('is-active');
   }
 
+  function syncRemoteDynamicLabels() {
+    if (els.remoteCursorModeBtn) {
+      const zeroLagOn = !state.remoteHideLocalCursor;
+      els.remoteCursorModeBtn.textContent = zeroLagOn ? t('zeroLagCursorOn') : t('zeroLagCursorOff');
+    }
+    if (els.remoteCmdSwapBtn) {
+      els.remoteCmdSwapBtn.textContent = state.remoteSwapCmdCtrl ? t('cmdSwapOn') : t('cmdSwapOff');
+    }
+    syncRemoteAudioBtnUi();
+    syncRemoteFitBtnUi();
+  }
+
   function formatByteSize(bytes) {
     const n = Number(bytes || 0);
     if (n < 1024) return `${n} B`;
@@ -971,29 +1159,27 @@
       hudAutoHideTimer = null;
     }
 
-    const dirLabel =
-      info.direction === 'send' ? '正在发送' : info.direction === 'pull' ? '正在取回' : '正在接收';
-    const doneLabel =
-      info.direction === 'send' ? '已发送至对方下载' : info.direction === 'pull' ? '已取回至本机下载' : '已收到文件';
-
     els.fileTransferHud.classList.remove('hidden');
+    const name = info.fileName || '';
 
     if (info.status === 'transferring') {
-      els.fthTitle.textContent = `${dirLabel} · ${info.fileName || '文件'}`;
+      const key = info.direction === 'send' ? 'sendingFile' : info.direction === 'pull' ? 'pullingFile' : 'receivingFile';
+      els.fthTitle.textContent = t(key, { name });
       const spd = info.speedMBps > 0 ? `${info.speedMBps} MB/s · ` : '';
       els.fthMeta.textContent = `${spd}${info.percent || 0}%`;
       els.fthBarTrack.classList.remove('hidden');
       els.fthBarFill.style.width = `${Math.max(2, Math.min(100, info.percent || 0))}%`;
       els.fthActions.classList.add('hidden');
     } else if (info.status === 'done') {
-      els.fthTitle.textContent = `${doneLabel} · ${info.fileName || ''}`;
+      const key = info.direction === 'send' ? 'sentDone' : info.direction === 'pull' ? 'pulledDone' : 'receivedDone';
+      els.fthTitle.textContent = t(key, { name });
       els.fthMeta.textContent = formatByteSize(info.total || info.transferred || 0);
       els.fthBarFill.style.width = '100%';
       if (info.savedPath) {
         state.lastSavedFilePath = info.savedPath;
         els.fthBarTrack.classList.add('hidden');
         els.fthActions.classList.remove('hidden');
-        els.fthRevealBtn.textContent = api.platform === 'darwin' ? '在访达中显示' : '打开所在文件夹';
+        els.fthRevealBtn.textContent = api.platform === 'darwin' ? t('revealInFinder') : t('revealInFolder');
         hudAutoHideTimer = setTimeout(() => {
           els.fileTransferHud.classList.add('hidden');
         }, 9000);
@@ -1001,16 +1187,16 @@
         els.fthActions.classList.add('hidden');
         hudAutoHideTimer = setTimeout(() => {
           els.fileTransferHud.classList.add('hidden');
-        }, 3200);
+        }, 3000);
       }
     } else if (info.status === 'error') {
-      els.fthTitle.textContent = `传输失败 · ${info.fileName || ''}`;
-      els.fthMeta.textContent = info.error || '重试';
+      els.fthTitle.textContent = t('transferFailed', { name });
+      els.fthMeta.textContent = info.error || '';
       els.fthBarTrack.classList.add('hidden');
       els.fthActions.classList.add('hidden');
       hudAutoHideTimer = setTimeout(() => {
         els.fileTransferHud.classList.add('hidden');
-      }, 4500);
+      }, 4200);
     }
   }
 
@@ -1032,16 +1218,16 @@
       els.remoteFilePathBar.classList.toggle('hidden', !subPath);
     }
 
-    els.remoteFileList.innerHTML = '<div class="file-empty-tip">正在读取远端目录…</div>';
+    els.remoteFileList.innerHTML = `<div class="file-empty-tip">${escapeHtml(t('loadingDir'))}</div>`;
     const res = await api.listRemoteFiles(state.remoteTarget.deviceId, rootKey, subPath);
     if (!res || !res.ok) {
-      els.remoteFileList.innerHTML = `<div class="file-empty-tip">${escapeHtml((res && res.error) || '无法读取目录（请确保对方已更新最新版）')}</div>`;
+      els.remoteFileList.innerHTML = `<div class="file-empty-tip">${escapeHtml(localizeError(res, 'ERR_DIR_NOT_FOUND'))}</div>`;
       return;
     }
 
     const entries = res.entries || [];
     if (entries.length === 0) {
-      els.remoteFileList.innerHTML = '<div class="file-empty-tip">此文件夹为空</div>';
+      els.remoteFileList.innerHTML = `<div class="file-empty-tip">${escapeHtml(t('emptyDir'))}</div>`;
       return;
     }
 
@@ -1049,7 +1235,7 @@
       .map((item) => {
         if (item.isDir) {
           return `
-            <div class="file-row is-dir" data-enter-dir="${escapeHtml(item.relPath)}" title="点击进入文件夹 ${escapeHtml(item.name)}">
+            <div class="file-row is-dir" data-enter-dir="${escapeHtml(item.relPath)}">
               <div class="file-row-main">
                 <span class="file-row-icon">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none">
@@ -1060,7 +1246,7 @@
                   <span class="file-row-name">${escapeHtml(item.name)}</span>
                 </div>
               </div>
-              <span class="file-row-size">打开 ›</span>
+              <span class="file-row-size">${escapeHtml(t('openFolder'))}</span>
             </div>
           `;
         }
@@ -1078,7 +1264,7 @@
                 <span class="file-row-size">${formatByteSize(item.size)}</span>
               </div>
             </div>
-            <button class="file-pull-btn" data-pull-rel="${escapeHtml(item.relPath)}">取回</button>
+            <button class="file-pull-btn" data-pull-rel="${escapeHtml(item.relPath)}">${escapeHtml(t('pullBtn'))}</button>
           </div>
         `;
       })
@@ -1089,33 +1275,34 @@
     if (!st) {
       if (els.remoteNetDot) els.remoteNetDot.className = 'net-dot excellent';
       if (els.remoteNetSummary) {
-        const peerRtt = state.remoteTarget && typeof state.remoteTarget.latencyMs === 'number'
-          ? `${state.remoteTarget.latencyMs}ms`
-          : '直连';
-        els.remoteNetSummary.textContent = `连接中 · ${peerRtt}`;
+        const peerRtt =
+          state.remoteTarget && typeof state.remoteTarget.latencyMs === 'number'
+            ? `${state.remoteTarget.latencyMs}ms`
+            : '--';
+        els.remoteNetSummary.textContent = t('netConnecting', { rtt: peerRtt });
       }
       return;
     }
 
     const lvl = st.gradeLevel || 'excellent';
-    const lbl = st.gradeLabel || '连接极佳';
+    const lblKey = st.gradeLabel || (lvl === 'fair' ? 'netFair' : lvl === 'good' ? 'netGood' : 'netExcellent');
+    const lbl = t(lblKey);
     const rttTxt = st.rttMs > 0 ? `${st.rttMs}ms` : '<1ms';
-    const fpsTxt = st.fps ? `${st.fps}FPS` : '--FPS';
-    const mbpsTxt = st.mbps !== undefined ? `${st.mbps}M` : '--M';
+    const fpsTxt = st.fps ? `${st.fps}` : '--';
+    const mbpsTxt = st.mbps !== undefined ? `${st.mbps}` : '--';
 
     if (els.remoteNetDot) els.remoteNetDot.className = `net-dot ${lvl}`;
     if (els.remoteNetSummary) {
-      els.remoteNetSummary.textContent = `${lbl.replace('连接', '')} ${rttTxt} · ${fpsTxt} · ${mbpsTxt}`;
+      els.remoteNetSummary.textContent = t('netReadySummary', { rtt: rttTxt, fps: fpsTxt, mbps: mbpsTxt });
     }
     if (els.tuningGradeDot) els.tuningGradeDot.className = `net-dot ${lvl}`;
-    if (els.tuningGradeText) els.tuningGradeText.textContent = `${lbl} · 局域网直连`;
-    if (els.tuningCodecBadge) els.tuningCodecBadge.textContent = st.codec || 'VP9';
+    if (els.tuningGradeText) els.tuningGradeText.textContent = lbl;
     if (els.tmRtt) els.tmRtt.textContent = st.rttMs > 0 ? `${st.rttMs} ms` : '<1.0 ms';
-    if (els.tmFps) els.tmFps.textContent = `${st.fps || 0} FPS`;
-    if (els.tmMbps) els.tmMbps.textContent = `${st.mbps !== undefined ? st.mbps : 0} Mbps`;
+    if (els.tmFps) els.tmFps.textContent = `${st.fps || 0}`;
+    if (els.tmMbps) els.tmMbps.textContent = `${st.mbps !== undefined ? st.mbps : 0}M`;
     if (els.tmResLoss) {
       const resPart = st.width && st.height ? `${st.width}×${st.height}` : '--';
-      els.tmResLoss.textContent = `${resPart} · ${st.lossPct !== undefined ? st.lossPct : 0}%`;
+      els.tmResLoss.textContent = `${resPart} · ${t('lossVal', { pct: st.lossPct !== undefined ? st.lossPct : 0 })}`;
     }
   }
 
@@ -1132,8 +1319,8 @@
   function syncRemoteQualityMenuUi() {
     if (!els.remoteSettingsMenu) return;
     const rem = (state.profile && state.profile.remoteOptions) || {};
-    const curBitrate = String(rem.bitrateMbps || 60);
-    const curFps = String(rem.fps || 120);
+    const curBitrate = String(!isProActive() && (rem.bitrateMbps || 35) > 60 ? 60 : rem.bitrateMbps || 35);
+    const curFps = String(!isProActive() && (rem.fps || 120) > 60 ? 60 : rem.fps || 120);
     els.remoteSettingsMenu.querySelectorAll('[data-remote-bitrate]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.remoteBitrate === curBitrate);
     });
@@ -1183,10 +1370,9 @@
       if (enterIcon) enterIcon.classList.toggle('hidden', active);
       if (exitIcon) exitIcon.classList.toggle('hidden', !active);
       els.remoteFullscreenBtn.classList.toggle('is-active', active);
-      els.remoteFullscreenBtn.title = active ? '退出全屏模式' : '进入全屏模式';
+      els.remoteFullscreenBtn.title = active ? t('exitFullscreen') : t('enterFullscreen');
     }
     if (active) {
-      // Briefly show floating toolbar at top-center so user immediately sees where it lives
       revealFsToolbar(2300);
     } else {
       clearFsToolbarTimer();
@@ -1203,17 +1389,13 @@
     if (onIcon) onIcon.classList.toggle('hidden', state.remoteAudioMuted);
     if (offIcon) offIcon.classList.toggle('hidden', !state.remoteAudioMuted);
     els.remoteAudioToggleBtn.classList.toggle('is-muted', state.remoteAudioMuted);
-    els.remoteAudioToggleBtn.title = state.remoteAudioMuted
-      ? '受控端声音：已静音（点击开启声音）'
-      : '受控端声音：已开启（点击静音）';
+    els.remoteAudioToggleBtn.title = state.remoteAudioMuted ? t('audioOffTip') : t('audioOnTip');
   }
 
   function syncRemoteFitBtnUi() {
     if (!els.remoteFitToggleBtn) return;
     els.remoteFitToggleBtn.classList.toggle('is-active', state.remoteFitActual);
-    els.remoteFitToggleBtn.title = state.remoteFitActual
-      ? '画面缩放：1:1 原始大小（点击切换自适应窗口）'
-      : '画面缩放：自适应窗口（点击切换 1:1 原始大小）';
+    els.remoteFitToggleBtn.title = state.remoteFitActual ? t('fitActualTip') : t('fitWindowTip');
   }
 
   function updateRemoteMonitorSwitchUi(peer, activeMonitorId) {
@@ -1228,8 +1410,8 @@
     els.remoteMonitorSeg.innerHTML = ordered
       .map((m, i) => {
         const isAct = i === activeIdx;
-        const tip = `${m.label || (m.internal ? '内置屏幕' : `显示器 ${i + 1}`)} (${m.width}×${m.height})`;
-        return `<button class="remote-seg-item ${isAct ? 'active' : ''}" data-remote-mon="${escapeHtml(m.id)}" title="${escapeHtml(tip)}">屏幕 ${i + 1}</button>`;
+        const tip = shortMonitorTitle(m, i, ordered.length);
+        return `<button class="remote-seg-item ${isAct ? 'active' : ''}" data-remote-mon="${escapeHtml(m.id)}" title="${escapeHtml(tip)}">${escapeHtml(t('screenTab', { n: i + 1 }))}</button>`;
       })
       .join('');
     els.remoteMonitorSeg.classList.remove('hidden');
@@ -1269,13 +1451,15 @@
     const remOpts = (state.profile && state.profile.remoteOptions) || {};
     const streamAudio = remOpts.streamTargetAudio !== false;
     const muteTarget = remOpts.muteTargetSpeakers !== false;
-    const reqFps = Number(remOpts.fps) || 120;
-    const reqBitrate = Number(remOpts.bitrateMbps) || 60;
+    const rawFps = Number(remOpts.fps) || 120;
+    const rawBr = Number(remOpts.bitrateMbps) || 35;
+    const reqFps = !isProActive() && rawFps > 60 ? 60 : rawFps;
+    const reqBitrate = !isProActive() && rawBr > 60 ? 60 : rawBr;
+
     if (!keepWorkspaceOpen) {
       state.remoteAudioMuted = !streamAudio;
     }
-    syncRemoteAudioBtnUi();
-    syncRemoteFitBtnUi();
+    syncRemoteDynamicLabels();
     syncRemoteQualityMenuUi();
 
     state.remoteStats = null;
@@ -1285,7 +1469,6 @@
     }
     syncRemoteTelemetryUi(null);
 
-    // Create LanStreamReceiver BEFORE sending remote_start so sub-millisecond LAN offers are never missed
     state.remoteReceiver = new LanStreamReceiver({
       sessionId,
       sessionKind: 'remote',
@@ -1329,12 +1512,11 @@
       if (res && res.authRequired) {
         openPinModal(peer, () => startRemoteControl(peerId, chosenMonId, keepWorkspaceOpen));
       } else {
-        showToast((res && res.error) || '远程控制连接失败');
+        showToast(localizeError(res, 'ERR_CONNECT_FAILED'));
       }
       return;
     }
 
-    // Replay any signals that arrived while requestRemoteControl was awaiting
     const buffered = state.earlySignals.get(sessionId) || [];
     state.earlySignals.delete(sessionId);
     for (const sig of buffered) {
@@ -1351,7 +1533,6 @@
     els.remoteViewerOverlay.classList.remove('hidden');
     els.remoteVideo.focus();
 
-    // Sync local text clipboard to remote target automatically on session start
     const clipText = await api.readClipboard();
     if (clipText && state.remoteReceiver) {
       setTimeout(() => {
@@ -1383,7 +1564,6 @@
     closeAllRemoteMenus();
     els.remoteViewerOverlay.classList.add('hidden');
 
-    // Restore compact Transient window posture
     await api.setWindowPosture('compact');
   }
 
@@ -1412,14 +1592,14 @@
       !streamAudio ? 'none' : muteTargetSpeakers ? 'loopbackWithMute' : 'loopback';
     const prep = await api.prepareMonitorCapture(monitorId, winAudioMode);
     if (!prep || !prep.ok) {
-      showToast('被远控需开启本机屏幕录制权限');
+      showToast(t('screenPermRequiredToast'));
       return;
     }
 
     const mon = prep.monitor || { width: 2560, height: 1440, pixelWidth: 2560, pixelHeight: 1440, x: 0, y: 0, scaleFactor: 1 };
     const multiMonitor = state.monitors.length > 1;
     const targetFps = Number(fps) || state.profile?.remoteOptions?.fps || 120;
-    const bitrateMbps = Number(requestedBitrateMbps) || state.profile?.remoteOptions?.bitrateMbps || 60;
+    const bitrateMbps = Number(requestedBitrateMbps) || state.profile?.remoteOptions?.bitrateMbps || 35;
 
     const sender = new LanStreamSender({
       sessionId,
@@ -1479,7 +1659,7 @@
   }
 
   // =========================================================================
-  // Input & Event Wiring
+  // Viewport Input & Page Navigation
   // =========================================================================
   function setupRemoteViewportInput() {
     const vid = els.remoteVideo;
@@ -1505,22 +1685,18 @@
       }
       const c = computeNormalizedVideoCoords(ev, vid);
       const inFsWakeZone = document.body.classList.contains('is-fullscreen') && ev.clientY <= 44;
-      // Hide local cursor strictly inside active video interior so ONLY ONE cursor appears,
-      // while auto-restoring visible local cursor 18px before reaching top toolbar or borders!
       vid.classList.toggle(
         'cursor-hidden',
         Boolean(state.remoteHideLocalCursor) && c.inside && !c.nearEdge && !inFsWakeZone
       );
       if (!c.inside) return;
 
-      // Filter zero-movement synthetic pointermove events
       if (lastClientX !== null && ev.clientX === lastClientX && ev.clientY === lastClientY) {
         return;
       }
       lastClientX = ev.clientX;
       lastClientY = ev.clientY;
 
-      // Leading-edge 0ms dispatch (up to 250Hz) — eliminates 8-16ms rAF trailing VSync delay!
       const now = performance.now();
       if (now - lastSendTs >= 4) {
         if (trailTimer) {
@@ -1542,7 +1718,6 @@
       vid.classList.remove('cursor-hidden');
     });
 
-    // Guarantee local OS cursor is immediately restored whenever pointer moves anywhere outside the video element
     document.addEventListener('pointermove', (ev) => {
       if (ev.target !== vid && vid.classList.contains('cursor-hidden')) {
         vid.classList.remove('cursor-hidden');
@@ -1603,7 +1778,11 @@
     );
 
     window.addEventListener('keydown', (ev) => {
-      if (!els.settingsPageView.classList.contains('hidden') && ev.key === 'Escape') {
+      if (els.proBuyoutModal && !els.proBuyoutModal.classList.contains('hidden') && ev.key === 'Escape') {
+        closeBuyoutModal();
+        return;
+      }
+      if (state.activePage === 'settings' && ev.key === 'Escape') {
         switchPageView('stage');
         return;
       }
@@ -1636,22 +1815,33 @@
   }
 
   function switchPageView(target) {
-    const showSettings = target === 'settings';
-    if (showSettings) {
-      renderSettingsSheetValues();
+    state.activePage = target;
+    const isSettings = target === 'settings';
+    const isOnboarding = target === 'onboarding';
+    const isStage = target === 'stage';
+
+    if (!isOnboarding) {
+      stopOnboardingPolling();
+    }
+
+    if (isSettings || isOnboarding) {
       if (!els.remoteViewerOverlay.classList.contains('hidden')) {
         els.remoteViewerOverlay.classList.add('hidden');
         els.remoteVideo.classList.remove('cursor-hidden');
       }
-    } else if (state.remoteTarget && state.remoteReceiver) {
+    } else if (isStage && state.remoteTarget && state.remoteReceiver) {
       els.remoteViewerOverlay.classList.remove('hidden');
       els.remoteVideo.focus();
     }
-    els.stagePageView.classList.toggle('hidden', showSettings);
-    els.settingsPageView.classList.toggle('hidden', !showSettings);
-    els.backFromSettingsBtn.classList.toggle('hidden', !showSettings);
-    els.topbarPageTitle.classList.toggle('hidden', !showSettings);
-    els.openSettingsBtn.classList.toggle('active', showSettings);
+
+    els.onboardingPageView.classList.toggle('hidden', !isOnboarding);
+    els.stagePageView.classList.toggle('hidden', !isStage);
+    els.settingsPageView.classList.toggle('hidden', !isSettings);
+
+    els.backFromSettingsBtn.classList.toggle('hidden', !isSettings);
+    els.topbarPageTitle.classList.toggle('hidden', !isSettings);
+    els.openSettingsBtn.classList.toggle('active', isSettings);
+
     renderAll();
   }
 
@@ -1659,31 +1849,117 @@
     const copySelfPin = () => {
       if (state.profile && state.profile.pinCode) {
         api.writeClipboard(state.profile.pinCode);
-        showToast(`已复制连接码 ${state.profile.pinCode}`);
+        showToast(t('copiedPinToast', { pin: state.profile.pinCode }));
       }
     };
     els.pinHeaderBadge.addEventListener('click', copySelfPin);
     els.screenPinHero.addEventListener('click', copySelfPin);
 
     els.openSettingsBtn.addEventListener('click', () => {
-      const isAlreadyOpen = !els.settingsPageView.classList.contains('hidden');
-      switchPageView(isAlreadyOpen ? 'stage' : 'settings');
+      switchPageView(state.activePage === 'settings' ? 'stage' : 'settings');
     });
 
     els.backFromSettingsBtn.addEventListener('click', () => {
       switchPageView('stage');
     });
 
-    els.grantPermissionBtn.addEventListener('click', async () => {
-      state.permissions = await api.requestPermissions('all');
-      renderAll();
-      setTimeout(async () => {
-        state.permissions = await api.checkPermissions();
-        renderAll();
-      }, 2000);
+    // Step-by-step Onboarding Buttons
+    els.obPrimaryBtn.addEventListener('click', async () => {
+      const scOk = Boolean(state.permissions && state.permissions.screenCapture);
+      const axOk = Boolean(state.permissions && state.permissions.accessibility);
+
+      if (state.onboardingStep === 0) {
+        if (scOk) {
+          state.onboardingStep = 1;
+          renderOnboardingStep();
+        } else {
+          state.permissions = await api.requestPermissions('screenCapture');
+          renderOnboardingStep();
+        }
+      } else {
+        if (axOk) {
+          await completeOnboarding();
+        } else {
+          state.permissions = await api.requestPermissions('accessibility');
+          renderOnboardingStep();
+        }
+      }
     });
 
-    // Auto-save device name on blur or Enter (No "Save" button excise!)
+    els.obPrevBtn.addEventListener('click', () => {
+      if (state.onboardingStep > 0) {
+        state.onboardingStep = 0;
+        renderOnboardingStep();
+      }
+    });
+
+    els.obSkipBtn.addEventListener('click', async () => {
+      if (state.onboardingStep === 0) {
+        state.onboardingStep = 1;
+        renderOnboardingStep();
+      } else {
+        await completeOnboarding();
+      }
+    });
+
+    if (els.reopenOnboardingBtn) {
+      els.reopenOnboardingBtn.addEventListener('click', () => {
+        startOnboardingWizard(0);
+      });
+    }
+
+    // Buyout & External Compliance Links
+    if (els.openBuyoutBtn) {
+      els.openBuyoutBtn.addEventListener('click', openBuyoutModal);
+    }
+    if (els.closeBuyoutBtn) {
+      els.closeBuyoutBtn.addEventListener('click', closeBuyoutModal);
+    }
+    if (els.confirmBuyoutBtn) {
+      els.confirmBuyoutBtn.addEventListener('click', async () => {
+        state.profile = await api.updateSettings({
+          license: { tier: 'pro', debugOverride: null }
+        });
+        closeBuyoutModal();
+        renderAll();
+        showToast(t('proUnlockedToast'));
+      });
+    }
+    if (els.restorePurchaseBtn) {
+      els.restorePurchaseBtn.addEventListener('click', async () => {
+        state.profile = await api.checkPermissions().then(() =>
+          api.updateSettings({ license: { debugOverride: null } })
+        );
+        closeBuyoutModal();
+        renderAll();
+        showToast(t('proRestoredToast'));
+      });
+    }
+
+    document.addEventListener('click', (ev) => {
+      const linkBtn = ev.target.closest('[data-open-link]');
+      if (linkBtn) {
+        const key = linkBtn.dataset.openLink;
+        if (APP_LINKS[key]) {
+          api.openExternal(APP_LINKS[key]);
+        }
+      }
+    });
+
+    // DEBUG License Switcher (Dev / Debug Only)
+    if (els.debugLicenseSeg) {
+      els.debugLicenseSeg.addEventListener('click', async (ev) => {
+        const btn = ev.target.closest('[data-debug-tier]');
+        if (!btn) return;
+        const tier = btn.dataset.debugTier;
+        state.profile = await api.updateSettings({
+          license: { debugOverride: tier }
+        });
+        renderAll();
+      });
+    }
+
+    // Settings Inputs
     const commitDeviceName = async () => {
       const name = els.deviceNameInput.value.trim();
       if (!name || (state.profile && name === state.profile.deviceName)) return;
@@ -1694,6 +1970,13 @@
     els.deviceNameInput.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') els.deviceNameInput.blur();
     });
+
+    if (els.languageSelect) {
+      els.languageSelect.addEventListener('change', async () => {
+        state.profile = await api.updateSettings({ language: els.languageSelect.value });
+        renderAll();
+      });
+    }
 
     els.isDisplayHostToggle.addEventListener('change', async () => {
       state.profile = await api.updateSettings({ isDisplayHost: els.isDisplayHostToggle.checked });
@@ -1706,17 +1989,24 @@
     });
 
     const saveStreamOptions = async () => {
-      const displayMode = els.extendModeSelect
+      const requestedMode = els.extendModeSelect
         ? els.extendModeSelect.value
         : state.profile?.extendOptions?.displayMode || (api.platform === 'darwin' ? 'extend' : 'mirror');
+      const requestedFps = Number(els.fpsSelect ? els.fpsSelect.value : 120) || 120;
+      const requestedBr = Number(els.bitrateSelect.value) || 35;
+
+      if (!isProActive() && (requestedMode === 'main' || requestedMode === 'second_only' || requestedFps > 60 || requestedBr > 60)) {
+        renderSettingsSheetValues();
+        openBuyoutModal();
+        return;
+      }
+
       const placement = els.extendPlacementSelect
         ? els.extendPlacementSelect.value
         : state.profile?.extendOptions?.placement || 'right';
       const [dims, mode] = els.extendResSelect.value.split('_');
       const [w, h] = dims.split('x').map(Number);
       const hiDPI = mode === 'hidpi';
-      const fps = Number(els.fpsSelect ? els.fpsSelect.value : 120) || 120;
-      const bitrateMbps = Number(els.bitrateSelect.value) || 35;
       const swapCtrlCmd = els.swapCtrlCmdToggle.checked;
       const playAudioOnDisplay = els.playAudioOnDisplayToggle ? els.playAudioOnDisplayToggle.checked : true;
       const streamTargetAudio = els.streamTargetAudioToggle ? els.streamTargetAudioToggle.checked : true;
@@ -1726,30 +2016,38 @@
       state.extendAudioOnDisplay = playAudioOnDisplay;
       state.profile = await api.updateSettings({
         extendOptions: {
-          displayMode,
+          displayMode: requestedMode,
           placement,
           width: w,
           height: h,
           hiDPI,
-          fps,
-          bitrateMbps,
+          fps: requestedFps,
+          bitrateMbps: requestedBr,
           swapCtrlCmd,
           playAudioOnDisplay
         },
-        remoteOptions: { fps, bitrateMbps, swapCmdCtrl: swapCtrlCmd, streamTargetAudio, muteTargetSpeakers }
+        remoteOptions: {
+          fps: requestedFps,
+          bitrateMbps: requestedBr,
+          swapCmdCtrl: swapCtrlCmd,
+          streamTargetAudio,
+          muteTargetSpeakers
+        }
       });
 
       if (state.extendStatus === 'active' && state.extendHostId) {
-        const bothVirtual = prevMode !== 'mirror' && displayMode !== 'mirror' && api.platform === 'darwin';
+        const bothVirtual = prevMode !== 'mirror' && requestedMode !== 'mirror' && api.platform === 'darwin';
         if (bothVirtual) {
-          const topRes = await api.applyExtendTopology(displayMode, placement);
+          const topRes = await api.applyExtendTopology(requestedMode, placement);
           if (topRes && topRes.ok) {
-            state.activeExtendMode = displayMode;
+            state.activeExtendMode = requestedMode;
           } else {
             await activateOutboundExtendStream(state.extendHostId);
           }
-        } else if (prevMode !== displayMode) {
+        } else if (prevMode !== requestedMode) {
           await activateOutboundExtendStream(state.extendHostId);
+        } else if (state.extendSender) {
+          await state.extendSender.applyLiveQuality({ fps: requestedFps, bitrateMbps: requestedBr });
         }
       }
 
@@ -1766,69 +2064,45 @@
     if (els.streamTargetAudioToggle) els.streamTargetAudioToggle.addEventListener('change', saveStreamOptions);
     if (els.muteTargetSpeakersToggle) els.muteTargetSpeakersToggle.addEventListener('change', saveStreamOptions);
 
-    // Quick inline stream parameter controls directly on the Display Connection Page
-    const applyQuickStageParams = async (changeKind = 'quality') => {
+    // Home Stage Inline Mode & Placement Quick Switcher
+    const applyStageQuickTopology = async () => {
       if (!state.profile) return;
       const curExt = state.profile.extendOptions || {};
-      const curRem = state.profile.remoteOptions || {};
-      const displayMode = els.stageModeQuickSelect
-        ? els.stageModeQuickSelect.value
-        : curExt.displayMode || (api.platform === 'darwin' ? 'extend' : 'mirror');
-      const placement = els.stagePlacementQuickSelect
-        ? els.stagePlacementQuickSelect.value
-        : curExt.placement || 'right';
-      const [dims, mode] = (els.stageResQuickSelect ? els.stageResQuickSelect.value : '2560x1440_hidpi').split('_');
-      const [w, h] = dims.split('x').map(Number);
-      const hiDPI = mode === 'hidpi';
-      const fps = Number(els.stageFpsQuickSelect ? els.stageFpsQuickSelect.value : 120) || 120;
-      const bitrateMbps = Number(els.stageBitrateQuickSelect ? els.stageBitrateQuickSelect.value : 60) || 60;
+      const nextMode = els.stageModeQuickSelect ? els.stageModeQuickSelect.value : curExt.displayMode;
+      const nextPos = els.stagePlacementQuickSelect ? els.stagePlacementQuickSelect.value : curExt.placement || 'right';
+
+      if (!isProActive() && (nextMode === 'main' || nextMode === 'second_only')) {
+        syncQuickParamsSelectValues();
+        openBuyoutModal();
+        return;
+      }
 
       const prevMode = state.activeExtendMode;
       state.profile = await api.updateSettings({
-        extendOptions: { ...curExt, displayMode, placement, width: w, height: h, hiDPI, fps, bitrateMbps },
-        remoteOptions: { ...curRem, fps, bitrateMbps }
+        extendOptions: { ...curExt, displayMode: nextMode, placement: nextPos }
       });
       renderAll();
 
       if (state.extendStatus === 'active' && state.extendHostId) {
-        if (changeKind === 'topology') {
-          const bothVirtual = prevMode !== 'mirror' && displayMode !== 'mirror' && api.platform === 'darwin';
-          if (bothVirtual) {
-            const topRes = await api.applyExtendTopology(displayMode, placement);
-            if (topRes && topRes.ok) {
-              state.activeExtendMode = displayMode;
-              renderAll();
-              const meta = getDisplayModeMeta(displayMode);
-              showToast(`已实时切换为「${meta.shortLabel}」`);
-              return;
-            }
+        const bothVirtual = prevMode !== 'mirror' && nextMode !== 'mirror' && api.platform === 'darwin';
+        if (bothVirtual) {
+          const topRes = await api.applyExtendTopology(nextMode, nextPos);
+          if (topRes && topRes.ok) {
+            state.activeExtendMode = nextMode;
+            renderAll();
+            showToast(t('switchedModeToast', { mode: getDisplayModeMeta(nextMode).shortLabel }));
+            return;
           }
-          await activateOutboundExtendStream(state.extendHostId);
-          const meta = getDisplayModeMeta(displayMode);
-          showToast(`已切换为「${meta.shortLabel}」`);
-        } else if (changeKind === 'res') {
-          await activateOutboundExtendStream(state.extendHostId);
-          showToast(`已切换外接屏分辨率至 ${w}×${h}`);
-        } else if (state.extendSender) {
-          await state.extendSender.applyLiveQuality({ fps, bitrateMbps });
-          showToast(`已实时切换至 ${fps}Hz · ${bitrateMbps}Mbps`);
         }
+        await activateOutboundExtendStream(state.extendHostId);
+        showToast(t('switchedModeToast', { mode: getDisplayModeMeta(nextMode).shortLabel }));
       }
     };
     if (els.stageModeQuickSelect) {
-      els.stageModeQuickSelect.addEventListener('change', () => applyQuickStageParams('topology'));
+      els.stageModeQuickSelect.addEventListener('change', applyStageQuickTopology);
     }
     if (els.stagePlacementQuickSelect) {
-      els.stagePlacementQuickSelect.addEventListener('change', () => applyQuickStageParams('topology'));
-    }
-    if (els.stageResQuickSelect) {
-      els.stageResQuickSelect.addEventListener('change', () => applyQuickStageParams('res'));
-    }
-    if (els.stageFpsQuickSelect) {
-      els.stageFpsQuickSelect.addEventListener('change', () => applyQuickStageParams('quality'));
-    }
-    if (els.stageBitrateQuickSelect) {
-      els.stageBitrateQuickSelect.addEventListener('change', () => applyQuickStageParams('quality'));
+      els.stagePlacementQuickSelect.addEventListener('change', applyStageQuickTopology);
     }
 
     els.regenPinBtn.addEventListener('click', async () => {
@@ -1852,9 +2126,9 @@
       if (res && res.ok) {
         els.manualIpInput.value = '';
         switchPageView('stage');
-        showToast(`已连接 ${res.peer.deviceName}`);
+        showToast(t('connectedPeerToast', { name: res.peer.deviceName }));
       } else {
-        showToast((res && res.error) || '连接超时，请确认对方已打开应用');
+        showToast(localizeError(res, 'ERR_CONNECT_FAILED'));
       }
     };
     els.addManualIpBtn.addEventListener('click', triggerManualConnect);
@@ -1862,12 +2136,11 @@
       if (ev.key === 'Enter') triggerManualConnect();
     });
 
-    // Delegated clicks on Center Stage, Host Tabs & Multi-Monitor Pills
+    // Delegated Stage Clicks
     document.addEventListener('click', async (ev) => {
       const monPill = ev.target.closest('[data-select-monitor]');
       if (monPill) {
-        const hId = monPill.dataset.hostId;
-        state.selectedMonitorByHost[hId] = monPill.dataset.selectMonitor;
+        state.selectedMonitorByHost[monPill.dataset.hostId] = monPill.dataset.selectMonitor;
         renderAll();
         return;
       }
@@ -1896,7 +2169,7 @@
         });
         await syncMacAudioTapLifecycle();
         renderAll();
-        showToast(state.extendAudioOnDisplay ? '已切换至显示器播放音频' : '已切换回本机扬声器播放');
+        showToast(state.extendAudioOnDisplay ? t('audioToDisplayToast') : t('audioToLocalToast'));
       } else if (act === 'remote-control') {
         startRemoteControl(pid, mid, false);
       } else if (act === 'host-pop') {
@@ -1909,14 +2182,14 @@
       } else if (act === 'refresh') {
         state.peers = await api.refreshDiscovery();
         renderAll();
-        showToast('正在重新搜索局域网…');
+        showToast(t('rescanningToast'));
       } else if (act === 'manual-ip') {
         switchPageView('settings');
         setTimeout(() => els.manualIpInput.focus(), 60);
       }
     });
 
-    // PIN auto-advance & automatic verification on 4th digit!
+    // PIN Inputs
     const pinInputs = [...els.pinInputGroup.querySelectorAll('.pin-box')];
     pinInputs.forEach((inp, idx) => {
       inp.addEventListener('input', () => {
@@ -1947,7 +2220,7 @@
 
     els.cancelPinBtn.addEventListener('click', closePinModal);
 
-    // Remote Workspace Native Titlebar Controls
+    // Remote Toolbar Controls
     if (els.remoteMonitorSeg) {
       els.remoteMonitorSeg.addEventListener('click', async (ev) => {
         const segBtn = ev.target.closest('[data-remote-mon]');
@@ -1980,6 +2253,12 @@
     if (els.remoteFileBtn) {
       els.remoteFileBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        if (!isProActive()) {
+          closeAllRemoteMenus();
+          syncRemoteMenuBackdrop();
+          openBuyoutModal();
+          return;
+        }
         const willOpen = els.remoteFileMenu.classList.contains('hidden');
         closeAllRemoteMenus();
         if (willOpen) {
@@ -1999,7 +2278,7 @@
         syncRemoteMenuBackdrop();
         const res = await api.pickAndSendFiles(targetId);
         if (res && !res.ok && !res.canceled) {
-          showToast(res.error || '发送文件失败');
+          showToast(localizeError(res, 'ERR_CONNECT_FAILED'));
         }
         els.remoteVideo.focus();
       });
@@ -2036,7 +2315,7 @@
           syncRemoteMenuBackdrop();
           const res = await api.pullRemoteFile(targetId, rootKey, relPath);
           if (!res || !res.ok) {
-            showToast((res && res.error) || '取回文件失败');
+            showToast(localizeError(res, 'ERR_FILE_NOT_FOUND'));
           }
           els.remoteVideo.focus();
           return;
@@ -2062,7 +2341,7 @@
       });
     }
 
-    // Drag & Drop local files directly onto the Remote Control window
+    // Drag & Drop File Transfer onto Remote Workspace
     let dragOverlayTimer = null;
     window.addEventListener('dragover', (ev) => {
       ev.preventDefault();
@@ -2071,7 +2350,7 @@
       if (!hasFiles) return;
       ev.dataTransfer.dropEffect = 'copy';
       if (els.remoteDropTitle && state.remoteTarget) {
-        els.remoteDropTitle.textContent = `松手发送至「${state.remoteTarget.deviceName}」下载目录`;
+        els.remoteDropTitle.textContent = t('dropOverlayTitle', { name: state.remoteTarget.deviceName });
       }
       if (els.remoteDropOverlay) els.remoteDropOverlay.classList.remove('hidden');
       if (dragOverlayTimer) clearTimeout(dragOverlayTimer);
@@ -2095,18 +2374,23 @@
       if (els.remoteDropOverlay) els.remoteDropOverlay.classList.add('hidden');
       if (els.remoteViewerOverlay.classList.contains('hidden') || !state.remoteTarget) return;
 
+      if (!isProActive()) {
+        openBuyoutModal();
+        return;
+      }
+
       const droppedFiles = Array.from((ev.dataTransfer && ev.dataTransfer.files) || []);
       if (droppedFiles.length === 0) return;
 
       const paths = droppedFiles.map((f) => api.getPathForFile(f)).filter(Boolean);
       if (paths.length === 0) {
-        showToast('未能读取拖拽文件路径');
+        showToast(t('ERR_SELECT_VALID_FILE'));
         return;
       }
 
       const res = await api.sendDroppedFiles(state.remoteTarget.deviceId, paths);
       if (res && !res.ok) {
-        showToast(res.error || '发送文件失败');
+        showToast(localizeError(res, 'ERR_CONNECT_FAILED'));
       }
     });
 
@@ -2163,7 +2447,7 @@
       els.remoteCursorModeBtn.addEventListener('click', () => {
         state.remoteHideLocalCursor = !state.remoteHideLocalCursor;
         const zeroLagOn = !state.remoteHideLocalCursor;
-        els.remoteCursorModeBtn.textContent = `零延迟本机真光标：${zeroLagOn ? '已开启' : '已关闭'}`;
+        els.remoteCursorModeBtn.textContent = zeroLagOn ? t('zeroLagCursorOn') : t('zeroLagCursorOff');
         if (zeroLagOn) {
           els.remoteVideo.classList.remove('cursor-hidden');
           els.remoteVideo.style.cursor = state.remoteCursorShape || 'default';
@@ -2181,7 +2465,7 @@
 
     els.remoteCmdSwapBtn.addEventListener('click', () => {
       state.remoteSwapCmdCtrl = !state.remoteSwapCmdCtrl;
-      els.remoteCmdSwapBtn.textContent = `⌘ 映射为 Ctrl：${state.remoteSwapCmdCtrl ? '已开启' : '已关闭'}`;
+      els.remoteCmdSwapBtn.textContent = state.remoteSwapCmdCtrl ? t('cmdSwapOn') : t('cmdSwapOff');
       closeAllRemoteMenus();
       els.remoteVideo.focus();
     });
@@ -2213,15 +2497,21 @@
 
         const curExt = (state.profile && state.profile.extendOptions) || {};
         const curRem = (state.profile && state.profile.remoteOptions) || {};
-        const nextBitrate = bBtn ? Number(bBtn.dataset.remoteBitrate) : Number(curRem.bitrateMbps || 60);
+        const nextBitrate = bBtn ? Number(bBtn.dataset.remoteBitrate) : Number(curRem.bitrateMbps || 35);
         const nextFps = fBtn ? Number(fBtn.dataset.remoteFps) : Number(curRem.fps || 120);
+
+        if (!isProActive() && (nextFps > 60 || nextBitrate > 60)) {
+          closeAllRemoteMenus();
+          syncRemoteMenuBackdrop();
+          openBuyoutModal();
+          return;
+        }
 
         state.profile = await api.updateSettings({
           extendOptions: { ...curExt, bitrateMbps: nextBitrate, fps: nextFps },
           remoteOptions: { ...curRem, bitrateMbps: nextBitrate, fps: nextFps }
         });
         syncRemoteQualityMenuUi();
-        syncQuickParamsSelectValues();
         renderSettingsSheetValues();
 
         if (state.remoteTarget && state.remoteSessionId) {
@@ -2231,7 +2521,7 @@
             nextFps,
             nextBitrate
           );
-          showToast(`已实时调整为 ${nextFps}Hz · ${nextBitrate}Mbps`);
+          showToast(t('switchedQualityToast', { fps: nextFps, mbps: nextBitrate }));
         }
       });
     }
@@ -2242,7 +2532,6 @@
       els.remoteVideo.focus();
     });
 
-    // Top-edge hover reveal for Fullscreen floating toolbar
     window.addEventListener('mousemove', (ev) => {
       if (!document.body.classList.contains('is-fullscreen')) return;
       if (els.remoteViewerOverlay.classList.contains('hidden')) return;
@@ -2271,7 +2560,6 @@
 
     els.closeRemoteBtn.addEventListener('click', closeRemoteControl);
 
-    // Re-check permissions automatically whenever user returns to app from macOS System Settings
     window.addEventListener('focus', async () => {
       if (api.platform === 'darwin') {
         state.permissions = await api.checkPermissions();
@@ -2428,7 +2716,6 @@
         await state.remoteReceiver.handleSignal(sig);
         return;
       }
-      // Buffer early remote signals in case offer arrives before receiver finishes initializing
       if (sig.sessionId) {
         if (!state.earlySignals.has(sig.sessionId)) {
           state.earlySignals.set(sig.sessionId, []);
@@ -2445,6 +2732,7 @@
 
     const boot = await api.getBootstrap();
     state.profile = boot.profile;
+    state.systemLocale = boot.systemLocale || '';
     state.wsPort = boot.wsPort;
     state.interfaces = boot.interfaces || [];
     state.monitors = boot.monitors || [];
@@ -2454,7 +2742,18 @@
     state.permissions = boot.permissions || { accessibility: true, screenCapture: true };
     syncFullscreenState(Boolean(boot.isFullScreen));
 
-    renderAll();
+    // Automatically enter step-by-step illustrated Onboarding on macOS first launch if permissions are missing
+    const needsMacOnboarding =
+      api.platform === 'darwin' &&
+      !state.profile.onboardingCompleted &&
+      (!state.permissions.screenCapture || !state.permissions.accessibility);
+
+    if (needsMacOnboarding) {
+      const startStep = state.permissions.screenCapture ? 1 : 0;
+      startOnboardingWizard(startStep);
+    } else {
+      renderAll();
+    }
   }
 
   init();

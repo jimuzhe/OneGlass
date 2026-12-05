@@ -4,6 +4,7 @@ const os = require('os');
 const http = require('http');
 const crypto = require('crypto');
 const { URL } = require('url');
+const { resolveLocale, translate } = require('../shared/i18n');
 
 function sanitizeFileName(rawName) {
   const base = path.basename(String(rawName || 'file')).trim();
@@ -39,6 +40,11 @@ class FileTransferService {
       }));
     this.onProgress = onProgress || (() => {});
     this.onReceivedFile = onReceivedFile || (() => {});
+  }
+
+  _t(key) {
+    const loc = resolveLocale(this.configStore && this.configStore.data ? this.configStore.data.language : 'system');
+    return translate(loc, key);
   }
 
   _buildAuthHeaders(targetPeerId) {
@@ -107,7 +113,7 @@ class FileTransferService {
     const auth = this._verifyHttpAuth(req);
     if (!auth.ok) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: '未完成连接码配对验证' }));
+      res.end(JSON.stringify({ ok: false, errorCode: 'ERR_AUTH_REQUIRED', error: this._t('ERR_AUTH_REQUIRED') }));
       return;
     }
 
@@ -119,7 +125,7 @@ class FileTransferService {
       const scoped = this._resolveScopedPath(rootKey, sub);
       if (!scoped) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: '目录不存在或无权访问' }));
+        res.end(JSON.stringify({ ok: false, errorCode: 'ERR_DIR_NOT_FOUND', error: this._t('ERR_DIR_NOT_FOUND') }));
         return;
       }
 
@@ -165,7 +171,7 @@ class FileTransferService {
       const scoped = this._resolveScopedPath(rootKey, rel);
       if (!scoped) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: '文件不存在' }));
+        res.end(JSON.stringify({ ok: false, errorCode: 'ERR_FILE_NOT_FOUND', error: this._t('ERR_FILE_NOT_FOUND') }));
         return;
       }
 
@@ -173,7 +179,7 @@ class FileTransferService {
         const st = fs.statSync(scoped.realTarget);
         if (!st.isFile()) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: '目标不是普通文件' }));
+          res.end(JSON.stringify({ ok: false, errorCode: 'ERR_FILE_NOT_FOUND', error: this._t('ERR_FILE_NOT_FOUND') }));
           return;
         }
         res.writeHead(200, {
@@ -285,7 +291,7 @@ class FileTransferService {
   _getPeerEndpoint(targetPeerId) {
     const peer = this.lanHub.peers.get(targetPeerId);
     if (!peer || !peer.ip || !peer.wsPort) {
-      throw new Error('目标设备当前不在线');
+      throw new Error(this._t('ERR_PEER_OFFLINE'));
     }
     return { ip: peer.ip, port: peer.wsPort };
   }
@@ -302,7 +308,7 @@ class FileTransferService {
       } catch (_) {}
     }
     if (validFiles.length === 0) {
-      return { ok: false, error: '请选择有效的文件（文件夹请先压缩后发送）' };
+      return { ok: false, errorCode: 'ERR_SELECT_VALID_FILE', error: this._t('ERR_SELECT_VALID_FILE') };
     }
 
     const endpoint = this._getPeerEndpoint(targetPeerId);
@@ -361,12 +367,12 @@ class FileTransferService {
                   fileName: item.fileName,
                   percent: 0,
                   status: 'error',
-                  error: parsed.error || '发送失败'
+                  error: parsed.error || 'HTTP ' + res.statusCode
                 });
-                resolve({ ok: false, error: parsed.error || `HTTP ${res.statusCode}` });
+                resolve({ ok: false, errorCode: parsed.errorCode, error: parsed.error || `HTTP ${res.statusCode}` });
               }
             } catch (_) {
-              resolve({ ok: false, error: '传输响应异常' });
+              resolve({ ok: false, errorCode: 'ERR_CONNECT_FAILED', error: this._t('ERR_CONNECT_FAILED') });
             }
           });
         }
@@ -446,7 +452,7 @@ class FileTransferService {
             try {
               resolve(JSON.parse(body));
             } catch (_) {
-              resolve({ ok: false, error: '解析远端目录失败' });
+              resolve({ ok: false, errorCode: 'ERR_DIR_NOT_FOUND', error: this._t('ERR_DIR_NOT_FOUND') });
             }
           });
         }
@@ -454,7 +460,7 @@ class FileTransferService {
       req.on('error', (err) => resolve({ ok: false, error: err.message }));
       req.on('timeout', () => {
         req.destroy();
-        resolve({ ok: false, error: '读取远端目录超时' });
+        resolve({ ok: false, errorCode: 'ERR_JOIN_TIMEOUT', error: this._t('ERR_JOIN_TIMEOUT') });
       });
       req.end();
     });

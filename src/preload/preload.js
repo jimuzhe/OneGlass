@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('lanHubAPI', {
   platform: process.platform,
   getBootstrap: () => ipcRenderer.invoke('hub:get-bootstrap'),
   updateSettings: (patch) => ipcRenderer.invoke('hub:update-settings', patch),
+  openExternal: (url) => ipcRenderer.invoke('hub:open-external', { url }),
   regeneratePin: () => ipcRenderer.invoke('hub:regenerate-pin'),
   removeTrustedPeer: (peerId) => ipcRenderer.invoke('hub:remove-trusted-peer', peerId),
   addManualIp: (ip, port) => ipcRenderer.invoke('hub:add-manual-ip', { ip, port }),
@@ -103,5 +104,6 @@ contextBridge.exposeInMainWorld('lanHubAPI', {
   notifyStageReady: () => ipcRenderer.send('stage:notify-ready'),
   onStageOwnerChanged: (fn) => subscribe('stage:owner-changed', fn),
   onStageStackUpdated: (fn) => subscribe('stage:stack-updated', fn),
-  onStagePeerDisconnected: (fn) => subscribe('stage:peer-disconnected', fn)
+  onStagePeerDisconnected: (fn) => subscribe('stage:peer-disconnected', fn),
+  onStageLocaleChanged: (fn) => subscribe('stage:locale-changed', fn)
 });
