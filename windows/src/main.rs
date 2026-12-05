@@ -252,52 +252,122 @@ impl OneGlassNativeApp {
                     .frame(egui::Frame::none().fill(egui::Color32::BLACK))
                     .show(ctx, |ui| {
                         let avail = ui.max_rect();
-                        if let Some(ref tex) = stage_tex {
+                        let draw_rect = if let Some(ref tex) = stage_tex {
                             let tsize = tex.size_vec2();
                             let scale = (avail.width() / tsize.x.max(1.0))
                                 .min(avail.height() / tsize.y.max(1.0));
                             let draw_sz = tsize * scale;
-                            let draw_rect =
-                                egui::Rect::from_center_size(avail.center(), draw_sz);
+                            let dr = egui::Rect::from_center_size(avail.center(), draw_sz);
                             ui.painter().image(
                                 tex.id(),
-                                draw_rect,
+                                dr,
                                 egui::Rect::from_min_max(
                                     egui::pos2(0.0, 0.0),
                                     egui::pos2(1.0, 1.0),
                                 ),
                                 egui::Color32::WHITE,
                             );
+                            dr
+                        } else {
+                            avail
+                        };
+
+                        let owner_opt = hub.stage_owner_peer.read().unwrap().clone();
+                        let in_exit_zone = ctx
+                            .input(|i| i.pointer.hover_pos())
+                            .map(|p| p.x >= avail.right() - 220.0 && p.y <= avail.top() + 72.0)
+                            .unwrap_or(false);
+
+                        if !in_exit_zone {
+                            ctx.set_cursor_icon(egui::CursorIcon::None);
+                        }
+
+                        // Forward Windows physical mouse/keyboard to extending Mac only when moved/pressed
+                        if let Some(ref owner_id) = owner_opt {
+                            let peer_opt = hub.peers.read().unwrap().get(owner_id).cloned();
+                            ctx.input(|inp| {
+                                if let Some(pos) = inp.pointer.hover_pos() {
+                                    let nx = ((pos.x - draw_rect.left()) / draw_rect.width().max(1.0))
+                                        .clamp(0.0, 1.0) as f64;
+                                    let ny = ((pos.y - draw_rect.top()) / draw_rect.height().max(1.0))
+                                        .clamp(0.0, 1.0) as f64;
+
+                                    if inp.pointer.delta() != egui::Vec2::ZERO {
+                                        if let Some(ref p) = peer_opt {
+                                            if let Ok(dest) = format!("{}:{}", p.ip, p.media_port).parse() {
+                                                if let Some(ref udp) = *hub.media_udp.read().unwrap() {
+                                                    udp.send_pointer_move(stage_hash, true, nx, ny, dest);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if !in_exit_zone {
+                                        for (eb, cb) in [
+                                            (egui::PointerButton::Primary, 0),
+                                            (egui::PointerButton::Middle, 1),
+                                            (egui::PointerButton::Secondary, 2),
+                                        ] {
+                                            if inp.pointer.button_pressed(eb) {
+                                                hub.send_to_peer(
+                                                    owner_id,
+                                                    &json!({"type":"input_event","target":"virtual","kind":"mousedown","button":cb,"nx":nx,"ny":ny}),
+                                                );
+                                            }
+                                            if inp.pointer.button_released(eb) {
+                                                hub.send_to_peer(
+                                                    owner_id,
+                                                    &json!({"type":"input_event","target":"virtual","kind":"mouseup","button":cb,"nx":nx,"ny":ny}),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+
+                                let scroll = inp.smooth_scroll_delta;
+                                if scroll.x.abs() > 0.5 || scroll.y.abs() > 0.5 {
+                                    hub.send_to_peer(
+                                        owner_id,
+                                        &json!({"type":"input_event","target":"virtual","kind":"wheel","dx":-(scroll.x as i32),"dy":-(scroll.y as i32)}),
+                                    );
+                                }
+
+                                for ev in &inp.events {
+                                    if let egui::Event::Key { key, pressed, repeat: false, .. } = ev {
+                                        if let Some(code) = map_egui_key_to_dom_code(*key) {
+                                            hub.send_to_peer(
+                                                owner_id,
+                                                &json!({"type":"input_event","target":"virtual","kind":if *pressed {"keydown"} else {"keyup"},"code":code,"swapCtrlCmd":true}),
+                                            );
+                                        }
+                                    }
+                                }
+                            });
                         }
 
                         // Top-right subtle hover disconnect pill
-                        if let Some(ptr) = ctx.input(|i| i.pointer.hover_pos()) {
-                            if ptr.x >= avail.right() - 220.0 && ptr.y <= avail.top() + 72.0 {
-                                egui::Area::new(egui::Id::new("stage_disconnect_area"))
-                                    .fixed_pos(egui::pos2(avail.right() - 176.0, avail.top() + 18.0))
-                                    .show(ctx, |ui| {
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    egui::RichText::new(tr(
-                                                        loc,
-                                                        "stageDisconnect",
-                                                    ))
+                        if in_exit_zone {
+                            egui::Area::new(egui::Id::new("stage_disconnect_area"))
+                                .fixed_pos(egui::pos2(avail.right() - 176.0, avail.top() + 18.0))
+                                .show(ctx, |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new(tr(loc, "stageDisconnect"))
                                                     .color(egui::Color32::WHITE)
                                                     .size(13.0),
-                                                )
-                                                .fill(egui::Color32::from_rgba_unmultiplied(
-                                                    28, 28, 32, 220,
-                                                ))
-                                                .rounding(16.0),
                                             )
-                                            .on_hover_text(tr(loc, "stageDisconnectTip"))
-                                            .clicked()
-                                        {
-                                            hub.pop_host_top(None);
-                                        }
-                                    });
-                            }
+                                            .fill(egui::Color32::from_rgba_unmultiplied(
+                                                28, 28, 32, 220,
+                                            ))
+                                            .rounding(16.0),
+                                        )
+                                        .on_hover_text(tr(loc, "stageDisconnectTip"))
+                                        .clicked()
+                                    {
+                                        hub.pop_host_top(None);
+                                    }
+                                });
                         }
                     });
             },

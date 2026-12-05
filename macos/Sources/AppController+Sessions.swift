@@ -174,7 +174,7 @@ extension AppController {
         }
 
         do {
-            try await outboundCapture.start(displayID: targetDisplayID, width: capW, height: capH, fps: fps)
+            try await outboundCapture.start(displayID: targetDisplayID, width: capW, height: capH, fps: fps, showsCursor: true)
             syncSystemAudioTap()
         } catch {
             showToast(t("screenPermRequiredToast"))
