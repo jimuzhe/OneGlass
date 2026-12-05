@@ -173,69 +173,117 @@ final class AnnexBSampleLayerRenderer {
 
 final class PcmStreamPlayer {
     private let engine = AVAudioEngine()
-    private let playerNode = AVAudioPlayerNode()
-    private var audioFormat: AVAudioFormat?
-    private var queuedBuffers = 0
+    private var sourceNode: AVAudioSourceNode?
     private let lock = NSLock()
-    var muted: Bool = false
+    private var ringL: [Float] = Array(repeating: 0, count: 16384)
+    private var ringR: [Float] = Array(repeating: 0, count: 16384)
+    private var readPos: Int = 0
+    private var writePos: Int = 0
+    private var count: Int = 0
+    private var cushioned: Bool = false
+
+    var muted: Bool = true {
+        didSet {
+            if muted {
+                lock.lock()
+                readPos = 0
+                writePos = 0
+                count = 0
+                cushioned = false
+                lock.unlock()
+            }
+        }
+    }
 
     init() {
-        if let fmt = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2) {
-            self.audioFormat = fmt
-            engine.attach(playerNode)
-            engine.connect(playerNode, to: engine.mainMixerNode, format: fmt)
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2) else { return }
+        let node = AVAudioSourceNode(format: fmt) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
+            let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            let n = Int(frameCount)
+            guard let self = self, !self.muted, abl.count >= 2,
+                  let outL = abl[0].mData?.assumingMemoryBound(to: Float.self),
+                  let outR = abl[1].mData?.assumingMemoryBound(to: Float.self) else {
+                for buf in abl {
+                    if let p = buf.mData { memset(p, 0, Int(buf.mDataByteSize)) }
+                }
+                return noErr
+            }
+
+            self.lock.lock()
+            if !self.cushioned {
+                if self.count >= 1440 {
+                    self.cushioned = true
+                } else {
+                    self.lock.unlock()
+                    memset(outL, 0, n * MemoryLayout<Float>.size)
+                    memset(outR, 0, n * MemoryLayout<Float>.size)
+                    return noErr
+                }
+            }
+
+            let avail = min(n, self.count)
+            let cap = self.ringL.count
+            for i in 0..<avail {
+                let idx = (self.readPos + i) % cap
+                outL[i] = self.ringL[idx]
+                outR[i] = self.ringR[idx]
+            }
+            self.readPos = (self.readPos + avail) % cap
+            self.count -= avail
+            if self.count == 0 {
+                self.cushioned = false
+            }
+            self.lock.unlock()
+
+            if avail < n {
+                for i in avail..<n {
+                    outL[i] = 0
+                    outR[i] = 0
+                }
+            }
+            return noErr
         }
+        self.sourceNode = node
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: fmt)
     }
 
     func enqueueStereoInt16(_ payload: Data, frames: Int, sampleRate: Int) {
         if muted || frames <= 0 || payload.count < frames * 4 { return }
-        guard let fmt = audioFormat else { return }
-
-        lock.lock()
-        let backlog = queuedBuffers
-        lock.unlock()
-        if backlog > 8 { return }
-
         if !engine.isRunning {
             try? engine.start()
         }
-        if !playerNode.isPlaying {
-            playerNode.play()
-        }
 
-        guard let pcmBuf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(frames)),
-              let chData = pcmBuf.floatChannelData else { return }
-        pcmBuf.frameLength = AVAudioFrameCount(frames)
-
-        let left = chData[0]
-        let right = chData[1]
         payload.withUnsafeBytes { raw in
             guard let samples = raw.baseAddress?.assumingMemoryBound(to: Int16.self) else { return }
-            for i in 0..<frames {
-                left[i] = Float(Int16(littleEndian: samples[i * 2])) / 32768.0
-                right[i] = Float(Int16(littleEndian: samples[i * 2 + 1])) / 32768.0
+            lock.lock()
+            let cap = ringL.count
+            if count + frames > 9600 {
+                let dropN = max(0, (count + frames) - 3200)
+                readPos = (readPos + dropN) % cap
+                count = max(0, count - dropN)
             }
-        }
-
-        lock.lock()
-        queuedBuffers += 1
-        lock.unlock()
-
-        playerNode.scheduleBuffer(pcmBuf) { [weak self] in
-            guard let self = self else { return }
-            self.lock.lock()
-            self.queuedBuffers = max(0, self.queuedBuffers - 1)
-            self.lock.unlock()
+            for i in 0..<frames {
+                let l = max(-1.0, min(1.0, Float(Int16(littleEndian: samples[i * 2])) / 32768.0))
+                let r = max(-1.0, min(1.0, Float(Int16(littleEndian: samples[i * 2 + 1])) / 32768.0))
+                ringL[writePos] = l
+                ringR[writePos] = r
+                writePos = (writePos + 1) % cap
+                if count < cap { count += 1 }
+            }
+            lock.unlock()
         }
     }
 
     func stop() {
-        playerNode.stop()
         if engine.isRunning {
             engine.stop()
         }
         lock.lock()
-        queuedBuffers = 0
+        readPos = 0
+        writePos = 0
+        count = 0
+        cushioned = false
         lock.unlock()
     }
 }

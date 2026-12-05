@@ -584,6 +584,12 @@ struct RemoteWorkspaceView: View {
                 Button(action: {
                     app.remoteAudioMuted.toggle()
                     app.audioPlayer.muted = app.remoteAudioMuted
+                    if let p = peer {
+                        app.controlServer.sendToPeer(p.deviceId, message: [
+                            "type": "remote_audio",
+                            "enabled": !app.remoteAudioMuted
+                        ])
+                    }
                 }) {
                     Image(systemName: app.remoteAudioMuted ? "speaker.slash" : "speaker.wave.2")
                         .frame(width: 28, height: 28)

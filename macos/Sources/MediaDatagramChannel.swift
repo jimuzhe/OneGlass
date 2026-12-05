@@ -191,6 +191,24 @@ final class MediaDatagramChannel {
         }
     }
 
+    func sendPunch(toIP: String, toPort: UInt16) {
+        guard sockFD >= 0 else { return }
+        var dest = makeSockAddr(ip: toIP, port: toPort)
+        var pkt = [UInt8](repeating: 0, count: 16)
+        pkt[0] = 0x4F
+        pkt[1] = 0x47
+        pkt[2] = 0x00
+        for _ in 0..<2 {
+            _ = pkt.withUnsafeBytes { pktRaw in
+                withUnsafePointer(to: &dest) { dPtr in
+                    dPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        sendto(sockFD, pktRaw.baseAddress, 16, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+            }
+        }
+    }
+
     private func receiveLoop(fd: Int32) {
         var buf = [UInt8](repeating: 0, count: 2048)
         while running {

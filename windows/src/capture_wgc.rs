@@ -309,11 +309,14 @@ where
         let mut staging: Option<ID3D11Texture2D> = None;
         let mut staging_w: u32 = 0;
         let mut staging_h: u32 = 0;
+        let mut has_copied = false;
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
 
         let interval = Duration::from_micros((1_000_000 / fps.max(1)) as u64);
         let mut next_tick = Instant::now();
 
         while running.load(Ordering::Relaxed) {
+            let mut emitted_this_tick = false;
             if let Ok(frame) = pool.TryGetNextFrame() {
                 if let Ok(surface) = frame.Surface() {
                     if let Ok(access) = surface.cast::<IDirect3DDxgiInterfaceAccess>() {
@@ -349,6 +352,7 @@ where
 
                                 if let Some(ref st_tex) = staging {
                                     d3d_ctx.CopyResource(st_tex, &src_tex);
+                                    has_copied = true;
                                     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
                                     if d3d_ctx.Map(st_tex, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).is_ok() {
                                         let stride = mapped.RowPitch as usize;
@@ -360,6 +364,8 @@ where
                                         let cursor = inspect_cursor_shape();
                                         on_frame(slice, stride, w, h, cursor);
                                         d3d_ctx.Unmap(st_tex, 0);
+                                        emitted_this_tick = true;
+                                        last_emit = Instant::now();
                                     }
                                 }
                             }
@@ -367,6 +373,29 @@ where
                     }
                 }
                 let _ = frame.Close();
+            }
+
+            // Static-desktop keepalive: re-emit cached staging texture every 180ms when DWM is idle
+            if !emitted_this_tick && has_copied && last_emit.elapsed() >= Duration::from_millis(180) {
+                if let Some(ref st_tex) = staging {
+                    let w = staging_w & !1;
+                    let h = staging_h & !1;
+                    if w >= 64 && h >= 64 {
+                        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                        if d3d_ctx.Map(st_tex, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).is_ok() {
+                            let stride = mapped.RowPitch as usize;
+                            let total_bytes = stride * (h as usize);
+                            let slice = std::slice::from_raw_parts(
+                                mapped.pData as *const u8,
+                                total_bytes,
+                            );
+                            let cursor = inspect_cursor_shape();
+                            on_frame(slice, stride, w, h, cursor);
+                            d3d_ctx.Unmap(st_tex, 0);
+                            last_emit = Instant::now();
+                        }
+                    }
+                }
             }
 
             next_tick += interval;

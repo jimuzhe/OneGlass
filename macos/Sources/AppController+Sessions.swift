@@ -77,6 +77,7 @@ extension AppController {
         let sid = "extend:\(configStore.data.deviceId):\(Int64(Date().timeIntervalSince1970 * 1000))"
         outboundExtendSessionHash = fnv1aHash32(sid)
         outboundExtendDest = (ip: host.ip, port: host.mediaPort)
+        mediaUDP.sendPunch(toIP: host.ip, toPort: host.mediaPort)
 
         conn.sendJSON([
             "type": "extend_join",
@@ -136,8 +137,11 @@ extension AppController {
             OGDestroyVirtualDisplay()
             targetDisplayID = CGMainDisplayID()
             let b = CGDisplayBounds(targetDisplayID)
-            capW = Int(b.width) * 2
-            capH = Int(b.height) * 2
+            let rawW = Double(b.width) * 2.0
+            let rawH = Double(b.height) * 2.0
+            let scale = min(1.0, min(2560.0 / max(1.0, rawW), 1440.0 / max(1.0, rawH)))
+            capW = Int(rawW * scale) & ~1
+            capH = Int(rawH * scale) & ~1
         } else {
             var virtID: UInt32 = 0
             var virtBounds = CGRect.zero
@@ -159,12 +163,14 @@ extension AppController {
             targetDisplayID = virtID
         }
 
+        // Respect H.264 Level 5.1 macroblock rate limit so Windows CMSH264DecoderMFT decodes 2K flawlessly
+        let safeFps = (capW * capH > 1920 * 1088) ? min(60, fps) : fps
         activeExtendMode = mode
-        extendLiveFps = fps
+        extendLiveFps = safeFps
         extendStatus = "active"
 
         let sHash = outboundExtendSessionHash
-        outboundEncoder.configure(width: capW, height: capH, fps: fps, bitrateMbps: br)
+        outboundEncoder.configure(width: capW, height: capH, fps: safeFps, bitrateMbps: br)
         outboundEncoder.onEncodedAnnexB = { [weak self] annexB, isKey in
             guard let self = self, let dst = self.outboundExtendDest else { return }
             self.mediaUDP.sendVideoAnnexB(sessionHash: sHash, annexB: annexB, isKeyframe: isKey, toIP: dst.ip, toPort: dst.port)
@@ -174,7 +180,7 @@ extension AppController {
         }
 
         do {
-            try await outboundCapture.start(displayID: targetDisplayID, width: capW, height: capH, fps: fps, showsCursor: true)
+            try await outboundCapture.start(displayID: targetDisplayID, width: capW, height: capH, fps: safeFps, showsCursor: true)
             syncSystemAudioTap()
         } catch {
             showToast(t("screenPermRequiredToast"))
@@ -259,8 +265,10 @@ extension AppController {
         let pro = licenseState.isProActive
         let fps = (!pro && rem.fps > 60) ? 60 : rem.fps
         let br = (!pro && rem.bitrateMbps > 60) ? 60 : rem.bitrateMbps
-        remoteAudioMuted = !rem.streamTargetAudio
-        audioPlayer.muted = remoteAudioMuted
+        // Always start Remote Control muted by default to prevent surprise desk audio feedback
+        remoteAudioMuted = true
+        audioPlayer.muted = true
+        mediaUDP.sendPunch(toIP: peer.ip, toPort: peer.mediaPort)
 
         conn.sendJSON([
             "type": "remote_start",
@@ -269,7 +277,7 @@ extension AppController {
             "mediaPort": Int(mediaUDP.boundPort),
             "fps": fps,
             "bitrateMbps": br,
-            "streamAudio": rem.streamTargetAudio,
+            "streamAudio": false,
             "muteTargetSpeakers": rem.muteTargetSpeakers,
             "deviceId": configStore.data.deviceId,
             "deviceName": configStore.data.deviceName
@@ -506,6 +514,11 @@ extension AppController {
         case "remote_stop":
             Task { await stopInboundRemoteSender() }
 
+        case "remote_audio":
+            let en = (msg["enabled"] as? Bool) ?? false
+            inboundAudioActive = en
+            syncSystemAudioTap()
+
         case "stream_reconfig":
             let fps = (msg["fps"] as? Int) ?? 60
             let br = (msg["bitrateMbps"] as? Int) ?? 35
@@ -584,17 +597,22 @@ extension AppController {
         await stopInboundRemoteSender()
         let chosen = monitors.first(where: { $0.id == monitorId }) ?? monitors.first
         let dispID = UInt32(chosen?.id ?? "0") ?? CGMainDisplayID()
-        let w = chosen?.physW ?? 2560
-        let h = chosen?.physH ?? 1440
+        let rawW = Double(chosen?.physW ?? 2560)
+        let rawH = Double(chosen?.physH ?? 1440)
+        let scale = min(1.0, min(1920.0 / max(1.0, rawW), 1200.0 / max(1.0, rawH)))
+        let w = max(640, Int(rawW * scale) & ~1)
+        let h = max(360, Int(rawH * scale) & ~1)
+        let safeFps = min(60, max(15, fps))
 
         inboundRemoteSessionId = sessionId
         inboundRemoteSessionHash = fnv1aHash32(sessionId)
         inboundRemoteDest = (ip: remoteIP, port: mediaPort)
         inboundRemoteMonitorId = dispID
         inboundAudioActive = streamAudio
+        mediaUDP.sendPunch(toIP: remoteIP, toPort: mediaPort)
 
         let sHash = inboundRemoteSessionHash
-        inboundRemoteEncoder.configure(width: w, height: h, fps: fps, bitrateMbps: bitrateMbps)
+        inboundRemoteEncoder.configure(width: w, height: h, fps: safeFps, bitrateMbps: bitrateMbps)
         inboundRemoteEncoder.onEncodedAnnexB = { [weak self] annexB, isKey in
             guard let self = self, let dst = self.inboundRemoteDest else { return }
             self.mediaUDP.sendVideoAnnexB(sessionHash: sHash, annexB: annexB, isKeyframe: isKey, toIP: dst.ip, toPort: dst.port)
@@ -602,7 +620,7 @@ extension AppController {
         inboundRemoteCapture.onFrame = { [weak self] pix, pts in
             self?.inboundRemoteEncoder.encode(pixelBuffer: pix, pts: pts)
         }
-        try? await inboundRemoteCapture.start(displayID: dispID, width: w, height: h, fps: fps)
+        try? await inboundRemoteCapture.start(displayID: dispID, width: w, height: h, fps: safeFps)
         syncSystemAudioTap()
     }
 

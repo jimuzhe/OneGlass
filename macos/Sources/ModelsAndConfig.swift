@@ -68,14 +68,14 @@ struct ExtendOptionsConfig: Codable {
     var fps: Int = 120
     var bitrateMbps: Int = 35
     var swapCtrlCmd: Bool = true
-    var playAudioOnDisplay: Bool = true
+    var playAudioOnDisplay: Bool = false
 }
 
 struct RemoteOptionsConfig: Codable {
-    var fps: Int = 120
+    var fps: Int = 60
     var bitrateMbps: Int = 35
     var swapCmdCtrl: Bool = true
-    var streamTargetAudio: Bool = true
+    var streamTargetAudio: Bool = false
     var muteTargetSpeakers: Bool = true
 }
 

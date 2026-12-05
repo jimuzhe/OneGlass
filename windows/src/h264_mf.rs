@@ -1,14 +1,14 @@
 #[cfg(windows)]
 use windows::{
-    core::GUID,
+    core::{Interface, GUID, VARIANT},
     Win32::Media::MediaFoundation::{
-        IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MFCreateMediaType,
+        ICodecAPI, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MFCreateMediaType,
         MFCreateMemoryBuffer, MFCreateSample, MFStartup, MFT_MESSAGE_COMMAND_FLUSH,
         MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
         MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES,
         MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
         MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-        MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+        MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
     },
     Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
 };
@@ -35,6 +35,8 @@ const CODECAPI_LOW_LATENCY: GUID = GUID::from_u128(0x9c27891a_ed7a_40e1_88e8_b22
 #[cfg(windows)]
 const CODECAPI_GOP_SIZE: GUID = GUID::from_u128(0x73c64b0d_c18a_4c7d_9587_329a6c37b7f0);
 #[cfg(windows)]
+const CODECAPI_BPICTURE_COUNT: GUID = GUID::from_u128(0x30f641fa_d0a0_45dc_8790_d1796787002b);
+#[cfg(windows)]
 const CODECAPI_FORCE_IDR: GUID = GUID::from_u128(0x398c1b98_8353_475a_9ef2_8f265d263ee4);
 
 pub struct DecodedRgbaFrame {
@@ -43,13 +45,28 @@ pub struct DecodedRgbaFrame {
     pub rgba: Vec<u8>,
 }
 
+/// Clamp capture dimensions proportionally within 1920x1080 (max supported by inbox CMSH264EncoderMFT)
+pub fn fit_encoder_dims(src_w: u32, src_h: u32) -> (u32, u32) {
+    let w = src_w.max(64);
+    let h = src_h.max(64);
+    if w <= 1920 && h <= 1080 {
+        return ((w & !1).max(64), (h & !1).max(64));
+    }
+    let scale = (1920.0 / (w as f64)).min(1080.0 / (h as f64));
+    let out_w = (((w as f64) * scale).round() as u32 & !1).clamp(64, 1920);
+    let out_h = (((h as f64) * scale).round() as u32 & !1).clamp(64, 1080);
+    (out_w, out_h)
+}
+
 pub struct MfH264Encoder {
-    width: u32,
-    height: u32,
+    enc_w: u32,
+    enc_h: u32,
     fps: u32,
     bitrate_bps: u32,
     pts_100ns: i64,
+    frame_count: u64,
     nv12_buf: Vec<u8>,
+    sps_pps_header: Vec<u8>,
     #[cfg(windows)]
     mft: Option<IMFTransform>,
 }
@@ -57,34 +74,40 @@ pub struct MfH264Encoder {
 unsafe impl Send for MfH264Encoder {}
 
 impl MfH264Encoder {
-    pub fn new(width: u32, height: u32, fps: u32, bitrate_mbps: u32) -> Result<Self, String> {
-        let w = (width & !1).max(64);
-        let h = (height & !1).max(64);
-        let br = bitrate_mbps.clamp(5, 150) * 1_000_000;
+    pub fn new(src_w: u32, src_h: u32, fps: u32, bitrate_mbps: u32) -> Result<Self, String> {
+        let (target_w, target_h) = fit_encoder_dims(src_w, src_h);
+        let safe_fps = fps.clamp(15, 60);
+        let safe_br = (bitrate_mbps.clamp(4, 20)) * 1_000_000;
 
         #[cfg(windows)]
-        let mft = unsafe { create_encoder_mft(w, h, fps.clamp(15, 120), br)? };
+        let (mft, actual_w, actual_h, actual_fps, sps_pps) =
+            unsafe { create_encoder_mft_with_fallbacks(target_w, target_h, safe_fps, safe_br)? };
+
+        #[cfg(not(windows))]
+        let (actual_w, actual_h, actual_fps, sps_pps) = (target_w, target_h, safe_fps, Vec::new());
 
         Ok(Self {
-            width: w,
-            height: h,
-            fps: fps.clamp(15, 120),
-            bitrate_bps: br,
+            enc_w: actual_w,
+            enc_h: actual_h,
+            fps: actual_fps,
+            bitrate_bps: safe_br,
             pts_100ns: 0,
-            nv12_buf: vec![0u8; (w as usize) * (h as usize) * 3 / 2],
+            frame_count: 0,
+            nv12_buf: vec![0u8; (actual_w as usize) * (actual_h as usize) * 3 / 2],
+            sps_pps_header: sps_pps,
             #[cfg(windows)]
             mft: Some(mft),
         })
-    }
-
-    pub fn dimensions(&self) -> (u32, u32) {
-        (self.width, self.height)
     }
 
     pub fn force_keyframe(&mut self) {
         #[cfg(windows)]
         if let Some(ref mft) = self.mft {
             unsafe {
+                if let Ok(codec) = mft.cast::<ICodecAPI>() {
+                    let v1 = VARIANT::from(1u32);
+                    let _ = codec.SetValue(&CODECAPI_FORCE_IDR, &v1);
+                }
                 if let Ok(attrs) = mft.GetAttributes() {
                     let _ = attrs.SetUINT32(&CODECAPI_FORCE_IDR, 1);
                 }
@@ -99,29 +122,38 @@ impl MfH264Encoder {
         src_w: u32,
         src_h: u32,
     ) -> Option<(Vec<u8>, bool)> {
-        let w = (src_w & !1).max(64);
-        let h = (src_h & !1).max(64);
-        if w != self.width || h != self.height {
+        let (want_w, want_h) = fit_encoder_dims(src_w, src_h);
+        if want_w != self.enc_w || want_h != self.enc_h {
             #[cfg(windows)]
             unsafe {
-                if let Ok(new_mft) = create_encoder_mft(w, h, self.fps, self.bitrate_bps) {
+                if let Ok((new_mft, aw, ah, afps, seq_hdr)) =
+                    create_encoder_mft_with_fallbacks(want_w, want_h, self.fps, self.bitrate_bps)
+                {
                     self.mft = Some(new_mft);
-                    self.width = w;
-                    self.height = h;
-                    self.nv12_buf.resize((w as usize) * (h as usize) * 3 / 2, 0);
-                } else {
-                    return None;
+                    self.enc_w = aw;
+                    self.enc_h = ah;
+                    self.fps = afps;
+                    self.sps_pps_header = seq_hdr;
+                    self.nv12_buf.resize((aw as usize) * (ah as usize) * 3 / 2, 0);
                 }
-            }
-            #[cfg(not(windows))]
-            {
-                self.width = w;
-                self.height = h;
-                self.nv12_buf.resize((w as usize) * (h as usize) * 3 / 2, 0);
             }
         }
 
-        bgra_to_nv12(bgra, src_stride, self.width as usize, self.height as usize, &mut self.nv12_buf);
+        // Force periodic IDR during initial 90 frames (frames 0, 15, 45) so receiver locks on immediately
+        if self.frame_count == 0 || self.frame_count == 15 || self.frame_count == 45 {
+            self.force_keyframe();
+        }
+        self.frame_count += 1;
+
+        bgra_to_nv12_scaled(
+            bgra,
+            src_stride,
+            src_w as usize,
+            src_h as usize,
+            self.enc_w as usize,
+            self.enc_h as usize,
+            &mut self.nv12_buf,
+        );
 
         #[cfg(windows)]
         {
@@ -134,22 +166,33 @@ impl MfH264Encoder {
                 if mft.ProcessInput(0, &sample, 0).is_err() {
                     return None;
                 }
-                let mut annex_b = Vec::new();
-                drain_mft_outputs(mft, (self.width * self.height) as usize, &mut |bytes| {
-                    annex_b.extend_from_slice(bytes);
+                let mut raw_out = Vec::new();
+                drain_mft_outputs(mft, (self.enc_w * self.enc_h) as usize, &mut |bytes| {
+                    raw_out.extend_from_slice(bytes);
                 });
-                if annex_b.is_empty() {
-                    None
+                if raw_out.is_empty() {
+                    return None;
+                }
+
+                let (has_sps, has_idr) = scan_nal_flags(&raw_out);
+                if has_sps && self.sps_pps_header.is_empty() {
+                    self.sps_pps_header = extract_sps_pps_nals(&raw_out);
+                }
+
+                let is_key = has_idr || has_sps;
+                if is_key && !has_sps && !self.sps_pps_header.is_empty() {
+                    let mut full = Vec::with_capacity(self.sps_pps_header.len() + raw_out.len());
+                    full.extend_from_slice(&self.sps_pps_header);
+                    full.extend_from_slice(&raw_out);
+                    Some((full, true))
                 } else {
-                    let is_key = contains_idr_or_sps(&annex_b);
-                    Some((annex_b, is_key))
+                    Some((raw_out, is_key))
                 }
             }
         }
         #[cfg(not(windows))]
         {
-            let _ = self.pts_100ns;
-            let _ = self.bitrate_bps;
+            let _ = (self.pts_100ns, self.bitrate_bps);
             None
         }
     }
@@ -196,7 +239,13 @@ impl MfH264Decoder {
         #[cfg(windows)]
         unsafe {
             let mft = self.mft.as_ref()?.clone();
-            let sample = create_mf_sample_from_bytes(annex_b, 0, 166_666).ok()?;
+            // Append H.264 Access Unit Delimiter (`00 00 00 01 09 F0`) so CMSH264DecoderMFT
+            // flushes the current frame immediately on ProcessOutput with 0-frame delay!
+            let mut au_buf = Vec::with_capacity(annex_b.len() + 6);
+            au_buf.extend_from_slice(annex_b);
+            au_buf.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x09, 0xF0]);
+
+            let sample = create_mf_sample_from_bytes(&au_buf, 0, 166_666).ok()?;
             if mft.ProcessInput(0, &sample, 0).is_err() {
                 return None;
             }
@@ -214,7 +263,9 @@ impl MfH264Decoder {
                 let alloc_sample = if provides_samples {
                     None
                 } else {
-                    let sz = (info.cbSize as usize).max(self.stride * self.height * 2).max(3_110_400);
+                    let sz = (info.cbSize as usize)
+                        .max(self.stride * self.height * 2)
+                        .max(6_220_800);
                     create_empty_mf_sample(sz).ok()
                 };
 
@@ -316,24 +367,82 @@ impl MfH264Decoder {
 }
 
 #[cfg(windows)]
-unsafe fn create_encoder_mft(w: u32, h: u32, fps: u32, bitrate_bps: u32) -> Result<IMFTransform, String> {
+unsafe fn apply_low_latency_codec_props(mft: &IMFTransform, fps: u32, is_encoder: bool) {
+    if let Ok(codec) = mft.cast::<ICodecAPI>() {
+        let vt_true = VARIANT::from(true);
+        if codec.SetValue(&CODECAPI_LOW_LATENCY, &vt_true).is_err() {
+            let vt_one = VARIANT::from(1u32);
+            let _ = codec.SetValue(&CODECAPI_LOW_LATENCY, &vt_one);
+        }
+        if is_encoder {
+            let vt_zero = VARIANT::from(0u32);
+            let _ = codec.SetValue(&CODECAPI_BPICTURE_COUNT, &vt_zero);
+            let vt_gop = VARIANT::from(fps * 2);
+            let _ = codec.SetValue(&CODECAPI_GOP_SIZE, &vt_gop);
+        }
+    }
+    if let Ok(attrs) = mft.GetAttributes() {
+        let _ = attrs.SetUINT32(&CODECAPI_LOW_LATENCY, 1);
+        if is_encoder {
+            let _ = attrs.SetUINT32(&CODECAPI_GOP_SIZE, fps * 2);
+        }
+    }
+}
+
+#[cfg(windows)]
+unsafe fn create_encoder_mft_with_fallbacks(
+    w: u32,
+    h: u32,
+    fps: u32,
+    bitrate_bps: u32,
+) -> Result<(IMFTransform, u32, u32, u32, Vec<u8>), String> {
+    let candidates = [
+        (w, h, fps, bitrate_bps),
+        (w, h, 30, bitrate_bps.min(12_000_000)),
+        (1920, 1080, 60, 15_000_000),
+        (1280, 720, 30, 8_000_000),
+    ];
+    let mut last_err = String::new();
+    for &(cw, ch, cfps, cbr) in &candidates {
+        match try_create_encoder_mft(cw, ch, cfps, cbr) {
+            Ok((mft, seq)) => return Ok((mft, cw, ch, cfps, seq)),
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
+}
+
+#[cfg(windows)]
+unsafe fn try_create_encoder_mft(
+    w: u32,
+    h: u32,
+    fps: u32,
+    bitrate_bps: u32,
+) -> Result<(IMFTransform, Vec<u8>), String> {
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     MFStartup(MF_API_VERSION_CONST, 1).map_err(|e| format!("MFStartup failed: {}", e))?;
 
     let mft: IMFTransform = CoCreateInstance(&CLSID_CMS_H264_ENCODER, None, CLSCTX_INPROC_SERVER)
         .map_err(|e| format!("H264 encoder MFT failed: {}", e))?;
 
-    if let Ok(attrs) = mft.GetAttributes() {
-        let _ = attrs.SetUINT32(&CODECAPI_LOW_LATENCY, 1);
-        let _ = attrs.SetUINT32(&CODECAPI_GOP_SIZE, fps * 2);
-    }
+    apply_low_latency_codec_props(&mft, fps, true);
 
     let out_mt: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-    out_mt.SetGUID(&MF_MT_MAJOR_TYPE, &GUID_MEDIA_TYPE_VIDEO).map_err(|e| e.to_string())?;
-    out_mt.SetGUID(&MF_MT_SUBTYPE, &GUID_VIDEO_FORMAT_H264).map_err(|e| e.to_string())?;
-    out_mt.SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps).map_err(|e| e.to_string())?;
-    out_mt.SetUINT32(&MF_MT_INTERLACE_MODE, 2).map_err(|e| e.to_string())?; // Progressive
-    out_mt.SetUINT32(&MF_MT_MPEG2_PROFILE, 66).map_err(|e| e.to_string())?; // Baseline/Constrained
+    out_mt
+        .SetGUID(&MF_MT_MAJOR_TYPE, &GUID_MEDIA_TYPE_VIDEO)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetGUID(&MF_MT_SUBTYPE, &GUID_VIDEO_FORMAT_H264)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT32(&MF_MT_AVG_BITRATE, bitrate_bps)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT32(&MF_MT_INTERLACE_MODE, 2)
+        .map_err(|e| e.to_string())?;
+    out_mt
+        .SetUINT32(&MF_MT_MPEG2_PROFILE, 66)
+        .map_err(|e| e.to_string())?; // Constrained Baseline (0 B-frames)
     out_mt
         .SetUINT64(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | (h as u64))
         .map_err(|e| e.to_string())?;
@@ -347,9 +456,15 @@ unsafe fn create_encoder_mft(w: u32, h: u32, fps: u32, bitrate_bps: u32) -> Resu
         .map_err(|e| format!("Encoder SetOutputType failed: {}", e))?;
 
     let in_mt: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-    in_mt.SetGUID(&MF_MT_MAJOR_TYPE, &GUID_MEDIA_TYPE_VIDEO).map_err(|e| e.to_string())?;
-    in_mt.SetGUID(&MF_MT_SUBTYPE, &GUID_VIDEO_FORMAT_NV12).map_err(|e| e.to_string())?;
-    in_mt.SetUINT32(&MF_MT_INTERLACE_MODE, 2).map_err(|e| e.to_string())?;
+    in_mt
+        .SetGUID(&MF_MT_MAJOR_TYPE, &GUID_MEDIA_TYPE_VIDEO)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetGUID(&MF_MT_SUBTYPE, &GUID_VIDEO_FORMAT_NV12)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetUINT32(&MF_MT_INTERLACE_MODE, 2)
+        .map_err(|e| e.to_string())?;
     in_mt
         .SetUINT64(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | (h as u64))
         .map_err(|e| e.to_string())?;
@@ -362,9 +477,25 @@ unsafe fn create_encoder_mft(w: u32, h: u32, fps: u32, bitrate_bps: u32) -> Resu
     mft.SetInputType(0, &in_mt, 0)
         .map_err(|e| format!("Encoder SetInputType failed: {}", e))?;
 
+    // Extract Annex-B SPS+PPS sequence header added by CMSH264EncoderMFT
+    let mut seq_header = Vec::new();
+    if let Ok(cur_out) = mft.GetOutputCurrentType(0) {
+        if let Ok(sz) = cur_out.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER) {
+            if sz > 0 && sz < 4096 {
+                let mut tmp = vec![0u8; sz as usize];
+                if cur_out
+                    .GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut tmp, None)
+                    .is_ok()
+                {
+                    seq_header = tmp;
+                }
+            }
+        }
+    }
+
     let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
     let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-    Ok(mft)
+    Ok((mft, seq_header))
 }
 
 #[cfg(windows)]
@@ -375,14 +506,18 @@ unsafe fn create_decoder_mft() -> Result<IMFTransform, String> {
     let mft: IMFTransform = CoCreateInstance(&CLSID_CMS_H264_DECODER, None, CLSCTX_INPROC_SERVER)
         .map_err(|e| format!("H264 decoder MFT failed: {}", e))?;
 
-    if let Ok(attrs) = mft.GetAttributes() {
-        let _ = attrs.SetUINT32(&CODECAPI_LOW_LATENCY, 1);
-    }
+    apply_low_latency_codec_props(&mft, 60, false);
 
     let in_mt: IMFMediaType = MFCreateMediaType().map_err(|e| e.to_string())?;
-    in_mt.SetGUID(&MF_MT_MAJOR_TYPE, &GUID_MEDIA_TYPE_VIDEO).map_err(|e| e.to_string())?;
-    in_mt.SetGUID(&MF_MT_SUBTYPE, &GUID_VIDEO_FORMAT_H264).map_err(|e| e.to_string())?;
-    in_mt.SetUINT32(&MF_MT_INTERLACE_MODE, 2).map_err(|e| e.to_string())?;
+    in_mt
+        .SetGUID(&MF_MT_MAJOR_TYPE, &GUID_MEDIA_TYPE_VIDEO)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetGUID(&MF_MT_SUBTYPE, &GUID_VIDEO_FORMAT_H264)
+        .map_err(|e| e.to_string())?;
+    in_mt
+        .SetUINT32(&MF_MT_INTERLACE_MODE, 2)
+        .map_err(|e| e.to_string())?;
     in_mt
         .SetUINT64(&MF_MT_FRAME_SIZE, (1920u64 << 32) | 1080u64)
         .map_err(|e| e.to_string())?;
@@ -461,7 +596,7 @@ unsafe fn drain_mft_outputs<F: FnMut(&[u8])>(
         let alloc_sample = if provides {
             None
         } else {
-            create_empty_mf_sample((info.cbSize as usize).max(fallback_size).max(262_144)).ok()
+            create_empty_mf_sample((info.cbSize as usize).max(fallback_size).max(524_288)).ok()
         };
 
         let mut out_buf = MFT_OUTPUT_DATA_BUFFER {
@@ -490,7 +625,9 @@ unsafe fn drain_mft_outputs<F: FnMut(&[u8])>(
     }
 }
 
-pub fn contains_idr_or_sps(annex_b: &[u8]) -> bool {
+pub fn scan_nal_flags(annex_b: &[u8]) -> (bool, bool) {
+    let mut has_sps = false;
+    let mut has_idr = false;
     let len = annex_b.len();
     let mut i = 0usize;
     while i + 4 < len {
@@ -504,8 +641,10 @@ pub fn contains_idr_or_sps(annex_b: &[u8]) -> bool {
             };
             if let Some(ni) = nal_idx {
                 let nal_type = annex_b[ni] & 0x1F;
-                if nal_type == 5 || nal_type == 7 {
-                    return true;
+                if nal_type == 7 {
+                    has_sps = true;
+                } else if nal_type == 5 {
+                    has_idr = true;
                 }
                 i = ni + 1;
                 continue;
@@ -513,48 +652,109 @@ pub fn contains_idr_or_sps(annex_b: &[u8]) -> bool {
         }
         i += 1;
     }
-    false
+    (has_sps, has_idr)
 }
 
-pub fn bgra_to_nv12(bgra: &[u8], src_stride: usize, w: usize, h: usize, nv12: &mut [u8]) {
-    let y_plane_len = w * h;
-    if nv12.len() < y_plane_len * 3 / 2 {
+pub fn extract_sps_pps_nals(annex_b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let len = annex_b.len();
+    let mut starts: Vec<usize> = Vec::new();
+    let mut i = 0usize;
+    while i + 3 < len {
+        if annex_b[i] == 0 && annex_b[i + 1] == 0 {
+            if annex_b[i + 2] == 1 {
+                starts.push(i);
+                i += 3;
+                continue;
+            } else if i + 3 < len && annex_b[i + 2] == 0 && annex_b[i + 3] == 1 {
+                starts.push(i);
+                i += 4;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    for idx in 0..starts.len() {
+        let st = starts[idx];
+        let en = if idx + 1 < starts.len() {
+            starts[idx + 1]
+        } else {
+            len
+        };
+        let hdr_off = if st + 3 < len && annex_b[st + 2] == 1 {
+            st + 3
+        } else {
+            st + 4
+        };
+        if hdr_off < en {
+            let nal_t = annex_b[hdr_off] & 0x1F;
+            if nal_t == 7 || nal_t == 8 {
+                out.extend_from_slice(&annex_b[st..en]);
+            }
+        }
+    }
+    out
+}
+
+/// Fast single-pass BGRA -> NV12 converter supporting both 1:1 and 2K/4K -> 1080p proportional scaling
+pub fn bgra_to_nv12_scaled(
+    bgra: &[u8],
+    src_stride: usize,
+    src_w: usize,
+    src_h: usize,
+    dst_w: usize,
+    dst_h: usize,
+    nv12: &mut [u8],
+) {
+    let y_plane_len = dst_w * dst_h;
+    if nv12.len() < y_plane_len * 3 / 2 || src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
         return;
     }
     let (y_plane, uv_plane) = nv12.split_at_mut(y_plane_len);
 
-    for row in (0..h).step_by(2) {
-        let r0_off = row * src_stride;
-        let r1_off = (row + 1) * src_stride;
-        if r1_off + w * 4 > bgra.len() {
+    for d_row in (0..dst_h).step_by(2) {
+        let s_r0 = ((d_row * src_h) / dst_h).min(src_h - 1);
+        let s_r1 = (((d_row + 1) * src_h) / dst_h).min(src_h - 1);
+        let r0_off = s_r0 * src_stride;
+        let r1_off = s_r1 * src_stride;
+        if r0_off + src_w * 4 > bgra.len() || r1_off + src_w * 4 > bgra.len() {
             break;
         }
-        let y0_off = row * w;
-        let y1_off = (row + 1) * w;
-        let uv_off = (row / 2) * w;
+        let y0_off = d_row * dst_w;
+        let y1_off = (d_row + 1) * dst_w;
+        let uv_off = (d_row / 2) * dst_w;
 
-        for col in (0..w).step_by(2) {
-            let p00 = r0_off + col * 4;
-            let p01 = p00 + 4;
-            let p10 = r1_off + col * 4;
-            let p11 = p10 + 4;
+        for d_col in (0..dst_w).step_by(2) {
+            let s_c0 = ((d_col * src_w) / dst_w).min(src_w - 1);
+            let s_c1 = (((d_col + 1) * src_w) / dst_w).min(src_w - 1);
+
+            let p00 = r0_off + s_c0 * 4;
+            let p01 = r0_off + s_c1 * 4;
+            let p10 = r1_off + s_c0 * 4;
+            let p11 = r1_off + s_c1 * 4;
 
             let (b00, g00, r00) = (bgra[p00] as i32, bgra[p00 + 1] as i32, bgra[p00 + 2] as i32);
             let (b01, g01, r01) = (bgra[p01] as i32, bgra[p01 + 1] as i32, bgra[p01 + 2] as i32);
             let (b10, g10, r10) = (bgra[p10] as i32, bgra[p10 + 1] as i32, bgra[p10 + 2] as i32);
             let (b11, g11, r11) = (bgra[p11] as i32, bgra[p11 + 1] as i32, bgra[p11 + 2] as i32);
 
-            y_plane[y0_off + col] = (((66 * r00 + 129 * g00 + 25 * b00 + 128) >> 8) + 16).clamp(16, 235) as u8;
-            y_plane[y0_off + col + 1] = (((66 * r01 + 129 * g01 + 25 * b01 + 128) >> 8) + 16).clamp(16, 235) as u8;
-            y_plane[y1_off + col] = (((66 * r10 + 129 * g10 + 25 * b10 + 128) >> 8) + 16).clamp(16, 235) as u8;
-            y_plane[y1_off + col + 1] = (((66 * r11 + 129 * g11 + 25 * b11 + 128) >> 8) + 16).clamp(16, 235) as u8;
+            y_plane[y0_off + d_col] =
+                (((66 * r00 + 129 * g00 + 25 * b00 + 128) >> 8) + 16).clamp(16, 235) as u8;
+            y_plane[y0_off + d_col + 1] =
+                (((66 * r01 + 129 * g01 + 25 * b01 + 128) >> 8) + 16).clamp(16, 235) as u8;
+            y_plane[y1_off + d_col] =
+                (((66 * r10 + 129 * g10 + 25 * b10 + 128) >> 8) + 16).clamp(16, 235) as u8;
+            y_plane[y1_off + d_col + 1] =
+                (((66 * r11 + 129 * g11 + 25 * b11 + 128) >> 8) + 16).clamp(16, 235) as u8;
 
             let r_avg = (r00 + r01 + r10 + r11 + 2) >> 2;
             let g_avg = (g00 + g01 + g10 + g11 + 2) >> 2;
             let b_avg = (b00 + b01 + b10 + b11 + 2) >> 2;
 
-            uv_plane[uv_off + col] = (((-38 * r_avg - 74 * g_avg + 112 * b_avg + 128) >> 8) + 128).clamp(16, 240) as u8;
-            uv_plane[uv_off + col + 1] = (((112 * r_avg - 94 * g_avg - 18 * b_avg + 128) >> 8) + 128).clamp(16, 240) as u8;
+            uv_plane[uv_off + d_col] =
+                (((-38 * r_avg - 74 * g_avg + 112 * b_avg + 128) >> 8) + 128).clamp(16, 240) as u8;
+            uv_plane[uv_off + d_col + 1] =
+                (((112 * r_avg - 94 * g_avg - 18 * b_avg + 128) >> 8) + 128).clamp(16, 240) as u8;
         }
     }
 }

@@ -962,6 +962,12 @@ impl HubEngine {
                     .unwrap_or("1")
                     .to_string();
                 let sid = msg.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
+                let m_port = msg.get("mediaPort").and_then(|v| v.as_u64()).unwrap_or(42891) as u16;
+                if let Ok(dest) = format!("{}:{}", conn.remote_ip, m_port).parse::<SocketAddr>() {
+                    if let Some(ref udp) = *self.media_udp.read().unwrap() {
+                        udp.send_punch(dest);
+                    }
+                }
                 self.push_host_stack(pid, pname, pplat, mon_id, sid);
             }
             "extend_leave" => {
@@ -1018,6 +1024,31 @@ impl HubEngine {
                 );
             }
             "remote_stop" => self.stop_inbound_remote(),
+            "remote_audio" => {
+                let en = msg.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                if en {
+                    let s_hash = self.inbound_remote_hash.load(Ordering::Relaxed);
+                    let dest_opt = *self.inbound_remote_dest.read().unwrap();
+                    let udp_opt = self.media_udp.read().unwrap().clone();
+                    let mute_spk = self.config.read().remote_options.mute_target_speakers;
+                    if let (Some(dest), Some(udp)) = (dest_opt, udp_opt) {
+                        if s_hash != 0 {
+                            let mut guard = self.inbound_audio.lock().unwrap();
+                            if guard.is_none() {
+                                *guard = WasapiLoopbackCapture::start(
+                                    mute_spk,
+                                    move |pcm, frames, sr| {
+                                        udp.send_audio_stereo_i16(s_hash, pcm, frames, sr, dest);
+                                    },
+                                )
+                                .ok();
+                            }
+                        }
+                    }
+                } else if let Ok(mut guard) = self.inbound_audio.lock() {
+                    *guard = None;
+                }
+            }
             "request_idr" => {
                 self.outbound_force_idr.store(true, Ordering::Relaxed);
                 self.inbound_force_idr.store(true, Ordering::Relaxed);
@@ -1271,6 +1302,7 @@ impl HubEngine {
 
         let udp_opt = self.media_udp.read().unwrap().clone();
         let Some(udp) = udp_opt else { return };
+        udp.send_punch(dest);
 
         let force_idr = self.inbound_force_idr.clone();
         force_idr.store(true, Ordering::Relaxed);
@@ -1493,6 +1525,15 @@ impl HubEngine {
             cfg.display.bitrate_mbps
         };
 
+        if let Ok(player) = self.audio_player.lock() {
+            player.set_muted(true);
+        }
+        if let Ok(dest) = format!("{}:{}", peer.ip, peer.media_port).parse::<SocketAddr>() {
+            if let Some(ref udp) = *self.media_udp.read().unwrap() {
+                udp.send_punch(dest);
+            }
+        }
+
         conn.send_json(&json!({
             "type": "remote_start",
             "sessionId": sid,
@@ -1500,7 +1541,7 @@ impl HubEngine {
             "mediaPort": m_port,
             "fps": fps,
             "bitrateMbps": br,
-            "streamAudio": cfg.remote_options.stream_target_audio,
+            "streamAudio": false,
             "muteTargetSpeakers": cfg.remote_options.mute_target_speakers,
             "deviceId": cfg.device_id,
             "deviceName": cfg.device_name,

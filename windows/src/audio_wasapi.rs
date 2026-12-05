@@ -2,23 +2,90 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-use windows::Win32::{
-    Media::Audio::{
-        eConsole, eRender, Endpoints::IAudioEndpointVolume, IAudioCaptureClient, IAudioClient,
-        IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT,
-        AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-        AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
-    },
-    System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+use windows::{
+    core::GUID,
+    Win32::{
+        Media::Audio::{
+            eConsole, eRender, Endpoints::IAudioEndpointVolume, IAudioCaptureClient, IAudioClient,
+            IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator,
+            AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+            WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+        },
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
+            COINIT_MULTITHREADED,
+        },
     },
 };
 
 #[cfg(windows)]
 const WAVE_FORMAT_PCM_TAG: u16 = 1;
+#[cfg(windows)]
+const WAVE_FORMAT_IEEE_FLOAT_TAG: u16 = 3;
+#[cfg(windows)]
+const WAVE_FORMAT_EXTENSIBLE_TAG: u16 = 0xFFFE;
+#[cfg(windows)]
+const SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+#[cfg(windows)]
+const SUBTYPE_PCM: GUID = GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+struct NativeMixSpec {
+    channels: usize,
+    sample_rate: u32,
+    bits_per_sample: u16,
+    block_align: usize,
+    is_float: bool,
+}
+
+#[cfg(windows)]
+unsafe fn parse_mix_format(wfx: *const WAVEFORMATEX) -> Option<NativeMixSpec> {
+    if wfx.is_null() {
+        return None;
+    }
+    let tag = (*wfx).wFormatTag;
+    let channels = (*wfx).nChannels as usize;
+    let sample_rate = (*wfx).nSamplesPerSec;
+    let bits = (*wfx).wBitsPerSample;
+    let block_align = (*wfx).nBlockAlign as usize;
+    if channels == 0 || sample_rate < 8000 || block_align == 0 {
+        return None;
+    }
+    let is_float = if tag == WAVE_FORMAT_IEEE_FLOAT_TAG {
+        true
+    } else if tag == WAVE_FORMAT_PCM_TAG {
+        false
+    } else if tag == WAVE_FORMAT_EXTENSIBLE_TAG {
+        let ext = wfx as *const WAVEFORMATEXTENSIBLE;
+        let sub = std::ptr::read_unaligned(std::ptr::addr_of!((*ext).SubFormat));
+        if sub == SUBTYPE_IEEE_FLOAT {
+            true
+        } else if sub == SUBTYPE_PCM {
+            false
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
+    if is_float && bits != 32 {
+        return None;
+    }
+    if !is_float && bits != 16 {
+        return None;
+    }
+    Some(NativeMixSpec {
+        channels,
+        sample_rate,
+        bits_per_sample: bits,
+        block_align,
+        is_float,
+    })
+}
 
 pub struct WasapiLoopbackCapture {
     running: Arc<AtomicBool>,
@@ -98,24 +165,30 @@ where
     let mut applied_mute = false;
 
     let client: IAudioClient = endpoint.Activate(CLSCTX_ALL, None)?;
-    let wfx = WAVEFORMATEX {
-        wFormatTag: WAVE_FORMAT_PCM_TAG,
-        nChannels: 2,
-        nSamplesPerSec: 48_000,
-        nAvgBytesPerSec: 48_000 * 4,
-        nBlockAlign: 4,
-        wBitsPerSample: 16,
-        cbSize: 0,
-    };
+    let mix_ptr = client.GetMixFormat()?;
+    let spec_opt = parse_mix_format(mix_ptr);
+    if spec_opt.is_none() {
+        CoTaskMemFree(Some(mix_ptr as *const _));
+        return Ok(());
+    }
+    let spec = spec_opt.unwrap();
 
-    let flags = AUDCLNT_STREAMFLAGS_LOOPBACK
-        | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-        | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-    client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &wfx, None)?;
+    // Initialize in native engine mix format WITHOUT AUTOCONVERTPCM to guarantee exact float/int layout
+    let init_res = client.Initialize(
+        AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_LOOPBACK,
+        300_000,
+        0,
+        mix_ptr,
+        None,
+    );
+    CoTaskMemFree(Some(mix_ptr as *const _));
+    init_res?;
+
     let capture: IAudioCaptureClient = client.GetService()?;
     client.Start()?;
 
-    let mut accum: Vec<u8> = Vec::with_capacity(4096);
+    let mut accum_i16_bytes: Vec<u8> = Vec::with_capacity(4096);
     const CHUNK_FRAMES: usize = 240;
     const CHUNK_BYTES: usize = CHUNK_FRAMES * 4;
 
@@ -139,24 +212,79 @@ where
                 .GetBuffer(&mut data_ptr, &mut num_frames, &mut buf_flags, None, None)
                 .is_ok()
             {
-                let byte_count = (num_frames as usize) * 4;
-                if (buf_flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0 || data_ptr.is_null() {
-                    accum.resize(accum.len() + byte_count, 0);
-                } else {
-                    let slice = std::slice::from_raw_parts(data_ptr as *const u8, byte_count);
-                    accum.extend_from_slice(slice);
+                let silent =
+                    (buf_flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0 || data_ptr.is_null();
+                if !silent && num_frames > 0 {
+                    let frames = num_frames as usize;
+                    let mut peak: f32 = 0.0;
+                    let mut converted = Vec::with_capacity(frames * 4);
+
+                    if spec.is_float && spec.bits_per_sample == 32 {
+                        let floats = std::slice::from_raw_parts(
+                            data_ptr as *const f32,
+                            frames * spec.channels,
+                        );
+                        for f in 0..frames {
+                            let base = f * spec.channels;
+                            let mut l = floats[base];
+                            let mut r = if spec.channels >= 2 {
+                                floats[base + 1]
+                            } else {
+                                l
+                            };
+                            if !l.is_finite() {
+                                l = 0.0;
+                            }
+                            if !r.is_finite() {
+                                r = 0.0;
+                            }
+                            peak = peak.max(l.abs()).max(r.abs());
+                            let li = (l.clamp(-1.0, 1.0) * 32767.0) as i16;
+                            let ri = (r.clamp(-1.0, 1.0) * 32767.0) as i16;
+                            converted.extend_from_slice(&li.to_le_bytes());
+                            converted.extend_from_slice(&ri.to_le_bytes());
+                        }
+                    } else {
+                        let ints = std::slice::from_raw_parts(
+                            data_ptr as *const i16,
+                            frames * spec.channels,
+                        );
+                        for f in 0..frames {
+                            let base = f * spec.channels;
+                            let li = ints[base];
+                            let ri = if spec.channels >= 2 {
+                                ints[base + 1]
+                            } else {
+                                li
+                            };
+                            peak = peak
+                                .max((li as f32 / 32768.0).abs())
+                                .max((ri as f32 / 32768.0).abs());
+                            converted.extend_from_slice(&li.to_le_bytes());
+                            converted.extend_from_slice(&ri.to_le_bytes());
+                        }
+                    }
+
+                    // Strict silence gate: never transmit near-zero noise floor
+                    if peak >= 0.0003 {
+                        accum_i16_bytes.extend_from_slice(&converted);
+                    }
                 }
                 let _ = capture.ReleaseBuffer(num_frames);
 
-                while accum.len() >= CHUNK_BYTES {
-                    on_pcm(&accum[..CHUNK_BYTES], CHUNK_FRAMES, 48_000);
-                    accum.drain(..CHUNK_BYTES);
+                while accum_i16_bytes.len() >= CHUNK_BYTES {
+                    on_pcm(
+                        &accum_i16_bytes[..CHUNK_BYTES],
+                        CHUNK_FRAMES,
+                        spec.sample_rate,
+                    );
+                    accum_i16_bytes.drain(..CHUNK_BYTES);
                 }
             } else {
                 break;
             }
         }
-        thread::sleep(Duration::from_millis(3));
+        thread::sleep(Duration::from_millis(4));
     }
 
     let _ = client.Stop();
@@ -170,15 +298,16 @@ where
 
 pub struct WasapiPcmPlayer {
     muted: Arc<AtomicBool>,
-    queue: Arc<Mutex<VecDeque<u8>>>,
+    // Stores normalized stereo (L, R) f32 frames
+    queue: Arc<Mutex<VecDeque<(f32, f32)>>>,
     running: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl WasapiPcmPlayer {
     pub fn start() -> Self {
-        let muted = Arc::new(AtomicBool::new(false));
-        let queue = Arc::new(Mutex::new(VecDeque::with_capacity(48_000 * 4)));
+        let muted = Arc::new(AtomicBool::new(true));
+        let queue = Arc::new(Mutex::new(VecDeque::with_capacity(9600)));
         let running = Arc::new(AtomicBool::new(true));
 
         let m_c = muted.clone();
@@ -209,6 +338,11 @@ impl WasapiPcmPlayer {
 
     pub fn set_muted(&self, mute: bool) {
         self.muted.store(mute, Ordering::Relaxed);
+        if mute {
+            if let Ok(mut q) = self.queue.lock() {
+                q.clear();
+            }
+        }
     }
 
     pub fn is_muted(&self) -> bool {
@@ -216,16 +350,22 @@ impl WasapiPcmPlayer {
     }
 
     pub fn enqueue_stereo_i16(&self, pcm_bytes: &[u8]) {
-        if self.muted.load(Ordering::Relaxed) || pcm_bytes.is_empty() {
+        if self.muted.load(Ordering::Relaxed) || pcm_bytes.len() < 4 {
             return;
         }
+        let frames = pcm_bytes.len() / 4;
         if let Ok(mut q) = self.queue.lock() {
-            // Bound jitter buffer to ~120ms max latency (48000 * 0.12 * 4 = 23040 bytes)
-            if q.len() > 23_040 {
-                let drop_n = (q.len() - 9_600) & !3;
+            if q.len() > 7200 {
+                let drop_n = q.len() - 2400;
                 q.drain(..drop_n);
             }
-            q.extend(pcm_bytes);
+            for i in 0..frames {
+                let off = i * 4;
+                let l = i16::from_le_bytes([pcm_bytes[off], pcm_bytes[off + 1]]) as f32 / 32768.0;
+                let r =
+                    i16::from_le_bytes([pcm_bytes[off + 2], pcm_bytes[off + 3]]) as f32 / 32768.0;
+                q.push_back((l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0)));
+            }
         }
     }
 
@@ -247,7 +387,7 @@ impl Drop for WasapiPcmPlayer {
 unsafe fn render_worker(
     running: &AtomicBool,
     muted: &AtomicBool,
-    queue: &Mutex<VecDeque<u8>>,
+    queue: &Mutex<VecDeque<(f32, f32)>>,
 ) -> windows::core::Result<()> {
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     let enumerator: IMMDeviceEnumerator =
@@ -255,56 +395,111 @@ unsafe fn render_worker(
     let endpoint = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
     let client: IAudioClient = endpoint.Activate(CLSCTX_ALL, None)?;
 
-    let wfx = WAVEFORMATEX {
-        wFormatTag: WAVE_FORMAT_PCM_TAG,
-        nChannels: 2,
-        nSamplesPerSec: 48_000,
-        nAvgBytesPerSec: 48_000 * 4,
-        nBlockAlign: 4,
-        wBitsPerSample: 16,
-        cbSize: 0,
+    let mix_ptr = client.GetMixFormat()?;
+    let Some(spec) = parse_mix_format(mix_ptr) else {
+        CoTaskMemFree(Some(mix_ptr as *const _));
+        return Ok(());
     };
+    let init_res = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 500_000, 0, mix_ptr, None);
+    CoTaskMemFree(Some(mix_ptr as *const _));
+    init_res?;
 
-    let flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-    client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 400_000, 0, &wfx, None)?;
     let buf_frames = client.GetBufferSize()?;
     let render: IAudioRenderClient = client.GetService()?;
-    client.Start()?;
+    let mut is_started = false;
+    let mut last_non_empty = Instant::now();
 
     while running.load(Ordering::Relaxed) {
+        let q_len = queue.lock().map(|q| q.len()).unwrap_or(0);
+        if muted.load(Ordering::Relaxed) {
+            if is_started {
+                let _ = client.Stop();
+                let _ = client.Reset();
+                is_started = false;
+            }
+            thread::sleep(Duration::from_millis(12));
+            continue;
+        }
+
+        // Wait for 30ms jitter cushion (~1440 frames) before starting hardware stream
+        if !is_started {
+            if q_len < 1440 {
+                thread::sleep(Duration::from_millis(6));
+                continue;
+            }
+            // Pre-zero entire ring buffer with SILENT before Start() so audiodg never loops garbage!
+            if let Ok(dst) = render.GetBuffer(buf_frames) {
+                std::ptr::write_bytes(dst, 0, (buf_frames as usize) * spec.block_align);
+                let _ = render.ReleaseBuffer(buf_frames, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32);
+            }
+            if client.Start().is_ok() {
+                is_started = true;
+                last_non_empty = Instant::now();
+            }
+        }
+
         if let Ok(padding) = client.GetCurrentPadding() {
-            let avail_frames = buf_frames.saturating_sub(padding);
-            if avail_frames >= 120 {
-                let mut take_bytes = 0usize;
-                let mut temp = Vec::new();
+            let avail = buf_frames.saturating_sub(padding) as usize;
+            if avail >= 120 {
+                let mut popped: Vec<(f32, f32)> = Vec::with_capacity(avail);
                 if let Ok(mut q) = queue.lock() {
-                    if muted.load(Ordering::Relaxed) {
-                        q.clear();
-                    } else {
-                        let max_bytes = (avail_frames as usize) * 4;
-                        take_bytes = q.len().min(max_bytes) & !3;
-                        if take_bytes > 0 {
-                            temp.reserve(take_bytes);
-                            for _ in 0..take_bytes {
-                                if let Some(b) = q.pop_front() {
-                                    temp.push(b);
-                                }
-                            }
+                    let take = q.len().min(avail);
+                    for _ in 0..take {
+                        if let Some(s) = q.pop_front() {
+                            popped.push(s);
                         }
                     }
                 }
-                if take_bytes >= 4 {
-                    let write_frames = (take_bytes / 4) as u32;
-                    if let Ok(dst_ptr) = render.GetBuffer(write_frames) {
-                        std::ptr::copy_nonoverlapping(temp.as_ptr(), dst_ptr, take_bytes);
-                        let _ = render.ReleaseBuffer(write_frames, 0);
+
+                if popped.is_empty() {
+                    // CRITICAL: explicitly mark buffer SILENT when queue runs dry so audiodg NEVER loops stale audio!
+                    if let Ok(dst) = render.GetBuffer(avail as u32) {
+                        std::ptr::write_bytes(dst, 0, avail * spec.block_align);
+                        let _ =
+                            render.ReleaseBuffer(avail as u32, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32);
+                    }
+                    if last_non_empty.elapsed() > Duration::from_millis(350) {
+                        let _ = client.Stop();
+                        let _ = client.Reset();
+                        is_started = false;
+                    }
+                } else {
+                    last_non_empty = Instant::now();
+                    let write_n = avail;
+                    if let Ok(dst) = render.GetBuffer(write_n as u32) {
+                        std::ptr::write_bytes(dst, 0, write_n * spec.block_align);
+                        if spec.is_float && spec.bits_per_sample == 32 {
+                            let out_f =
+                                std::slice::from_raw_parts_mut(dst as *mut f32, write_n * spec.channels);
+                            for (i, &(l, r)) in popped.iter().enumerate() {
+                                let base = i * spec.channels;
+                                out_f[base] = l;
+                                if spec.channels >= 2 {
+                                    out_f[base + 1] = r;
+                                }
+                            }
+                        } else {
+                            let out_i =
+                                std::slice::from_raw_parts_mut(dst as *mut i16, write_n * spec.channels);
+                            for (i, &(l, r)) in popped.iter().enumerate() {
+                                let base = i * spec.channels;
+                                out_i[base] = (l * 32767.0) as i16;
+                                if spec.channels >= 2 {
+                                    out_i[base + 1] = (r * 32767.0) as i16;
+                                }
+                            }
+                        }
+                        let _ = render.ReleaseBuffer(write_n as u32, 0);
                     }
                 }
             }
         }
-        thread::sleep(Duration::from_millis(3));
+        thread::sleep(Duration::from_millis(4));
     }
 
-    let _ = client.Stop();
+    if is_started {
+        let _ = client.Stop();
+        let _ = client.Reset();
+    }
     Ok(())
 }

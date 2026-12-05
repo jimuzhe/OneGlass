@@ -157,7 +157,7 @@ pub struct RemoteOptions {
     pub swap_cmd_ctrl: bool,
     #[serde(rename = "syncClipboard", default = "default_true")]
     pub sync_clipboard: bool,
-    #[serde(rename = "streamTargetAudio", default = "default_true")]
+    #[serde(rename = "streamTargetAudio", default)]
     pub stream_target_audio: bool,
     #[serde(rename = "muteTargetSpeakers", default)]
     pub mute_target_speakers: bool,
@@ -172,7 +172,7 @@ impl Default for RemoteOptions {
         Self {
             swap_cmd_ctrl: true,
             sync_clipboard: true,
-            stream_target_audio: true,
+            stream_target_audio: false,
             mute_target_speakers: false,
         }
     }

@@ -362,6 +362,12 @@ BOOL OGStartSystemAudioTap(BOOL muteLocal, OGAudioPcmBlock callback) {
         };
         AudioObjectGetPropertyData(tapID, &fmtAddr, 0, NULL, &fmtSz, &asbd);
         uint32_t sampleRate = asbd.mSampleRate > 0 ? (uint32_t)asbd.mSampleRate : 48000;
+        BOOL isFloatTap = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0;
+        BOOL isSignedInt16 = (!isFloatTap && asbd.mBitsPerChannel == 16);
+        if (!isFloatTap && !isSignedInt16) {
+            OGStopSystemAudioTap();
+            return NO;
+        }
 
         NSString *aggUID = [NSString stringWithFormat:@"com.oneglass.tap.%@", [[NSUUID UUID] UUIDString]];
         NSDictionary *aggDesc = @{
@@ -396,50 +402,56 @@ BOOL OGStartSystemAudioTap(BOOL muteLocal, OGAudioPcmBlock callback) {
             if (!b0->mData || b0->mDataByteSize == 0) return;
 
             uint32_t ch = b0->mNumberChannels >= 2 ? 2 : 1;
-            uint32_t totalFloats = b0->mDataByteSize / sizeof(float);
-            uint32_t frames = ch == 2 ? (totalFloats / 2) : totalFloats;
+            uint32_t bytesPerSample = isFloatTap ? sizeof(float) : sizeof(int16_t);
+            uint32_t totalSamples = b0->mDataByteSize / bytesPerSample;
+            uint32_t frames = ch == 2 ? (totalSamples / 2) : totalSamples;
             if (frames == 0) return;
 
-            const float *src0 = (const float *)b0->mData;
-            const float *src1 = (inInputData->mNumberBuffers >= 2 && inInputData->mBuffers[1].mData)
-                ? (const float *)inInputData->mBuffers[1].mData
-                : NULL;
-
-            float peak = 0.0f;
-            for (uint32_t i = 0; i < totalFloats && i < 2048; i += 4) {
-                float v = src0[i] < 0 ? -src0[i] : src0[i];
-                if (v > peak) peak = v;
-            }
-            if (peak < 0.00004f) {
-                gSilentRun++;
-                if (gSilentRun > 16) return;
-            } else {
-                gSilentRun = 0;
-            }
-
-            // Emit chunks <= 320 stereo frames (1280 bytes) so every UDP packet fits cleanly inside 1 MTU!
-            uint32_t offset = 0;
             int16_t pcmChunk[320 * 2];
+            uint32_t offset = 0;
             while (offset < frames) {
                 uint32_t take = MIN(320U, frames - offset);
-                if (ch == 2) {
+                float peak = 0.0f;
+                if (isFloatTap) {
+                    const float *src0 = (const float *)b0->mData;
+                    const float *src1 = (inInputData->mNumberBuffers >= 2 && inInputData->mBuffers[1].mData)
+                        ? (const float *)inInputData->mBuffers[1].mData
+                        : NULL;
                     for (uint32_t f = 0; f < take; f++) {
                         uint32_t idx = offset + f;
-                        float l = MAX(-1.0f, MIN(1.0f, src0[idx * 2]));
-                        float r = MAX(-1.0f, MIN(1.0f, src0[idx * 2 + 1]));
+                        float l = (ch == 2) ? src0[idx * 2] : src0[idx];
+                        float r = (ch == 2) ? src0[idx * 2 + 1] : (src1 ? src1[idx] : l);
+                        if (!isfinite(l)) l = 0.0f;
+                        if (!isfinite(r)) r = 0.0f;
+                        float al = l < 0 ? -l : l;
+                        float ar = r < 0 ? -r : r;
+                        if (al > peak) peak = al;
+                        if (ar > peak) peak = ar;
+                        l = MAX(-1.0f, MIN(1.0f, l));
+                        r = MAX(-1.0f, MIN(1.0f, r));
                         pcmChunk[f * 2] = (int16_t)(l * 32767.0f);
                         pcmChunk[f * 2 + 1] = (int16_t)(r * 32767.0f);
                     }
                 } else {
+                    const int16_t *src0 = (const int16_t *)b0->mData;
+                    const int16_t *src1 = (inInputData->mNumberBuffers >= 2 && inInputData->mBuffers[1].mData)
+                        ? (const int16_t *)inInputData->mBuffers[1].mData
+                        : NULL;
                     for (uint32_t f = 0; f < take; f++) {
                         uint32_t idx = offset + f;
-                        float l = MAX(-1.0f, MIN(1.0f, src0[idx]));
-                        float r = src1 ? MAX(-1.0f, MIN(1.0f, src1[idx])) : l;
-                        pcmChunk[f * 2] = (int16_t)(l * 32767.0f);
-                        pcmChunk[f * 2 + 1] = (int16_t)(r * 32767.0f);
+                        int16_t l = (ch == 2) ? src0[idx * 2] : src0[idx];
+                        int16_t r = (ch == 2) ? src0[idx * 2 + 1] : (src1 ? src1[idx] : l);
+                        float al = (l < 0 ? -(float)l : (float)l) / 32768.0f;
+                        float ar = (r < 0 ? -(float)r : (float)r) / 32768.0f;
+                        if (al > peak) peak = al;
+                        if (ar > peak) peak = ar;
+                        pcmChunk[f * 2] = l;
+                        pcmChunk[f * 2 + 1] = r;
                     }
                 }
-                cbCopy(pcmChunk, take, sampleRate);
+                if (peak >= 0.0003f) {
+                    cbCopy(pcmChunk, take, sampleRate);
+                }
                 offset += take;
             }
         });

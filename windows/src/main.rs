@@ -890,7 +890,12 @@ impl OneGlassNativeApp {
                     if muted { "audioOffTip" } else { "audioOnTip" },
                 );
                 if toolbar_icon_btn(ui, ToolbarIcon::Speaker(muted), !muted, tip, pal).clicked() {
-                    player.set_muted(!muted);
+                    let next_muted = !muted;
+                    player.set_muted(next_muted);
+                    self.hub.send_to_peer(
+                        &peer.device_id,
+                        &json!({"type": "remote_audio", "enabled": !next_muted}),
+                    );
                 }
             }
 

@@ -7,6 +7,10 @@ final class ScreenCaptureProducer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private var captureCursor: Bool = false
     private let sampleQueue = DispatchQueue(label: "com.oneglass.sck.output", qos: .userInteractive)
+    private var keepaliveTimer: DispatchSourceTimer?
+    private var lastBuffer: CVImageBuffer?
+    private var lastPTS: CMTime = .zero
+    private var lastFrameNs: UInt64 = 0
     var onFrame: ((CVImageBuffer, CMTime) -> Void)?
 
     func start(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, showsCursor: Bool = false) async throws {
@@ -32,6 +36,21 @@ final class ScreenCaptureProducer: NSObject, SCStreamOutput, SCStreamDelegate {
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
         try await s.startCapture()
         self.stream = s
+
+        let timer = DispatchSource.makeTimerSource(queue: sampleQueue)
+        timer.schedule(deadline: .now() + .milliseconds(180), repeating: .milliseconds(180))
+        timer.setEventHandler { [weak self] in
+            guard let self = self, let buf = self.lastBuffer else { return }
+            let nowNs = DispatchTime.now().uptimeNanoseconds
+            if nowNs &- self.lastFrameNs >= 160_000_000 {
+                let step = CMTime(value: 180, timescale: 1000)
+                self.lastPTS = CMTimeAdd(self.lastPTS, step)
+                self.lastFrameNs = nowNs
+                self.onFrame?(buf, self.lastPTS)
+            }
+        }
+        timer.resume()
+        self.keepaliveTimer = timer
     }
 
     func update(width: Int, height: Int, fps: Int) async {
@@ -47,6 +66,11 @@ final class ScreenCaptureProducer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stop() async {
+        keepaliveTimer?.cancel()
+        keepaliveTimer = nil
+        sampleQueue.sync {
+            lastBuffer = nil
+        }
         if let s = stream {
             stream = nil
             try? await s.stopCapture()
@@ -61,6 +85,9 @@ final class ScreenCaptureProducer: NSObject, SCStreamOutput, SCStreamDelegate {
               status == .complete else { return }
         guard let pixelBuf = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        lastBuffer = pixelBuf
+        lastPTS = pts
+        lastFrameNs = DispatchTime.now().uptimeNanoseconds
         onFrame?(pixelBuf, pts)
     }
 }

@@ -177,6 +177,15 @@ impl MediaDatagramSocket {
         pkt[14..16].copy_from_slice(&cy.to_le_bytes());
         let _ = self.sock.send_to(&pkt, dest);
     }
+
+    pub fn send_punch(&self, dest: SocketAddr) {
+        let mut pkt = [0u8; 16];
+        pkt[0] = 0x4F;
+        pkt[1] = 0x47;
+        pkt[2] = 0x00;
+        let _ = self.sock.send_to(&pkt, dest);
+        let _ = self.sock.send_to(&pkt, dest);
+    }
 }
 
 fn receive_loop<F>(sock: UdpSocket, running: Arc<AtomicBool>, on_event: F)
