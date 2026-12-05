@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OneGlass</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-container" id="appShell">
+    <!-- Persistent Native Top Chrome -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="back-pill-btn hidden" id="backFromSettingsBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          <span>返回</span>
+        </button>
+
+        <div class="host-tabs hidden" id="hostTabs"></div>
+      </div>
+
+      <div class="topbar-drag-spacer"></div>
+
+      <div class="topbar-center hidden" id="topbarPageTitle">设置</div>
+
+      <div class="topbar-right">
+        <!-- Prominent, glanceable 4-digit Connection Code -->
+        <div class="pin-header-badge" id="pinHeaderBadge" title="首次连接时在对方电脑输入此 4 位连接码">
+          <span class="pin-header-label">连接码</span>
+          <strong class="pin-header-code" id="selfPinBadge">0000</strong>
+        </div>
+
+        <div class="self-pill" id="selfIdentityPill" title="本机名称">
+          <span class="status-dot"></span>
+          <span id="selfNameLabel">MacBook</span>
+        </div>
+
+        <button class="icon-btn" id="openSettingsBtn" title="设置" aria-label="设置">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- =====================================================================
+         VIEW 1: Home Display Stage View
+         ===================================================================== -->
+    <div class="page-view" id="stagePageView">
+      <div style="display: flex; justify-content: center;">
+        <div class="permission-strip hidden" id="permissionStrip">
+          <span id="permissionStripText">首次使用需开启屏幕录制与辅助功能权限</span>
+          <button class="strip-link-btn" id="grantPermissionBtn">开启权限</button>
+        </div>
+      </div>
+
+      <main class="stage-center">
+        <!-- Multi-Monitor Segmented Bar: Hidden on single-screen hosts, auto-appears when >=2 screens exist -->
+        <div class="monitor-seg-bar hidden" id="stageMonitorTabs"></div>
+
+        <div class="monitor-sculpture">
+          <div class="monitor-bezel">
+            <div class="monitor-screen" id="monitorScreen">
+              <div class="screen-glass-hud">
+                <div class="radar-ring hidden" id="searchingRing"></div>
+                <div class="screen-eyebrow" id="screenEyebrow">正在连接</div>
+                <div class="screen-headline" id="screenHeadline">正在寻找显示器</div>
+                <div class="screen-pin-hero hidden" id="screenPinHero">
+                  <span class="screen-pin-label">连接码</span>
+                  <span class="screen-pin-digits" id="screenPinDigits">0000</span>
+                </div>
+                <div class="screen-caption" id="screenCaption">请确保两台电脑在同一局域网</div>
+              </div>
+            </div>
+            <div class="monitor-chin">One Glass</div>
+          </div>
+          <div class="monitor-stand-neck"></div>
+          <div class="monitor-stand-foot"></div>
+        </div>
+
+        <div class="queue-capsule hidden" id="queueCapsule">
+          <span class="queue-live-dot"></span>
+          <span id="queueCapsuleText"></span>
+        </div>
+
+        <!-- Live Connection Health & Network Telemetry Bar (Visible on Display Connection Page) -->
+        <div class="stage-net-bar hidden" id="stageNetStatusBar"></div>
+
+        <div class="primary-actions" id="primaryActions"></div>
+
+        <!-- Inline Quick Stream Config Pills (Mode / Placement / Resolution / FPS / Bitrate directly on Display Connection Page) -->
+        <div class="stage-quick-params hidden" id="stageQuickParams">
+          <label class="quick-param-pill" title="选择接入共享显示器的工作模式（连接中可实时切换）">
+            <span class="qp-label">模式</span>
+            <select id="stageModeQuickSelect" class="qp-select">
+              <option value="extend">扩展副屏</option>
+              <option value="main">设为主屏</option>
+              <option value="second_only">仅第二屏幕</option>
+              <option value="mirror">镜像复制</option>
+            </select>
+          </label>
+          <label class="quick-param-pill" id="stagePlacementQuickPill" title="外接大屏相对于本机笔记本的桌面摆放方位（决定鼠标从哪一侧跨屏）">
+            <span class="qp-label">方位</span>
+            <select id="stagePlacementQuickSelect" class="qp-select">
+              <option value="right">在右侧</option>
+              <option value="left">在左侧</option>
+              <option value="top">在上方</option>
+              <option value="bottom">在下方</option>
+            </select>
+          </label>
+          <label class="quick-param-pill" id="stageResQuickPill" title="拓展屏分辨率与缩放">
+            <span class="qp-label">清晰度</span>
+            <select id="stageResQuickSelect" class="qp-select">
+              <option value="2560x1440_hidpi">2K HiDPI</option>
+              <option value="2048x1152_hidpi">2K 舒适</option>
+              <option value="1920x1080_hidpi">1080P HiDPI</option>
+              <option value="2560x1440_1x">2K 标准</option>
+            </select>
+          </label>
+          <label class="quick-param-pill" title="目标刷新帧率（连接中修改将实时无感生效）">
+            <span class="qp-label">帧率</span>
+            <select id="stageFpsQuickSelect" class="qp-select">
+              <option value="120">120Hz</option>
+              <option value="90">90Hz</option>
+              <option value="60">60Hz</option>
+              <option value="30">30Hz</option>
+            </select>
+          </label>
+          <label class="quick-param-pill" title="视频传输码率（连接中修改将实时无感生效）">
+            <span class="qp-label">码率</span>
+            <select id="stageBitrateQuickSelect" class="qp-select">
+              <option value="100">100M 原画</option>
+              <option value="60">60M 超清</option>
+              <option value="35">35M 高清</option>
+              <option value="15">15M 流畅</option>
+            </select>
+          </label>
+        </div>
+      </main>
+
+      <footer class="peripheral-footer hidden" id="peripheralFooter">
+        <span class="footer-label">其他在线设备</span>
+        <div id="peripheralList" style="display: flex; gap: 6px; flex-wrap: wrap;"></div>
+      </footer>
+    </div>
+
+    <!-- =====================================================================
+         VIEW 2: Full-Window Settings Page View
+         ===================================================================== -->
+    <div class="settings-page-view hidden" id="settingsPageView">
+      <div class="settings-page-inner">
+        <section class="group-section">
+          <div class="group-caption">本机与显示器共享</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <span class="row-title">设备名称</span>
+              <input type="text" id="deviceNameInput" class="clean-input" style="width: 210px;" placeholder="设备名称" />
+            </div>
+            <div class="group-row">
+              <div>
+                <div class="row-title">共享本机连接的显示器</div>
+                <div class="row-sub">常连显示器的 Windows 请保持开启</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="isDisplayHostToggle" />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+            <div class="group-row hidden" id="hostMonitorRow">
+              <span class="row-title">共享哪块屏幕</span>
+              <select id="hostMonitorSelect" class="clean-select" style="max-width: 240px;"></select>
+            </div>
+            <div class="group-row">
+              <span class="row-title">本机局域网地址</span>
+              <span class="row-sub" id="localIpSummary" style="font-family: var(--font-mono);">-</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="group-section">
+          <div class="group-caption">投屏接入与操控体验</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <div>
+                <div class="row-title">默认屏幕接入模式</div>
+                <div class="row-sub">支持扩展副屏、将大屏设为主屏、仅第二屏幕或镜像复制</div>
+              </div>
+              <select id="extendModeSelect" class="clean-select">
+                <option value="extend">扩展副屏（保留本机为主屏）</option>
+                <option value="main">设为主显示器（程序坞与新窗口移至大屏）</option>
+                <option value="second_only">仅第二屏幕（大屏独占 · 本机自动熄暗）</option>
+                <option value="mirror">镜像复制主屏（1:1 同步画面）</option>
+              </select>
+            </div>
+            <div class="group-row" id="extendPlacementRow">
+              <div>
+                <div class="row-title">大屏相对本机摆放方位</div>
+                <div class="row-sub">决定鼠标跨屏移动的边缘方向</div>
+              </div>
+              <select id="extendPlacementSelect" class="clean-select">
+                <option value="right">大屏在本机右侧</option>
+                <option value="left">大屏在本机左侧</option>
+                <option value="top">大屏在本机上方</option>
+                <option value="bottom">大屏在本机下方</option>
+              </select>
+            </div>
+            <div class="group-row" id="extendResRow">
+              <span class="row-title">外接屏清晰度</span>
+              <select id="extendResSelect" class="clean-select">
+                <option value="2560x1440_hidpi">2K 原生高清 (2560×1440)</option>
+                <option value="2048x1152_hidpi">2K 舒适大字 (2048×1152)</option>
+                <option value="1920x1080_hidpi">1080P 高清缩放</option>
+                <option value="2560x1440_1x">2K 标准低负载</option>
+              </select>
+            </div>
+            <div class="group-row">
+              <span class="row-title">最高帧率</span>
+              <select id="fpsSelect" class="clean-select">
+                <option value="120">120Hz 高刷丝滑 (推荐)</option>
+                <option value="90">90Hz 流畅均衡</option>
+                <option value="60">60Hz 标准稳定</option>
+                <option value="30">30Hz 省电低负载</option>
+              </select>
+            </div>
+            <div class="group-row">
+              <span class="row-title">传输清晰度</span>
+              <select id="bitrateSelect" class="clean-select">
+                <option value="35">35 Mbps · 无线超清丝滑 (推荐)</option>
+                <option value="60">60 Mbps · 高速超清锐利</option>
+                <option value="100">100 Mbps · 有线原画极清</option>
+                <option value="15">15 Mbps · 弱网极速响应</option>
+              </select>
+            </div>
+            <div class="group-row">
+              <div>
+                <div class="row-title">Windows Ctrl 对应 Mac ⌘</div>
+                <div class="row-sub">跨系统复制粘贴保持肌肉记忆</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="swapCtrlCmdToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="group-section">
+          <div class="group-caption">媒体播放</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <div>
+                <div class="row-title">拓展屏音频通过显示器播放</div>
+                <div class="row-sub">接入显示器时自动将本机声音路由至显示器并静音本机扬声器</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="playAudioOnDisplayToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+            <div class="group-row">
+              <div>
+                <div class="row-title">远程控制时播放受控电脑声音</div>
+                <div class="row-sub">控制另一台电脑时，在本机实时播放对方的系统音频</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="streamTargetAudioToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+            <div class="group-row">
+              <div>
+                <div class="row-title">远控传声时静音受控电脑本机外放</div>
+                <div class="row-sub">防止同一办公桌上两台电脑同时出声产生回音</div>
+              </div>
+              <label class="apple-switch">
+                <input type="checkbox" id="muteTargetSpeakersToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="group-section">
+          <div class="group-caption">连接与安全</div>
+          <div class="inset-group">
+            <div class="group-row">
+              <div>
+                <div class="row-title">本机连接码</div>
+                <div class="row-sub">新设备首次验证后永久自动信任</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <strong id="settingsPinValue" style="font-family: var(--font-mono); font-size: 16px; letter-spacing: 0.14em;">0000</strong>
+                <button class="text-action-link" id="regenPinBtn">更换</button>
+              </div>
+            </div>
+            <div class="group-row">
+              <span class="row-title">新设备需输入连接码</span>
+              <label class="apple-switch">
+                <input type="checkbox" id="requirePinToggle" checked />
+                <span class="apple-slider"></span>
+              </label>
+            </div>
+            <div class="group-row">
+              <div>
+                <div class="row-title">通过 IP 地址手动连接</div>
+                <div class="row-sub">用于开启了广播隔离的公司网络</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <input type="text" id="manualIpInput" class="clean-input" style="width: 156px; text-align: left; font-family: var(--font-mono);" placeholder="192.168.x.x" />
+                <button class="strip-link-btn" id="addManualIpBtn">连接</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       Native Screen-Sharing Style Remote Workspace
+       Unified 44px toolbar with isolated drag spacer & z-index above video
+       ======================================================================= -->
+  <div class="remote-workspace hidden" id="remoteViewerOverlay">
+    <header class="remote-titlebar" id="remoteTitlebar">
+      <div class="remote-titlebar-left">
+        <span class="remote-window-title" id="remoteTargetTitle">Windows</span>
+        <div class="remote-screen-seg hidden" id="remoteMonitorSeg" role="tablist" aria-label="切换显示器"></div>
+      </div>
+
+      <div class="remote-titlebar-drag"></div>
+
+      <div class="remote-titlebar-actions">
+        <!-- Live Network & Connection Health Pill (Click to open Telemetry & Quality Tuning Panel) -->
+        <button class="remote-net-pill" id="remoteNetStatusBtn" title="实时网络状态与帧率码率调节">
+          <span class="net-dot excellent" id="remoteNetDot"></span>
+          <span id="remoteNetSummary">连接就绪 · -- ms</span>
+        </button>
+
+        <button class="toolbar-icon-btn" id="remoteAudioToggleBtn" title="受控端声音：已开启（点击静音）" aria-label="声音开关">
+          <svg class="icon-vol-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg class="icon-vol-off hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="22" y1="9" x2="16" y2="15"></line>
+            <line x1="16" y1="9" x2="22" y2="15"></line>
+          </svg>
+        </button>
+
+        <button class="toolbar-icon-btn" id="remoteFitToggleBtn" title="画面缩放：自适应窗口（点击切换 1:1 原始大小）" aria-label="切换缩放">
+          <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="4" width="20" height="16" rx="2.5"></rect>
+            <path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"></path>
+          </svg>
+        </button>
+
+        <div class="toolbar-dropdown-wrap">
+          <button class="toolbar-icon-btn" id="remoteFileBtn" title="双向传输文件（支持直接拖拽文件到画面）" aria-label="文件互传">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+              <line x1="12" y1="11" x2="12" y2="17"></line>
+              <polyline points="9.5 13.5 12 11 14.5 13.5"></polyline>
+            </svg>
+          </button>
+          <div class="toolbar-menu file-popover hidden" id="remoteFileMenu">
+            <div class="file-send-box">
+              <button class="file-send-hero-btn" id="sendLocalFilesBtn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span>选择本机文件发送到对方…</span>
+              </button>
+              <div class="file-drop-hint">直接将文件拖入远控窗口，即可发送至对方「下载」目录</div>
+            </div>
+
+            <div class="toolbar-menu-sep"></div>
+
+            <div class="file-pull-header">
+              <span class="tc-label">浏览并从对方电脑取回文件</span>
+              <button class="file-nav-up-btn hidden" id="remoteFileUpBtn" title="返回上级文件夹">↑ 上级</button>
+            </div>
+
+            <div class="tc-seg-row file-root-seg" id="remoteFileRootRow">
+              <button class="tc-seg-btn active" data-file-root="downloads">下载</button>
+              <button class="tc-seg-btn" data-file-root="desktop">桌面</button>
+              <button class="tc-seg-btn" data-file-root="documents">文档</button>
+            </div>
+
+            <div class="file-browser-path hidden" id="remoteFilePathBar"></div>
+
+            <div class="file-browser-list" id="remoteFileList">
+              <div class="file-empty-tip">正在读取目录…</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar-dropdown-wrap">
+          <button class="toolbar-icon-btn has-chevron" id="remoteMoreKeysBtn" title="系统快捷键与按键映射" aria-label="按键菜单">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="2.5"></rect>
+              <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 13h6"></path>
+            </svg>
+            <svg class="mini-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <div class="toolbar-menu hidden" id="remoteKeysMenu">
+            <button class="toolbar-menu-item" id="remoteCursorModeBtn">零延迟本机真光标：已开启</button>
+            <button class="toolbar-menu-item" id="remoteCmdSwapBtn">⌘ 映射为 Ctrl：已开启</button>
+            <div class="toolbar-menu-sep"></div>
+            <button class="toolbar-menu-item" data-combo="win">发送 Windows 开始键</button>
+            <button class="toolbar-menu-item" data-combo="alt_tab">切换远程窗口 (Alt+Tab)</button>
+            <button class="toolbar-menu-item" data-combo="win_d">显示远程桌面 (Win+D)</button>
+            <button class="toolbar-menu-item" data-combo="task_mgr">打开任务管理器</button>
+          </div>
+        </div>
+
+        <div class="toolbar-dropdown-wrap">
+          <button class="toolbar-icon-btn" id="remoteSettingsBtn" title="网络诊断与帧率码率实时调节" aria-label="画质与网络设置">
+            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+          <div class="toolbar-menu tuning-popover hidden" id="remoteSettingsMenu">
+            <div class="tuning-head">
+              <div class="tuning-grade-wrap">
+                <span class="net-dot excellent" id="tuningGradeDot"></span>
+                <span class="tuning-grade-title" id="tuningGradeText">连接极佳 · 局域网直连</span>
+              </div>
+              <span class="tuning-codec-badge" id="tuningCodecBadge">VP9</span>
+            </div>
+
+            <div class="tuning-metrics-grid">
+              <div class="tuning-metric-cell">
+                <span class="tm-label">往返延迟</span>
+                <strong class="tm-val" id="tmRtt">-- ms</strong>
+              </div>
+              <div class="tuning-metric-cell">
+                <span class="tm-label">实时帧率</span>
+                <strong class="tm-val" id="tmFps">-- FPS</strong>
+              </div>
+              <div class="tuning-metric-cell">
+                <span class="tm-label">实时码率</span>
+                <strong class="tm-val" id="tmMbps">-- Mbps</strong>
+              </div>
+              <div class="tuning-metric-cell">
+                <span class="tm-label">画面 / 丢包</span>
+                <strong class="tm-val" id="tmResLoss">-- · 0.0%</strong>
+              </div>
+            </div>
+
+            <div class="tuning-control-group">
+              <div class="tc-label">目标帧率（点击实时无感切换）</div>
+              <div class="tc-seg-row" id="tuningFpsRow">
+                <button class="tc-seg-btn" data-remote-fps="30">30Hz</button>
+                <button class="tc-seg-btn" data-remote-fps="60">60Hz</button>
+                <button class="tc-seg-btn" data-remote-fps="90">90Hz</button>
+                <button class="tc-seg-btn active" data-remote-fps="120">120Hz</button>
+              </div>
+            </div>
+
+            <div class="tuning-control-group">
+              <div class="tc-label">传输码率（点击实时无感切换）</div>
+              <div class="tc-seg-row" id="tuningBitrateRow">
+                <button class="tc-seg-btn" data-remote-bitrate="15">15M</button>
+                <button class="tc-seg-btn" data-remote-bitrate="35">35M</button>
+                <button class="tc-seg-btn active" data-remote-bitrate="60">60M</button>
+                <button class="tc-seg-btn" data-remote-bitrate="100">100M</button>
+              </div>
+            </div>
+
+            <div class="toolbar-menu-sep"></div>
+            <button class="toolbar-menu-item" data-remote-open-settings="1">打开完整设置…</button>
+          </div>
+        </div>
+
+        <button class="toolbar-icon-btn" id="remoteFullscreenBtn" title="进入全屏模式" aria-label="全屏">
+          <svg class="icon-fs-enter" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+          <svg class="icon-fs-exit hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 14 10 14 10 20"></polyline>
+            <polyline points="20 10 14 10 14 4"></polyline>
+            <line x1="14" y1="10" x2="21" y2="3"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
+
+        <span class="toolbar-v-sep"></span>
+
+        <button class="toolbar-end-btn" id="closeRemoteBtn">结束</button>
+      </div>
+    </header>
+
+    <!-- Transparent shield active whenever a toolbar dropdown/settings menu is open,
+         guaranteeing local OS cursor works everywhere and video never steals clicks -->
+    <div class="remote-menu-backdrop hidden" id="remoteMenuBackdrop"></div>
+
+    <!-- Drag-and-Drop File Send Visual Shield -->
+    <div class="remote-drop-overlay hidden" id="remoteDropOverlay">
+      <div class="remote-drop-card">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="17 8 12 3 7 8"></polyline>
+          <line x1="12" y1="3" x2="12" y2="15"></line>
+        </svg>
+        <div class="remote-drop-title" id="remoteDropTitle">松手发送至对方「下载」目录</div>
+        <div class="remote-drop-sub">局域网高速直连 · 自动保留原文件名</div>
+      </div>
+    </div>
+
+    <div class="remote-viewport-area" id="remoteViewportArea">
+      <video id="remoteVideo" class="remote-video-stage" autoplay playsinline tabindex="0"></video>
+    </div>
+  </div>
+
+  <!-- 4-Digit Connection Code Sheet -->
+  <div class="sheet-backdrop hidden" id="pinModal">
+    <div class="sheet-card pin-sheet-card">
+      <div class="sheet-title" id="pinModalTitle">输入连接码</div>
+      <div class="row-sub" id="pinModalDesc">
+        请输入对方电脑界面上显示的 4 位连接码，验证一次后将自动记住。
+      </div>
+      <div class="pin-boxes" id="pinInputGroup">
+        <input type="text" maxlength="1" class="pin-box" inputmode="numeric" />
+        <input type="text" maxlength="1" class="pin-box" inputmode="numeric" />
+        <input type="text" maxlength="1" class="pin-box" inputmode="numeric" />
+        <input type="text" maxlength="1" class="pin-box" inputmode="numeric" />
+      </div>
+      <div id="pinErrorMsg" style="color: var(--accent-red); font-size: 12px; min-height: 17px;"></div>
+      <button class="text-action-link" id="cancelPinBtn" style="color: var(--text-secondary);">取消</button>
+    </div>
+  </div>
+
+  <div class="file-transfer-hud hidden" id="fileTransferHud">
+    <div class="fth-top">
+      <span class="fth-title" id="fthTitle">正在传输文件…</span>
+      <span class="fth-meta" id="fthMeta">0%</span>
+    </div>
+    <div class="fth-bar-track" id="fthBarTrack">
+      <div class="fth-bar-fill" id="fthBarFill" style="width: 0%"></div>
+    </div>
+    <div class="fth-actions hidden" id="fthActions">
+      <button class="fth-link-btn" id="fthRevealBtn">打开所在文件夹</button>
+      <button class="fth-close-btn" id="fthDismissBtn" aria-label="关闭">✕</button>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastContainer"></div>
+
+  <script src="./audioPlayer.js"></script>
+  <script src="./webrtcEngine.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

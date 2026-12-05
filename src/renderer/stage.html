@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OneGlass Display</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #000;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+      color: #f5f5f7;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #stageWrap {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      background: #000;
+      display: grid;
+      place-items: center;
+    }
+
+    #stageVideo {
+      width: 100vw;
+      height: 100vh;
+      object-fit: contain;
+      outline: none;
+      cursor: none;
+    }
+
+    /* Minimal spinner only while initial video frame is handshaking */
+    #waitingSpinner {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border: 2px solid rgba(255, 255, 255, 0.16);
+      border-top-color: rgba(255, 255, 255, 0.78);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      pointer-events: none;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Invisible 80px corner dwell zone at top-right: zero visual clutter during normal use */
+    #cornerHotspot {
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: 90px;
+      height: 4px;
+      z-index: 40;
+    }
+
+    /* Subtle native macOS menulet button — only appears if user rests mouse in top-right corner for 0.8s */
+    #cornerExitAction {
+      position: fixed;
+      top: 10px;
+      right: 12px;
+      z-index: 50;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-6px);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      background: rgba(30, 30, 32, 0.86);
+      backdrop-filter: blur(16px);
+      border: 0.5px solid rgba(255, 255, 255, 0.18);
+      color: #f5f5f7;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 12px;
+      border-radius: 7px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+      cursor: default;
+    }
+
+    #cornerExitAction.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+
+    #cornerExitAction:hover {
+      background: rgba(48, 48, 52, 0.94);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="cornerHotspot"></div>
+  <button id="cornerExitAction" title="快捷键 Ctrl+Alt+Shift+Q">断开拓展显示</button>
+
+  <div id="stageWrap">
+    <video id="stageVideo" autoplay playsinline tabindex="0"></video>
+    <div id="waitingSpinner"></div>
+  </div>
+
+  <script src="./audioPlayer.js"></script>
+  <script src="./webrtcEngine.js"></script>
+  <script src="./stage.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "name": "oneglass",
+  "productName": "OneGlass",
+  "version": "1.0.0",
+  "description": "Low-latency LAN Display Takeover, Extended Virtual Screen & Cross-Platform Remote Control Hub",
+  "main": "src/main/index.js",
+  "scripts": {
+    "build:mac-helper": "clang -O2 -fobjc-arc -framework Foundation -framework CoreGraphics -framework ApplicationServices -framework AppKit -framework CoreAudio native/mac/mac_helper.m -o native/bin/mac-helper",
+    "build:win-helper": "cd native/win && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags=\"-s -w\" -o ../bin/win-helper.exe .",
+    "build:native": "mkdir -p native/bin && npm run build:mac-helper && npm run build:win-helper",
+    "start": "electron .",
+    "dev": "ONEGLASS_DEV=1 electron .",
+    "pack:mac": "npx @electron/packager . \"OneGlass\" --electron-version=33.4.11 --platform=darwin --arch=arm64 --icon=assets/icon.icns --app-bundle-id=com.oneglass.app --out=dist --overwrite --extra-resource=native/bin --ignore=\"^/dist\" && (/usr/libexec/PlistBuddy -c \"Add :NSAudioCaptureUsageDescription string '用于将本机系统音频实时投射到共享显示器或远程控制端播放'\" \"dist/OneGlass-darwin-arm64/OneGlass.app/Contents/Info.plist\" 2>/dev/null || true) && codesign --force --deep --sign - \"dist/OneGlass-darwin-arm64/OneGlass.app\"",
+    "pack:win": "npx @electron/packager . \"OneGlass\" --electron-version=33.4.11 --platform=win32 --arch=x64 --out=dist --overwrite --extra-resource=native/bin --ignore=\"^/dist\" && node scripts/patch_win_exe_icon.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.3.6",
+    "electron": "^33.4.0",
+    "resedit": "^3.1.1"
+  }
+}
