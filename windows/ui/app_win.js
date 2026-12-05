@@ -184,12 +184,12 @@
     let hasKey = false;
     let tsCounter = 0;
 
-    function configureAvcCDecoder(sps, pps) {
+    async function configureAvcCDecoder(sps, pps) {
       const p = sps[1].toString(16).padStart(2, '0');
       const c = sps[2].toString(16).padStart(2, '0');
       const l = sps[3].toString(16).padStart(2, '0');
       const codecStr = 'avc1.' + p + c + l;
-      const sig = codecStr + ':' + sps.length + ':' + pps.length + ':' + (useSoftware ? 'sw' : 'hw');
+      const sig = Array.from(sps).join(',') + '|' + Array.from(pps).join(',') + '|' + (useSoftware ? 'sw' : 'hw');
       if (decoder && decoder.state === 'configured' && activeSig === sig) {
         return true;
       }
@@ -215,26 +215,35 @@
           }
         },
         error: function () {
-          useSoftware = !useSoftware;
+          useSoftware = true;
           activeSig = '';
           hasKey = false;
           rpc('request_idr');
         }
       });
 
+      const accelModes = useSoftware ? ['prefer-software'] : ['no-preference', 'prefer-software'];
       const codecs = [codecStr, 'avc1.42e02a', 'avc1.4d0033', 'avc1.640033'];
-      for (let i = 0; i < codecs.length; i++) {
-        try {
-          decoder.configure({
+      for (let m = 0; m < accelModes.length; m++) {
+        for (let i = 0; i < codecs.length; i++) {
+          const cfg = {
             codec: codecs[i],
             description: avcC,
             optimizeForLatency: true,
-            hardwareAcceleration: useSoftware ? 'prefer-software' : 'no-preference'
-          });
-          activeSig = sig;
-          hasKey = false;
-          return true;
-        } catch (_) {}
+            hardwareAcceleration: accelModes[m]
+          };
+          try {
+            if (typeof VideoDecoder.isConfigSupported === 'function') {
+              const sup = await VideoDecoder.isConfigSupported(cfg);
+              if (!sup || !sup.supported) continue;
+            }
+            decoder.configure(cfg);
+            if (accelModes[m] === 'prefer-software') useSoftware = true;
+            activeSig = Array.from(sps).join(',') + '|' + Array.from(pps).join(',') + '|' + (useSoftware ? 'sw' : 'hw');
+            hasKey = false;
+            return true;
+          } catch (_) {}
+        }
       }
       return false;
     }
@@ -300,7 +309,7 @@
               const isKey = isKeyFlag || hasIdrSlice;
 
               if (isKey && lastSps && lastPps) {
-                if (!configureAvcCDecoder(lastSps, lastPps)) continue;
+                if (!(await configureAvcCDecoder(lastSps, lastPps))) continue;
                 hasKey = true;
               } else if (!hasKey || !decoder || decoder.state !== 'configured') {
                 rpc('request_idr');

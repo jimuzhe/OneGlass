@@ -1019,8 +1019,19 @@ impl HubEngine {
 
         let pid = conn.peer_id.lock().unwrap().clone();
         if !pid.is_empty() {
-            self.connections.write().unwrap().remove(&pid);
-            self.handle_peer_disconnected(&pid);
+            let mut removed_current = false;
+            {
+                let mut map = self.connections.write().unwrap();
+                if let Some(cur) = map.get(&pid) {
+                    if Arc::ptr_eq(cur, &conn) {
+                        map.remove(&pid);
+                        removed_current = true;
+                    }
+                }
+            }
+            if removed_current {
+                self.handle_peer_disconnected(&pid);
+            }
         }
     }
 
@@ -1060,16 +1071,60 @@ impl HubEngine {
                 }));
             }
             "hello_ack" => {
+                let is_trusted = msg.get("trusted").and_then(|v| v.as_bool()).unwrap_or(false);
                 if let Some(pid) = msg.get("deviceId").and_then(|v| v.as_str()) {
-                    *conn.peer_id.lock().unwrap() = pid.to_string();
-                    self.connections
-                        .write()
-                        .unwrap()
-                        .insert(pid.to_string(), conn.clone());
+                    if !pid.is_empty() {
+                        *conn.peer_id.lock().unwrap() = pid.to_string();
+                        self.connections
+                            .write()
+                            .unwrap()
+                            .insert(pid.to_string(), conn.clone());
+                        if !is_trusted && self.config.read().trusted_peers.contains_key(pid) {
+                            let pid_owned = pid.to_string();
+                            self.config.update(|c| {
+                                c.trusted_peers.remove(&pid_owned);
+                            });
+                        }
+                    }
                 }
-                if msg.get("trusted").and_then(|v| v.as_bool()) == Some(true) {
-                    conn.authenticated.store(true, Ordering::SeqCst);
+                conn.authenticated.store(is_trusted, Ordering::SeqCst);
+            }
+            "auth_required" => {
+                conn.authenticated.store(false, Ordering::SeqCst);
+                let pid = conn.peer_id.lock().unwrap().clone();
+                if !pid.is_empty() {
+                    let pid_owned = pid.clone();
+                    self.config.update(|c| {
+                        c.trusted_peers.remove(&pid_owned);
+                    });
                 }
+                if let Some(rem) = self.remote_target.read().unwrap().clone() {
+                    if pid.is_empty() || pid == rem.device_id {
+                        self.stop_remote_session();
+                        *self.pin_error_code.write().unwrap() = None;
+                        *self.pending_pin_peer.write().unwrap() = Some((rem, "remote".into()));
+                        return;
+                    }
+                }
+                let ext_hid = self.extend_host_id.read().unwrap().clone();
+                if let Some(hid) = ext_hid {
+                    if pid.is_empty() || pid == hid {
+                        self.stop_extend_session(false);
+                        if let Some(peer) = self.peers.read().unwrap().get(&hid).cloned() {
+                            *self.pin_error_code.write().unwrap() = None;
+                            *self.pending_pin_peer.write().unwrap() = Some((peer, "extend".into()));
+                        }
+                    }
+                }
+            }
+            "remote_error" => {
+                let code = msg
+                    .get("errorCode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("ERR_NO_CAPTURE_SOURCE");
+                self.stop_remote_session();
+                let loc = crate::config::resolve_locale(&self.config.read().language);
+                self.show_toast(crate::config::tr(loc, code).to_string());
             }
             "pair_request" => {
                 let req_id = msg.get("requestId").and_then(|v| v.as_str()).unwrap_or("");
@@ -1137,6 +1192,28 @@ impl HubEngine {
             }
             "extend_join" => {
                 let cfg = self.config.read();
+                if !conn.authenticated.load(Ordering::Relaxed) {
+                    let in_pid = msg.get("deviceId").and_then(|v| v.as_str()).unwrap_or("");
+                    let in_ts = msg
+                        .get("ts")
+                        .and_then(|v| v.as_i64())
+                        .map(|n| n.to_string())
+                        .unwrap_or_default();
+                    let in_sig = msg.get("sig").and_then(|v| v.as_str()).unwrap_or("");
+                    let ok = cfg
+                        .trusted_peers
+                        .get(in_pid)
+                        .map(|tp| hmac_verify_hex(&tp.shared_secret, in_pid, &in_ts, in_sig))
+                        .unwrap_or(false);
+                    if ok {
+                        conn.authenticated.store(true, Ordering::SeqCst);
+                        *conn.peer_id.lock().unwrap() = in_pid.to_string();
+                        self.connections
+                            .write()
+                            .unwrap()
+                            .insert(in_pid.to_string(), conn.clone());
+                    }
+                }
                 if !conn.authenticated.load(Ordering::Relaxed) && cfg.require_pin_pairing {
                     conn.send_json(&json!({"type": "auth_required"}));
                     return;
@@ -1200,6 +1277,28 @@ impl HubEngine {
             }
             "remote_start" => {
                 let cfg = self.config.read();
+                if !conn.authenticated.load(Ordering::Relaxed) {
+                    let in_pid = msg.get("deviceId").and_then(|v| v.as_str()).unwrap_or("");
+                    let in_ts = msg
+                        .get("ts")
+                        .and_then(|v| v.as_i64())
+                        .map(|n| n.to_string())
+                        .unwrap_or_default();
+                    let in_sig = msg.get("sig").and_then(|v| v.as_str()).unwrap_or("");
+                    let ok = cfg
+                        .trusted_peers
+                        .get(in_pid)
+                        .map(|tp| hmac_verify_hex(&tp.shared_secret, in_pid, &in_ts, in_sig))
+                        .unwrap_or(false);
+                    if ok {
+                        conn.authenticated.store(true, Ordering::SeqCst);
+                        *conn.peer_id.lock().unwrap() = in_pid.to_string();
+                        self.connections
+                            .write()
+                            .unwrap()
+                            .insert(in_pid.to_string(), conn.clone());
+                    }
+                }
                 if !conn.authenticated.load(Ordering::Relaxed) && cfg.require_pin_pairing {
                     conn.send_json(&json!({"type": "auth_required"}));
                     return;
@@ -1260,6 +1359,9 @@ impl HubEngine {
             }
             "request_idr" => {
                 self.outbound_force_idr.store(true, Ordering::Relaxed);
+                self.inbound_force_idr.store(true, Ordering::Relaxed);
+            }
+            "stream_reconfig" => {
                 self.inbound_force_idr.store(true, Ordering::Relaxed);
             }
             "cursor_shape" => {
@@ -1634,6 +1736,12 @@ impl HubEngine {
         *self.extend_monitor_id.write().unwrap() = Some(monitor_id.to_string());
         *self.extend_status.write().unwrap() = "connecting".into();
 
+        let ts = now_ms() as i64;
+        let sig = cfg
+            .trusted_peers
+            .get(&peer.device_id)
+            .map(|tp| hmac_sign_hex(&tp.shared_secret, &format!("{}:{}", cfg.device_id, ts)))
+            .unwrap_or_default();
         conn.send_json(&json!({
             "type": "extend_join",
             "deviceId": cfg.device_id,
@@ -1641,6 +1749,8 @@ impl HubEngine {
             "platform": "win32",
             "monitorId": monitor_id,
             "sessionId": sid,
+            "ts": ts,
+            "sig": sig,
         }));
     }
 
@@ -1765,6 +1875,12 @@ impl HubEngine {
             }
         }
 
+        let ts = now_ms() as i64;
+        let sig = cfg
+            .trusted_peers
+            .get(&peer.device_id)
+            .map(|tp| hmac_sign_hex(&tp.shared_secret, &format!("{}:{}", cfg.device_id, ts)))
+            .unwrap_or_default();
         conn.send_json(&json!({
             "type": "remote_start",
             "sessionId": sid,
@@ -1776,6 +1892,8 @@ impl HubEngine {
             "muteTargetSpeakers": cfg.remote_options.mute_target_speakers,
             "deviceId": cfg.device_id,
             "deviceName": cfg.device_name,
+            "ts": ts,
+            "sig": sig,
         }));
 
         if cfg.remote_options.sync_clipboard {

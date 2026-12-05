@@ -80,6 +80,8 @@ extension AppController {
         outboundExtendConn = conn
         mediaUDP.sendPunch(toIP: host.ip, toPort: host.mediaPort)
 
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let sig = configStore.computeHmac(peerId: host.deviceId, timestampMs: ts) ?? ""
         conn.sendJSON([
             "type": "extend_join",
             "sessionId": sid,
@@ -87,7 +89,9 @@ extension AppController {
             "mediaPort": Int(mediaUDP.boundPort),
             "deviceId": configStore.data.deviceId,
             "deviceName": configStore.data.deviceName,
-            "platform": "darwin"
+            "platform": "darwin",
+            "ts": ts,
+            "sig": sig
         ])
 
         let (joined, authRequired, errKey) = await withCheckedContinuation { (cont: CheckedContinuation<(Bool, Bool, String?), Never>) in
@@ -278,6 +282,8 @@ extension AppController {
         audioPlayer.muted = true
         mediaUDP.sendPunch(toIP: peer.ip, toPort: peer.mediaPort)
 
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let sig = configStore.computeHmac(peerId: peer.deviceId, timestampMs: ts) ?? ""
         conn.sendJSON([
             "type": "remote_start",
             "sessionId": sid,
@@ -288,7 +294,9 @@ extension AppController {
             "streamAudio": false,
             "muteTargetSpeakers": rem.muteTargetSpeakers,
             "deviceId": configStore.data.deviceId,
-            "deviceName": configStore.data.deviceName
+            "deviceName": configStore.data.deviceName,
+            "ts": ts,
+            "sig": sig
         ])
 
         if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
@@ -407,8 +415,19 @@ extension AppController {
             ])
 
         case "hello_ack":
-            if let pid = msg["deviceId"] as? String {
+            if let pid = msg["deviceId"] as? String, !pid.isEmpty {
                 controlServer.registerConnection(conn, for: pid)
+                let isTrusted = (msg["trusted"] as? Bool) ?? false
+                if isTrusted {
+                    conn.authenticated = true
+                } else if configStore.data.trustedPeers[pid] != nil {
+                    conn.authenticated = false
+                    configStore.data.trustedPeers.removeValue(forKey: pid)
+                    configStore.save()
+                    if let idx = peers.firstIndex(where: { $0.deviceId == pid }) {
+                        peers[idx].trusted = false
+                    }
+                }
             }
 
         case "pair_request":
@@ -453,10 +472,38 @@ extension AppController {
             }
 
         case "auth_required":
+            if let pid = conn.peerId, !pid.isEmpty {
+                conn.authenticated = false
+                if configStore.data.trustedPeers.removeValue(forKey: pid) != nil {
+                    configStore.save()
+                }
+                if let idx = peers.firstIndex(where: { $0.deviceId == pid }) {
+                    peers[idx].trusted = false
+                }
+            }
             if let cont = pendingExtendJoinContinuation {
                 pendingExtendJoinContinuation = nil
                 cont.resume(returning: (false, true, "ERR_AUTH_REQUIRED"))
+                return
             }
+            if let target = remoteTarget, (conn.peerId == nil || conn.peerId == target.deviceId) {
+                let savedMon = remoteMonitorId
+                stopRemoteControlSession()
+                var updatedTarget = target
+                updatedTarget.trusted = false
+                promptPin(for: updatedTarget) { [weak self] in
+                    Task { @MainActor [weak self] in
+                        if let fresh = self?.peers.first(where: { $0.deviceId == updatedTarget.deviceId }) {
+                            await self?.startRemoteControlSession(peer: fresh, monitorId: savedMon)
+                        }
+                    }
+                }
+            }
+
+        case "remote_error":
+            let code = (msg["errorCode"] as? String) ?? "ERR_NO_CAPTURE_SOURCE"
+            stopRemoteControlSession()
+            showToast(t(code))
 
         case "extend_rejected":
             if let cont = pendingExtendJoinContinuation {
@@ -486,6 +533,15 @@ extension AppController {
             }
 
         case "extend_join":
+            if !conn.authenticated {
+                let inPid = (msg["deviceId"] as? String) ?? conn.peerId ?? ""
+                let inTs = (msg["ts"] as? Int64) ?? Int64((msg["ts"] as? Int) ?? 0)
+                let inSig = (msg["sig"] as? String) ?? ""
+                if !inPid.isEmpty && configStore.verifyPeerHmac(peerId: inPid, timestampMs: inTs, sigHex: inSig) {
+                    conn.authenticated = true
+                    controlServer.registerConnection(conn, for: inPid)
+                }
+            }
             if !conn.authenticated && configStore.data.requirePinPairing {
                 conn.sendJSON(["type": "auth_required"])
                 return
@@ -506,6 +562,15 @@ extension AppController {
             handleHostStackRemove(peerId: pid)
 
         case "remote_start":
+            if !conn.authenticated {
+                let inPid = (msg["deviceId"] as? String) ?? conn.peerId ?? ""
+                let inTs = (msg["ts"] as? Int64) ?? Int64((msg["ts"] as? Int) ?? 0)
+                let inSig = (msg["sig"] as? String) ?? ""
+                if !inPid.isEmpty && configStore.verifyPeerHmac(peerId: inPid, timestampMs: inTs, sigHex: inSig) {
+                    conn.authenticated = true
+                    controlServer.registerConnection(conn, for: inPid)
+                }
+            }
             if !conn.authenticated && configStore.data.requirePinPairing {
                 conn.sendJSON(["type": "auth_required"])
                 return
@@ -538,10 +603,17 @@ extension AppController {
             syncSystemAudioTap()
 
         case "stream_reconfig":
-            let fps = (msg["fps"] as? Int) ?? 60
+            let fps = min(60, max(15, (msg["fps"] as? Int) ?? 60))
             let br = (msg["bitrateMbps"] as? Int) ?? 35
-            inboundRemoteEncoder.configure(width: 2560, height: 1440, fps: fps, bitrateMbps: br)
-            Task { await inboundRemoteCapture.update(width: 2560, height: 1440, fps: fps) }
+            let chosen = monitors.first(where: { UInt32($0.id) == inboundRemoteMonitorId }) ?? monitors.first
+            let rawW = Double(chosen?.physW ?? 2560)
+            let rawH = Double(chosen?.physH ?? 1440)
+            let scale = min(1.0, min(1920.0 / max(1.0, rawW), 1200.0 / max(1.0, rawH)))
+            let w = max(640, Int(rawW * scale) & ~1)
+            let h = max(360, Int(rawH * scale) & ~1)
+            inboundRemoteEncoder.configure(width: w, height: h, fps: fps, bitrateMbps: br)
+            inboundRemoteEncoder.requestKeyframe()
+            Task { await inboundRemoteCapture.update(width: w, height: h, fps: fps) }
 
         case "request_idr":
             outboundEncoder.requestKeyframe()
@@ -645,8 +717,18 @@ extension AppController {
         inboundRemoteCapture.onFrame = { [weak self] pix, pts in
             self?.inboundRemoteEncoder.encode(pixelBuffer: pix, pts: pts)
         }
-        try? await inboundRemoteCapture.start(displayID: dispID, width: w, height: h, fps: safeFps)
-        syncSystemAudioTap()
+        do {
+            try await inboundRemoteCapture.start(displayID: dispID, width: w, height: h, fps: safeFps)
+            syncSystemAudioTap()
+        } catch {
+            conn.sendJSON(["type": "remote_error", "errorCode": "ERR_NO_CAPTURE_SOURCE"])
+            refreshPermissions()
+            if !screenGranted && NSApp != nil {
+                startOnboarding(step: 0)
+                NSApplication.shared.activate(ignoringOtherApps: true)
+            }
+            showToast(t("screenPermRequiredToast"))
+        }
     }
 
     private func stopInboundRemoteSender() async {

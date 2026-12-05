@@ -34,11 +34,11 @@ const GUID_VIDEO_FORMAT_NV12: GUID = GUID::from_u128(0x3231564e_0000_0010_8000_0
 #[cfg(windows)]
 const CODECAPI_LOW_LATENCY: GUID = GUID::from_u128(0x9c27891a_ed7a_40e1_88e8_b22727a024ee);
 #[cfg(windows)]
-const CODECAPI_GOP_SIZE: GUID = GUID::from_u128(0x73c64b0d_c18a_4c7d_9587_329a6c37b7f0);
+const CODECAPI_GOP_SIZE: GUID = GUID::from_u128(0x95f31b26_95a4_41aa_9303_246a7fc6eef1);
 #[cfg(windows)]
-const CODECAPI_BPICTURE_COUNT: GUID = GUID::from_u128(0x30f641fa_d0a0_45dc_8790_d1796787002b);
+const CODECAPI_BPICTURE_COUNT: GUID = GUID::from_u128(0x8d390aac_dc5c_4200_b57f_814d04babab2);
 #[cfg(windows)]
-const CODECAPI_FORCE_IDR: GUID = GUID::from_u128(0x398c1b98_8353_475a_9ef2_8f265d263ee4);
+const CODECAPI_FORCE_IDR: GUID = GUID::from_u128(0x398c1b98_8353_475a_9ef2_8f265d260345);
 
 pub struct DecodedRgbaFrame {
     pub width: usize,
@@ -393,14 +393,15 @@ unsafe fn apply_low_latency_codec_props(mft: &IMFTransform, fps: u32, is_encoder
         if is_encoder {
             let vt_zero = VARIANT::from(0u32);
             let _ = codec.SetValue(&CODECAPI_BPICTURE_COUNT, &vt_zero);
-            let vt_gop = VARIANT::from(fps * 2);
+            let vt_gop = VARIANT::from(fps.max(15));
             let _ = codec.SetValue(&CODECAPI_GOP_SIZE, &vt_gop);
         }
     }
     if let Ok(attrs) = mft.GetAttributes() {
         let _ = attrs.SetUINT32(&CODECAPI_LOW_LATENCY, 1);
         if is_encoder {
-            let _ = attrs.SetUINT32(&CODECAPI_GOP_SIZE, fps * 2);
+            let _ = attrs.SetUINT32(&CODECAPI_BPICTURE_COUNT, 0);
+            let _ = attrs.SetUINT32(&CODECAPI_GOP_SIZE, fps.max(15));
         }
     }
 }
@@ -504,7 +505,10 @@ unsafe fn try_create_encoder_mft(
                     .GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut tmp, None)
                     .is_ok()
                 {
-                    seq_header = tmp;
+                    let parsed = extract_sps_pps_nals(&tmp);
+                    if !parsed.is_empty() {
+                        seq_header = parsed;
+                    }
                 }
             }
         }
@@ -650,7 +654,10 @@ unsafe fn drain_mft_outputs<F: FnMut(&[u8])>(
                                     .GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut hdr, None)
                                     .is_ok()
                                 {
-                                    *seq_header_out = hdr;
+                                    let parsed = extract_sps_pps_nals(&hdr);
+                                    if !parsed.is_empty() {
+                                        *seq_header_out = parsed;
+                                    }
                                 }
                             }
                         }

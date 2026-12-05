@@ -188,7 +188,7 @@ final class AppController: ObservableObject {
         }
 
         controlServer.onControlMessage = { [weak self] conn, msg in
-            Task { @MainActor [weak self] in
+            DispatchQueue.main.async { [weak self] in
                 self?.handleControlMessage(conn: conn, msg: msg)
             }
         }
@@ -230,7 +230,7 @@ final class AppController: ObservableObject {
         }
 
         controlServer.onPeerDisconnected = { [weak self] pid in
-            Task { @MainActor [weak self] in
+            DispatchQueue.main.async { [weak self] in
                 self?.handlePeerDisconnected(pid)
             }
         }
@@ -295,7 +295,7 @@ final class AppController: ObservableObject {
             }
         }
 
-        if !configStore.data.onboardingCompleted && (!screenGranted || !axGranted) {
+        if !screenGranted || !axGranted {
             startOnboarding(step: screenGranted ? 1 : 0)
         }
     }

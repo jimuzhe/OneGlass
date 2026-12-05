@@ -166,20 +166,65 @@ class ControlClient:
             hdr += chunk
         if b"101" not in hdr:
             raise RuntimeError(f"Unexpected upgrade response: {hdr!r}")
-        self.buf = b""
+        self.buf = bytearray()
+        self.binary_frames = []
 
     def send(self, obj: dict) -> None:
         self.sock.sendall((json.dumps(obj) + "\n").encode("utf-8"))
 
     def recv(self, timeout: float = 4.0) -> dict:
         self.sock.settimeout(timeout)
-        while b"\n" not in self.buf:
-            chunk = self.sock.recv(4096)
+        while True:
+            while self.buf and self.buf[0] in (0x0A, 0x0D, 0x20, 0x09):
+                del self.buf[0]
+            if self.buf:
+                if self.buf[0] == 0x01:
+                    if len(self.buf) >= 12 and self.buf[1] == 0x4F:
+                        pkt_type = self.buf[2]
+                        flags = self.buf[3]
+                        s_hash, p_len = struct.unpack_from("<II", self.buf, 4)
+                        if len(self.buf) >= 12 + p_len:
+                            payload = bytes(self.buf[12 : 12 + p_len])
+                            del self.buf[: 12 + p_len]
+                            self.binary_frames.append((pkt_type, flags, s_hash, payload))
+                            continue
+                else:
+                    nl = self.buf.find(b"\n")
+                    if nl != -1:
+                        line = bytes(self.buf[:nl])
+                        del self.buf[: nl + 1]
+                        return json.loads(line.decode("utf-8"))
+
+            chunk = self.sock.recv(65536)
             if not chunk:
-                raise RuntimeError("EOF waiting for JSON line")
-            self.buf += chunk
-        line, self.buf = self.buf.split(b"\n", 1)
-        return json.loads(line.decode("utf-8"))
+                raise RuntimeError("EOF waiting for JSON/binary message")
+            self.buf.extend(chunk)
+
+    def drain_media_briefly(self, duration_sec: float = 0.35) -> None:
+        end = time.time() + duration_sec
+        self.sock.settimeout(0.08)
+        while time.time() < end:
+            try:
+                chunk = self.sock.recv(65536)
+                if not chunk:
+                    break
+                self.buf.extend(chunk)
+                while self.buf and self.buf[0] in (0x0A, 0x0D, 0x20, 0x09):
+                    del self.buf[0]
+                if len(self.buf) >= 12 and self.buf[0] == 0x01 and self.buf[1] == 0x4F:
+                    pkt_type = self.buf[2]
+                    flags = self.buf[3]
+                    s_hash, p_len = struct.unpack_from("<II", self.buf, 4)
+                    if len(self.buf) >= 12 + p_len:
+                        payload = bytes(self.buf[12 : 12 + p_len])
+                        del self.buf[: 12 + p_len]
+                        self.binary_frames.append((pkt_type, flags, s_hash, payload))
+                    else:
+                        break
+                else:
+                    break
+            except Exception:
+                pass
 
     def close(self) -> None:
         try:
@@ -275,19 +320,57 @@ def run_live_protocol_e2e(bin_path: Path) -> None:
         secret_a = good_a["sharedSecret"]
         cli_a.close()
 
-        # Reconnect Peer A using HMAC hello (zero PIN re-entry)
+        # Reconnect Peer A using HMAC hello + back-to-back remote_start in ONE TCP write (FIFO race test!)
         cli_a = ControlClient(ctrl_port)
         ts_now = int(time.time() * 1000)
-        cli_a.send({
+        sig_a = sign_hmac(secret_a, "peer_mac_a", ts_now)
+        hello_line = json.dumps({
             "type": "hello",
             "deviceId": "peer_mac_a",
             "deviceName": "MacBook A",
             "platform": "darwin",
             "ts": ts_now,
-            "sig": sign_hmac(secret_a, "peer_mac_a", ts_now),
-        })
+            "sig": sig_a,
+        }) + "\n"
+        rem_start_line = json.dumps({
+            "type": "remote_start",
+            "sessionId": "rem-fifo-test",
+            "monitorId": mon_id,
+            "mediaPort": 45999,
+            "fps": 30,
+            "bitrateMbps": 15,
+            "streamAudio": False,
+            "deviceId": "peer_mac_a",
+            "deviceName": "MacBook A",
+            "ts": ts_now,
+            "sig": sig_a,
+        }) + "\n"
+        cli_a.sock.sendall((hello_line + rem_start_line).encode("utf-8"))
         ack_a = cli_a.recv()
         assert ack_a["type"] == "hello_ack" and ack_a["trusted"] is True
+        cli_a.drain_media_briefly(0.45)
+        cli_a.send({"type": "remote_stop", "sessionId": "rem-fifo-test"})
+        if b"\n" in cli_a.buf:
+            maybe_err = cli_a.recv()
+            assert maybe_err.get("type") in ("remote_error", "cursor_shape"), f"Unexpected msg: {maybe_err}"
+        if cli_a.binary_frames:
+            vid_frames = [f for f in cli_a.binary_frames if f[0] == 0x01]
+            ok(f"Live remote_start streamed {len(vid_frames)} real H.264 frame(s) ({len(vid_frames[0][3])} bytes IDR) over TCP!")
+
+        # Out-of-sync trust test: stale/unpaired client sending remote_start MUST immediately get auth_required
+        cli_stale = ControlClient(ctrl_port)
+        cli_stale.send({
+            "type": "remote_start",
+            "sessionId": "rem-stale",
+            "monitorId": mon_id,
+            "deviceId": "peer_stale_win",
+            "deviceName": "Win Stale",
+            "ts": ts_now,
+            "sig": "00" * 32,
+        })
+        stale_reply = cli_stale.recv()
+        assert stale_reply["type"] == "auth_required", f"Expected auth_required, got {stale_reply}"
+        cli_stale.close()
 
         # Pair Peer B
         cli_b = ControlClient(ctrl_port)
@@ -449,10 +532,19 @@ def run_live_protocol_e2e(bin_path: Path) -> None:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def audit_windows_js_syntax() -> None:
+    node_bin = shutil.which("node")
+    if node_bin:
+        for js_file in (ROOT / "windows" / "ui").glob("*.js"):
+            subprocess.check_call([node_bin, "--check", str(js_file)])
+        ok("Windows WebView2 JS syntax verified via node --check")
+
+
 def main() -> None:
     mac_bin = ROOT / "macos" / ".build" / "OneGlass"
     audit_locales_and_keys()
     audit_zero_hardcoded_cjk_and_privacy()
+    audit_windows_js_syntax()
     audit_macos_binary_symbols(mac_bin)
     run_live_protocol_e2e(mac_bin)
     print("\nALL V2 VERIFICATION CHECKS PASSED!")

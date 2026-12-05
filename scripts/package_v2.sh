@@ -113,7 +113,15 @@ for lang, (scr, aud) in info_strings.items():
 PY
 
 xattr -cr "$APP_DIR"
-codesign --force --deep --sign - "$APP_DIR"
+SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
+if [ -z "$SIGN_ID" ]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/{print $2; exit}')"
+fi
+if [ -z "$SIGN_ID" ]; then
+  SIGN_ID="-"
+fi
+echo "==> Signing OneGlass.app (identity present: $([ "$SIGN_ID" != "-" ] && echo yes || echo adhoc))..."
+codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
 
 rm -f dist/OneGlass-macOS-arm64.zip

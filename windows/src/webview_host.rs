@@ -287,13 +287,16 @@ unsafe fn configure_and_navigate_controller(ctrl: *mut c_void, hwnd: HWND, url: 
         let mut settings: *mut c_void = std::ptr::null_mut();
         if get_settings(wv, &mut settings).0 >= 0 && !settings.is_null() {
             let st_vtbl = *(settings as *const *const usize);
-            // Slot 10: SetIsStatusBarEnabled(FALSE), Slot 14: SetAreDefaultContextMenusEnabled(FALSE)
+            // Slot 10: SetIsStatusBarEnabled(FALSE), Slot 14: SetAreDefaultContextMenusEnabled(FALSE), Slot 18: SetIsZoomControlEnabled(FALSE)
             let set_status: unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT =
                 std::mem::transmute(*st_vtbl.add(10));
             let set_ctx_menu: unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT =
                 std::mem::transmute(*st_vtbl.add(14));
+            let set_zoom_ctrl: unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT =
+                std::mem::transmute(*st_vtbl.add(18));
             let _ = set_status(settings, BOOL(0));
             let _ = set_ctx_menu(settings, BOOL(0));
+            let _ = set_zoom_ctrl(settings, BOOL(0));
             com_release(settings);
         }
 
