@@ -1055,6 +1055,36 @@ impl HubEngine {
                             .unwrap_or(false);
                         input_win32::inject_key_code(code, kind == "keydown", swap);
                     }
+                    "combo" => {
+                        let combo = msg.get("combo").and_then(|v| v.as_str()).unwrap_or("");
+                        let seq: &[(&str, bool)] = match combo {
+                            "win" => &[("MetaLeft", true), ("MetaLeft", false)],
+                            "alt_tab" => &[
+                                ("AltLeft", true),
+                                ("Tab", true),
+                                ("Tab", false),
+                                ("AltLeft", false),
+                            ],
+                            "win_d" => &[
+                                ("MetaLeft", true),
+                                ("KeyD", true),
+                                ("KeyD", false),
+                                ("MetaLeft", false),
+                            ],
+                            "task_mgr" => &[
+                                ("ControlLeft", true),
+                                ("ShiftLeft", true),
+                                ("Escape", true),
+                                ("Escape", false),
+                                ("ShiftLeft", false),
+                                ("ControlLeft", false),
+                            ],
+                            _ => &[],
+                        };
+                        for &(code, down) in seq {
+                            input_win32::inject_key_code(code, down, false);
+                        }
+                    }
                     "reset_modifiers" => input_win32::reset_modifiers(),
                     _ => {}
                 }

@@ -2,7 +2,10 @@ use crate::config::{resolve_locale, tr, tr_vars};
 use crate::generated_i18n::{LINK_APP_STORE_REVIEW, LINK_PRIVACY, LINK_SUPPORT};
 use crate::hub::HubEngine;
 use crate::input_win32::open_external_target;
-use eframe::egui;
+use crate::ui_widgets::{
+    apple_card_frame, apple_menu_pill, apple_primary_btn, apple_switch, Palette,
+};
+use eframe::egui::{self, Color32, FontId, Pos2, Rect, Rounding, Sense, Stroke, TextureHandle, Vec2};
 use std::sync::Arc;
 
 const LABEL_ZH_HANS: &str = "\u{7B80}\u{4F53}\u{4E2D}\u{6587}";
@@ -33,22 +36,18 @@ impl Default for SettingsUiState {
     }
 }
 
-fn settings_card_frame(dark: bool) -> egui::Frame {
-    let fill = if dark {
-        egui::Color32::from_rgb(32, 32, 36)
-    } else {
-        egui::Color32::WHITE
-    };
-    let stroke_c = if dark {
-        egui::Color32::from_rgb(52, 52, 58)
-    } else {
-        egui::Color32::from_rgb(228, 228, 233)
-    };
-    egui::Frame::none()
-        .fill(fill)
-        .rounding(egui::Rounding::same(10.0))
-        .stroke(egui::Stroke::new(1.0, stroke_c))
-        .inner_margin(egui::Margin::symmetric(16.0, 6.0))
+fn section_header(ui: &mut egui::Ui, text: &str, pal: &Palette) {
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(text)
+                .size(12.0)
+                .strong()
+                .color(pal.text_secondary),
+        );
+    });
+    ui.add_space(5.0);
 }
 
 fn aligned_row<R>(
@@ -56,35 +55,27 @@ fn aligned_row<R>(
     title: &str,
     subtitle: Option<&str>,
     show_divider: bool,
-    dark: bool,
+    pal: &Palette,
     right_widget: impl FnOnce(&mut egui::Ui) -> R,
 ) {
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new(title).size(13.5));
+            ui.label(egui::RichText::new(title).size(13.2).color(pal.text_primary));
             if let Some(sub) = subtitle {
-                ui.label(
-                    egui::RichText::new(sub)
-                        .size(11.5)
-                        .color(egui::Color32::GRAY),
-                );
+                ui.add_space(1.0);
+                ui.label(egui::RichText::new(sub).size(11.3).color(pal.text_secondary));
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             right_widget(ui);
         });
     });
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     if show_divider {
-        let div_c = if dark {
-            egui::Color32::from_rgb(48, 48, 54)
-        } else {
-            egui::Color32::from_rgb(236, 236, 240)
-        };
         let rect = ui.available_rect_before_wrap();
         ui.painter()
-            .hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, div_c));
+            .hline(rect.x_range(), rect.top(), Stroke::new(1.0, pal.divider));
     }
 }
 
@@ -93,8 +84,8 @@ pub fn render_settings_tab(
     hub: &Arc<HubEngine>,
     st: &mut SettingsUiState,
     locale: &mut &'static str,
+    pal: &Palette,
 ) {
-    let dark = ui.visuals().dark_mode;
     let cfg = hub.config.read();
     let lic = hub.config.effective_license();
 
@@ -106,25 +97,23 @@ pub fn render_settings_tab(
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_space(16.0);
+            ui.add_space(10.0);
             ui.vertical_centered(|ui| {
-                ui.set_max_width(580.0);
+                ui.set_max_width(552.0);
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    // Section 1: Device & Display Sharing
-                    ui.label(
-                        egui::RichText::new(tr(locale, "secDeviceShare"))
-                            .size(12.0)
-                            .strong()
-                            .color(egui::Color32::GRAY),
-                    );
-                    ui.add_space(6.0);
-                    settings_card_frame(dark).show(ui, |ui| {
-                        aligned_row(ui, tr(locale, "deviceName"), None, true, dark, |ui| {
+                    // 1. Device & Display Sharing
+                    section_header(ui, tr(locale, "secDeviceShare"), pal);
+                    apple_card_frame(pal).show(ui, |ui| {
+                        aligned_row(ui, tr(locale, "deviceName"), None, true, pal, |ui| {
                             let resp = ui.add_sized(
-                                [172.0, 26.0],
-                                egui::TextEdit::singleline(&mut st.name_draft),
+                                [168.0, 26.0],
+                                egui::TextEdit::singleline(&mut st.name_draft)
+                                    .horizontal_align(egui::Align::Max),
                             );
-                            if resp.lost_focus() {
+                            if resp.lost_focus()
+                                || (resp.has_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                            {
                                 let trimmed = st.name_draft.trim().to_string();
                                 if !trimmed.is_empty() && trimmed != cfg.device_name {
                                     hub.config.update(|c| c.device_name = trimmed);
@@ -133,31 +122,40 @@ pub fn render_settings_tab(
                             }
                         });
 
-                        aligned_row(ui, tr(locale, "language"), None, true, dark, |ui| {
-                            let cur_lang = cfg.language.clone();
-                            let cur_label = match cur_lang.as_str() {
-                                "zh-Hans" => LABEL_ZH_HANS,
-                                "zh-Hant" => LABEL_ZH_HANT,
-                                "en" => "English",
-                                "ja" => LABEL_JA,
-                                _ => tr(locale, "langSystem"),
+                        aligned_row(ui, tr(locale, "language"), None, true, pal, |ui| {
+                            let cur_lang = cfg.language.as_str();
+                            let cur_idx = match cur_lang {
+                                "zh-Hans" => 1usize,
+                                "zh-Hant" => 2,
+                                "en" => 3,
+                                "ja" => 4,
+                                _ => 0,
                             };
-                            egui::ComboBox::from_id_salt("lang_combo")
-                                .selected_text(cur_label)
-                                .show_ui(ui, |ui| {
-                                    for (code, label) in [
-                                        ("auto", tr(locale, "langSystem")),
-                                        ("zh-Hans", LABEL_ZH_HANS),
-                                        ("zh-Hant", LABEL_ZH_HANT),
-                                        ("en", "English"),
-                                        ("ja", LABEL_JA),
-                                    ] {
-                                        if ui.selectable_label(cur_lang == code, label).clicked() {
-                                            hub.config.update(|c| c.language = code.to_string());
-                                            *locale = resolve_locale(code);
-                                        }
-                                    }
-                                });
+                            let opts = [
+                                (0usize, tr(locale, "langSystem").to_string()),
+                                (1, LABEL_ZH_HANS.to_string()),
+                                (2, LABEL_ZH_HANT.to_string()),
+                                (3, "English".to_string()),
+                                (4, LABEL_JA.to_string()),
+                            ];
+                            if let Some(next_i) = apple_menu_pill(
+                                ui,
+                                "lang_pill",
+                                cur_idx,
+                                &opts[cur_idx].1,
+                                &opts,
+                                pal,
+                            ) {
+                                let code = match next_i {
+                                    1 => "zh-Hans",
+                                    2 => "zh-Hant",
+                                    3 => "en",
+                                    4 => "ja",
+                                    _ => "auto",
+                                };
+                                hub.config.update(|c| c.language = code.to_string());
+                                *locale = resolve_locale(code);
+                            }
                         });
 
                         aligned_row(
@@ -165,10 +163,10 @@ pub fn render_settings_tab(
                             tr(locale, "shareConnectedDisplay"),
                             Some(tr(locale, "shareConnectedSub")),
                             true,
-                            dark,
+                            pal,
                             |ui| {
                                 let mut host_on = cfg.is_display_host;
-                                if ui.checkbox(&mut host_on, "").changed() {
+                                if apple_switch(ui, &mut host_on, pal).changed() {
                                     hub.config.update(|c| c.is_display_host = host_on);
                                     if !host_on {
                                         hub.pop_host_top(None);
@@ -177,7 +175,7 @@ pub fn render_settings_tab(
                             },
                         );
 
-                        aligned_row(ui, tr(locale, "lanAddress"), None, false, dark, |ui| {
+                        aligned_row(ui, tr(locale, "lanAddress"), None, false, pal, |ui| {
                             let ips = hub.lan_ips.read().unwrap().clone();
                             let ip_txt = if ips.is_empty() {
                                 tr(locale, "noLan").to_string()
@@ -187,86 +185,75 @@ pub fn render_settings_tab(
                             ui.label(
                                 egui::RichText::new(ip_txt)
                                     .monospace()
-                                    .color(egui::Color32::GRAY),
+                                    .size(12.5)
+                                    .color(pal.text_secondary),
                             );
                         });
                     });
 
-                    ui.add_space(18.0);
+                    ui.add_space(14.0);
 
-                    // Section 2: Display & Quality
-                    ui.label(
-                        egui::RichText::new(tr(locale, "secDisplayInput"))
-                            .size(12.0)
-                            .strong()
-                            .color(egui::Color32::GRAY),
-                    );
-                    ui.add_space(6.0);
-                    settings_card_frame(dark).show(ui, |ui| {
-                        aligned_row(ui, tr(locale, "refreshRate"), None, true, dark, |ui| {
-                            let cur_fps = cfg.display.fps;
-                            let cur_txt = match cur_fps {
-                                30 => tr(locale, "fps30"),
-                                90 => tr(locale, "fps90"),
+                    // 2. Display & Input
+                    section_header(ui, tr(locale, "secDisplayInput"), pal);
+                    apple_card_frame(pal).show(ui, |ui| {
+                        aligned_row(ui, tr(locale, "refreshRate"), None, true, pal, |ui| {
+                            let eff_fps = if !lic.unlocked && cfg.display.fps > 60 {
+                                60
+                            } else {
+                                cfg.display.fps
+                            };
+                            let pro_suf = if lic.unlocked { "" } else { " · Pro" };
+                            let opts = [
+                                (120u32, format!("{}{}", tr(locale, "fps120"), pro_suf)),
+                                (90, format!("{}{}", tr(locale, "fps90"), pro_suf)),
+                                (60, tr(locale, "fps60").to_string()),
+                                (30, tr(locale, "fps30").to_string()),
+                            ];
+                            let cur_lbl = match eff_fps {
                                 120 => tr(locale, "fps120"),
+                                90 => tr(locale, "fps90"),
+                                30 => tr(locale, "fps30"),
                                 _ => tr(locale, "fps60"),
                             };
-                            egui::ComboBox::from_id_salt("fps_combo")
-                                .selected_text(cur_txt)
-                                .show_ui(ui, |ui| {
-                                    for (f, lbl_k) in [
-                                        (120u32, "fps120"),
-                                        (90, "fps90"),
-                                        (60, "fps60"),
-                                        (30, "fps30"),
-                                    ] {
-                                        let label = if f > 60 && !lic.unlocked {
-                                            format!("{} · Pro", tr(locale, lbl_k))
-                                        } else {
-                                            tr(locale, lbl_k).to_string()
-                                        };
-                                        if ui.selectable_label(cur_fps == f, label).clicked() {
-                                            if f > 60 && !lic.unlocked {
-                                                st.show_buyout = true;
-                                            } else {
-                                                hub.config.update(|c| c.display.fps = f);
-                                            }
-                                        }
-                                    }
-                                });
+                            if let Some(f) =
+                                apple_menu_pill(ui, "fps_pill", eff_fps, cur_lbl, &opts, pal)
+                            {
+                                if f > 60 && !lic.unlocked {
+                                    st.show_buyout = true;
+                                } else {
+                                    hub.config.update(|c| c.display.fps = f);
+                                }
+                            }
                         });
 
-                        aligned_row(ui, tr(locale, "streamBitrate"), None, true, dark, |ui| {
-                            let cur_br = cfg.display.bitrate_mbps;
-                            let cur_txt = match cur_br {
+                        aligned_row(ui, tr(locale, "streamBitrate"), None, true, pal, |ui| {
+                            let eff_br = if !lic.unlocked && cfg.display.bitrate_mbps > 60 {
+                                60
+                            } else {
+                                cfg.display.bitrate_mbps
+                            };
+                            let pro_suf = if lic.unlocked { "" } else { " · Pro" };
+                            let opts = [
+                                (35u32, tr(locale, "br35").to_string()),
+                                (60, tr(locale, "br60").to_string()),
+                                (100, format!("{}{}", tr(locale, "br100"), pro_suf)),
+                                (15, tr(locale, "br15").to_string()),
+                            ];
+                            let cur_lbl = match eff_br {
                                 15 => tr(locale, "br15"),
                                 60 => tr(locale, "br60"),
                                 100 => tr(locale, "br100"),
                                 _ => tr(locale, "br35"),
                             };
-                            egui::ComboBox::from_id_salt("br_combo")
-                                .selected_text(cur_txt)
-                                .show_ui(ui, |ui| {
-                                    for (b, lbl_k) in [
-                                        (35u32, "br35"),
-                                        (60, "br60"),
-                                        (100, "br100"),
-                                        (15, "br15"),
-                                    ] {
-                                        let label = if b > 60 && !lic.unlocked {
-                                            format!("{} · Pro", tr(locale, lbl_k))
-                                        } else {
-                                            tr(locale, lbl_k).to_string()
-                                        };
-                                        if ui.selectable_label(cur_br == b, label).clicked() {
-                                            if b > 60 && !lic.unlocked {
-                                                st.show_buyout = true;
-                                            } else {
-                                                hub.config.update(|c| c.display.bitrate_mbps = b);
-                                            }
-                                        }
-                                    }
-                                });
+                            if let Some(b) =
+                                apple_menu_pill(ui, "br_pill", eff_br, cur_lbl, &opts, pal)
+                            {
+                                if b > 60 && !lic.unlocked {
+                                    st.show_buyout = true;
+                                } else {
+                                    hub.config.update(|c| c.display.bitrate_mbps = b);
+                                }
+                            }
                         });
 
                         aligned_row(
@@ -274,36 +261,30 @@ pub fn render_settings_tab(
                             tr(locale, "swapCtrlCmd"),
                             Some(tr(locale, "swapCtrlCmdSub")),
                             false,
-                            dark,
+                            pal,
                             |ui| {
                                 let mut v = cfg.remote_options.swap_cmd_ctrl;
-                                if ui.checkbox(&mut v, "").changed() {
+                                if apple_switch(ui, &mut v, pal).changed() {
                                     hub.config.update(|c| c.remote_options.swap_cmd_ctrl = v);
                                 }
                             },
                         );
                     });
 
-                    ui.add_space(18.0);
+                    ui.add_space(14.0);
 
-                    // Section 3: Audio Routing
-                    ui.label(
-                        egui::RichText::new(tr(locale, "secAudio"))
-                            .size(12.0)
-                            .strong()
-                            .color(egui::Color32::GRAY),
-                    );
-                    ui.add_space(6.0);
-                    settings_card_frame(dark).show(ui, |ui| {
+                    // 3. Audio Routing
+                    section_header(ui, tr(locale, "secAudio"), pal);
+                    apple_card_frame(pal).show(ui, |ui| {
                         aligned_row(
                             ui,
                             tr(locale, "streamRemoteAudio"),
                             Some(tr(locale, "streamRemoteAudioSub")),
                             true,
-                            dark,
+                            pal,
                             |ui| {
                                 let mut v = cfg.remote_options.stream_target_audio;
-                                if ui.checkbox(&mut v, "").changed() {
+                                if apple_switch(ui, &mut v, pal).changed() {
                                     hub.config
                                         .update(|c| c.remote_options.stream_target_audio = v);
                                 }
@@ -314,10 +295,10 @@ pub fn render_settings_tab(
                             tr(locale, "muteRemoteSpeaker"),
                             Some(tr(locale, "muteRemoteSpeakerSub")),
                             false,
-                            dark,
+                            pal,
                             |ui| {
                                 let mut v = cfg.remote_options.mute_target_speakers;
-                                if ui.checkbox(&mut v, "").changed() {
+                                if apple_switch(ui, &mut v, pal).changed() {
                                     hub.config
                                         .update(|c| c.remote_options.mute_target_speakers = v);
                                     hub.set_inbound_speaker_mute(v);
@@ -326,23 +307,17 @@ pub fn render_settings_tab(
                         );
                     });
 
-                    ui.add_space(18.0);
+                    ui.add_space(14.0);
 
-                    // Section 4: Security & Direct IP
-                    ui.label(
-                        egui::RichText::new(tr(locale, "secSecurity"))
-                            .size(12.0)
-                            .strong()
-                            .color(egui::Color32::GRAY),
-                    );
-                    ui.add_space(6.0);
-                    settings_card_frame(dark).show(ui, |ui| {
+                    // 4. Connection & Security
+                    section_header(ui, tr(locale, "secSecurity"), pal);
+                    apple_card_frame(pal).show(ui, |ui| {
                         aligned_row(
                             ui,
                             tr(locale, "selfPinTitle"),
                             Some(tr(locale, "selfPinSub")),
                             true,
-                            dark,
+                            pal,
                             |ui| {
                                 if ui.link(tr(locale, "changePin")).clicked() {
                                     hub.config.regenerate_pin();
@@ -352,31 +327,36 @@ pub fn render_settings_tab(
                                     egui::RichText::new(&cfg.pin_code)
                                         .monospace()
                                         .strong()
-                                        .size(14.0),
+                                        .size(14.0)
+                                        .color(pal.text_primary),
                                 );
                             },
                         );
-                        aligned_row(
-                            ui,
-                            tr(locale, "requirePinNew"),
-                            None,
-                            true,
-                            dark,
-                            |ui| {
-                                let mut v = cfg.require_pin_pairing;
-                                if ui.checkbox(&mut v, "").changed() {
-                                    hub.config.update(|c| c.require_pin_pairing = v);
-                                }
-                            },
-                        );
+                        aligned_row(ui, tr(locale, "requirePinNew"), None, true, pal, |ui| {
+                            let mut v = cfg.require_pin_pairing;
+                            if apple_switch(ui, &mut v, pal).changed() {
+                                hub.config.update(|c| c.require_pin_pairing = v);
+                            }
+                        });
                         aligned_row(
                             ui,
                             tr(locale, "manualIpTitle"),
                             Some(tr(locale, "manualIpSub")),
                             false,
-                            dark,
+                            pal,
                             |ui| {
-                                if ui.link(tr(locale, "connectBtn")).clicked() {
+                                let enter_submit = ui.link(tr(locale, "connectBtn")).clicked();
+                                ui.add_space(6.0);
+                                let resp = ui.add_sized(
+                                    [140.0, 25.0],
+                                    egui::TextEdit::singleline(&mut st.manual_ip_draft)
+                                        .hint_text("192.168.x.x")
+                                        .font(FontId::monospace(12.5))
+                                        .horizontal_align(egui::Align::Max),
+                                );
+                                let key_submit = resp.has_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                if enter_submit || key_submit {
                                     let ip = st.manual_ip_draft.trim().to_string();
                                     st.manual_ip_draft.clear();
                                     if !ip.is_empty() {
@@ -398,32 +378,21 @@ pub fn render_settings_tab(
                                         });
                                     }
                                 }
-                                ui.add_space(6.0);
-                                ui.add_sized(
-                                    [135.0, 24.0],
-                                    egui::TextEdit::singleline(&mut st.manual_ip_draft)
-                                        .hint_text("192.168.x.x"),
-                                );
                             },
                         );
                     });
 
-                    ui.add_space(18.0);
+                    ui.add_space(14.0);
 
-                    // Section 5: About & Support
-                    ui.label(
-                        egui::RichText::new(tr(locale, "secAbout"))
-                            .size(12.0)
-                            .strong()
-                            .color(egui::Color32::GRAY),
-                    );
-                    ui.add_space(6.0);
-                    settings_card_frame(dark).show(ui, |ui| {
-                        aligned_row(ui, tr(locale, "versionLabel"), None, true, dark, |ui| {
+                    // 5. About & Support
+                    section_header(ui, tr(locale, "secAbout"), pal);
+                    apple_card_frame(pal).show(ui, |ui| {
+                        aligned_row(ui, tr(locale, "versionLabel"), None, true, pal, |ui| {
                             ui.label(
                                 egui::RichText::new("2.0.0")
                                     .monospace()
-                                    .color(egui::Color32::GRAY),
+                                    .size(12.5)
+                                    .color(pal.text_secondary),
                             );
                         });
 
@@ -432,7 +401,7 @@ pub fn render_settings_tab(
                             tr(locale, "licenseStatusLabel"),
                             None,
                             true,
-                            dark,
+                            pal,
                             |ui| {
                                 if lic.status != "pro"
                                     && ui.link(tr(locale, "unlockProLink")).clicked()
@@ -449,38 +418,33 @@ pub fn render_settings_tab(
                                     _ => tr(locale, "statusExpired").to_string(),
                                 };
                                 ui.label(
-                                    egui::RichText::new(status_str).color(egui::Color32::GRAY),
+                                    egui::RichText::new(status_str)
+                                        .size(12.5)
+                                        .color(pal.text_secondary),
                                 );
                             },
                         );
 
-                        aligned_row(
-                            ui,
-                            tr(locale, "reopenOnboarding"),
-                            None,
-                            true,
-                            dark,
-                            |ui| {
-                                if ui.link(tr(locale, "reopenAction")).clicked() {
-                                    st.show_onboarding = true;
-                                    st.onboarding_step = 0;
-                                }
-                            },
-                        );
+                        aligned_row(ui, tr(locale, "reopenOnboarding"), None, true, pal, |ui| {
+                            if ui.link(tr(locale, "reopenAction")).clicked() {
+                                st.show_onboarding = true;
+                                st.onboarding_step = 0;
+                            }
+                        });
 
-                        aligned_row(ui, tr(locale, "rateApp"), None, true, dark, |ui| {
+                        aligned_row(ui, tr(locale, "rateApp"), None, true, pal, |ui| {
                             if ui.link(tr(locale, "rateAction")).clicked() {
                                 open_external_target(LINK_APP_STORE_REVIEW);
                             }
                         });
 
-                        aligned_row(ui, tr(locale, "feedbackTitle"), None, true, dark, |ui| {
+                        aligned_row(ui, tr(locale, "feedbackTitle"), None, true, pal, |ui| {
                             if ui.link(tr(locale, "feedbackAction")).clicked() {
                                 open_external_target(LINK_SUPPORT);
                             }
                         });
 
-                        aligned_row(ui, tr(locale, "privacyTitle"), None, false, dark, |ui| {
+                        aligned_row(ui, tr(locale, "privacyTitle"), None, false, pal, |ui| {
                             if ui.link(tr(locale, "privacyAction")).clicked() {
                                 open_external_target(LINK_PRIVACY);
                             }
@@ -490,16 +454,10 @@ pub fn render_settings_tab(
                     // DEBUG Switcher — compiled ONLY in Debug builds, automatically stripped in Release!
                     #[cfg(debug_assertions)]
                     {
-                        ui.add_space(18.0);
-                        ui.label(
-                            egui::RichText::new(tr(locale, "debugSectionTitle"))
-                                .size(12.0)
-                                .strong()
-                                .color(egui::Color32::GRAY),
-                        );
-                        ui.add_space(6.0);
-                        settings_card_frame(dark).show(ui, |ui| {
-                            aligned_row(ui, "DEBUG", None, false, dark, |ui| {
+                        ui.add_space(14.0);
+                        section_header(ui, tr(locale, "debugSectionTitle"), pal);
+                        apple_card_frame(pal).show(ui, |ui| {
+                            aligned_row(ui, "DEBUG", None, false, pal, |ui| {
                                 for (tier, key) in [
                                     ("expired", "debugStateExpired"),
                                     ("trial", "debugStateTrial"),
@@ -524,222 +482,322 @@ pub fn render_settings_tab(
         });
 }
 
+/// Borderless Apple Sheet Backdrop + Centered Card (Zero ugly egui::Window headers!)
+fn draw_sheet_backdrop_and_card<R>(
+    ctx: &egui::Context,
+    id_name: &str,
+    width: f32,
+    pal: &Palette,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) {
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new(format!("{}_scrim", id_name)))
+        .fixed_pos(screen.min)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let (_, _) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(
+                screen,
+                0.0,
+                Color32::from_rgba_unmultiplied(0, 0, 0, if pal.dark { 130 } else { 72 }),
+            );
+        });
+
+    egui::Area::new(egui::Id::new(format!("{}_sheet", id_name)))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .order(egui::Order::Tooltip)
+        .show(ctx, |ui| {
+            let sheet_fill = if pal.dark {
+                Color32::from_rgb(38, 38, 42)
+            } else {
+                Color32::WHITE
+            };
+            egui::Frame::none()
+                .fill(sheet_fill)
+                .rounding(Rounding::same(16.0))
+                .stroke(Stroke::new(1.0, pal.card_border))
+                .shadow(egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 12.0),
+                    blur: 32.0,
+                    spread: 0.0,
+                    color: Color32::from_rgba_unmultiplied(0, 0, 0, 56),
+                })
+                .inner_margin(egui::Margin::same(24.0))
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    content(ui);
+                });
+        });
+}
+
 pub fn render_modals(
     ctx: &egui::Context,
     hub: &Arc<HubEngine>,
     st: &mut SettingsUiState,
     locale: &str,
-    accent: egui::Color32,
+    pal: &Palette,
+    app_icon_tex: Option<&TextureHandle>,
 ) {
-    // 1. PIN Pairing Modal (Single Primary CTA)
+    // 1. Borderless Apple PIN Pairing Sheet (auto-verifies on 4th digit just like Mac!)
     let pending_pin = hub.pending_pin_peer.read().unwrap().clone();
     if let Some((peer, action)) = pending_pin {
-        let modal_title = tr_vars(locale, "pinModalTitle", &[("name", &peer.device_name)]);
-        egui::Window::new(modal_title)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([320.0, 190.0])
-            .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(8.0);
+        draw_sheet_backdrop_and_card(ctx, "pin_modal", 300.0, pal, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new(tr_vars(
+                        locale,
+                        "pinModalTitle",
+                        &[("name", &peer.device_name)],
+                    ))
+                    .size(16.0)
+                    .strong()
+                    .color(pal.text_primary),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(tr(locale, "pinModalDesc"))
+                        .size(12.0)
+                        .color(pal.text_secondary),
+                );
+                ui.add_space(14.0);
+
+                let resp = ui.add_sized(
+                    [150.0, 38.0],
+                    egui::TextEdit::singleline(&mut st.pin_input)
+                        .hint_text("0000")
+                        .font(FontId::monospace(23.0))
+                        .horizontal_align(egui::Align::Center)
+                        .char_limit(4),
+                );
+                if st.pin_input.is_empty() {
+                    resp.request_focus();
+                }
+
+                // Filter non-digits & auto-submit when 4 digits entered
+                let digits_only: String = st
+                    .pin_input
+                    .chars()
+                    .filter(|c| c.is_ascii_digit())
+                    .take(4)
+                    .collect();
+                if digits_only != st.pin_input {
+                    st.pin_input = digits_only;
+                }
+
+                if let Some(ref err_k) = *hub.pin_error_code.read().unwrap() {
+                    ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new(tr(locale, "pinModalDesc"))
-                            .size(12.5)
-                            .color(egui::Color32::GRAY),
+                        egui::RichText::new(tr(locale, err_k))
+                            .size(12.0)
+                            .color(pal.danger),
                     );
-                    ui.add_space(12.0);
-                    ui.add_sized(
-                        [140.0, 34.0],
-                        egui::TextEdit::singleline(&mut st.pin_input)
-                            .font(egui::FontId::monospace(20.0))
-                            .horizontal_align(egui::Align::Center)
-                            .char_limit(4),
-                    );
-                    if let Some(ref err_k) = *hub.pin_error_code.read().unwrap() {
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(tr(locale, err_k))
-                                .size(11.5)
-                                .color(egui::Color32::from_rgb(220, 50, 50)),
-                        );
-                    }
-                    ui.add_space(14.0);
-                    let submit = ui
-                        .add_sized(
-                            [220.0, 32.0],
-                            egui::Button::new(
-                                egui::RichText::new(tr(locale, "connectBtn"))
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(accent),
-                        )
-                        .clicked();
-                    if submit && st.pin_input.trim().len() == 4 {
-                        let code = st.pin_input.trim().to_string();
-                        match hub.pair_with_pin(&peer, &code) {
-                            Ok(()) => {
-                                st.pin_input.clear();
-                                *hub.pending_pin_peer.write().unwrap() = None;
-                                if action == "extend" {
-                                    let mid = peer
-                                        .monitors
-                                        .first()
-                                        .map(|m| m.id.clone())
-                                        .unwrap_or_else(|| "1".into());
-                                    hub.initiate_extend(&peer, &mid);
-                                } else {
-                                    hub.initiate_remote(&peer, None);
-                                }
-                            }
-                            Err(ec) => {
-                                *hub.pin_error_code.write().unwrap() = Some(ec);
+                }
+
+                ui.add_space(14.0);
+                let manual_click =
+                    apple_primary_btn(ui, tr(locale, "connectBtn"), pal.accent, 210.0).clicked();
+                let auto_ready = resp.changed() && st.pin_input.len() == 4;
+
+                if (manual_click || auto_ready) && st.pin_input.len() == 4 {
+                    let code = st.pin_input.clone();
+                    match hub.pair_with_pin(&peer, &code) {
+                        Ok(()) => {
+                            st.pin_input.clear();
+                            *hub.pending_pin_peer.write().unwrap() = None;
+                            if action == "extend" {
+                                let mid = peer
+                                    .monitors
+                                    .first()
+                                    .map(|m| m.id.clone())
+                                    .unwrap_or_else(|| "1".into());
+                                hub.initiate_extend(&peer, &mid);
+                            } else {
+                                hub.initiate_remote(&peer, None);
                             }
                         }
+                        Err(ec) => {
+                            st.pin_input.clear();
+                            *hub.pin_error_code.write().unwrap() = Some(ec);
+                        }
                     }
-                    ui.add_space(4.0);
-                    if ui.link(tr(locale, "cancelBtn")).clicked() {
-                        st.pin_input.clear();
-                        *hub.pending_pin_peer.write().unwrap() = None;
-                    }
-                });
+                }
+
+                ui.add_space(8.0);
+                if ui.link(tr(locale, "cancelBtn")).clicked() {
+                    st.pin_input.clear();
+                    *hub.pending_pin_peer.write().unwrap() = None;
+                }
             });
+        });
     }
 
-    // 2. Lifetime Pro Buyout Modal (Single Primary CTA)
+    // 2. Borderless Apple Lifetime Pro Buyout Sheet (matching Mac `BuyoutProSheetView`)
     if st.show_buyout {
-        egui::Window::new(tr(locale, "proSheetTitle"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([360.0, 260.0])
-            .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(tr(locale, "proSheetSub"))
-                            .size(12.5)
-                            .color(egui::Color32::GRAY),
+        draw_sheet_backdrop_and_card(ctx, "buyout_modal", 340.0, pal, |ui| {
+            ui.vertical_centered(|ui| {
+                if let Some(tex) = app_icon_tex {
+                    let (irect, _) = ui.allocate_exact_size(Vec2::new(52.0, 52.0), Sense::hover());
+                    ui.painter().image(
+                        tex.id(),
+                        irect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
                     );
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        for k in ["proFeat1", "proFeat2", "proFeat3"] {
-                            ui.label(format!("•  {}", tr(locale, k)));
-                        }
-                    });
-                    ui.add_space(14.0);
-                    if ui
-                        .add_sized(
-                            [240.0, 34.0],
-                            egui::Button::new(
-                                egui::RichText::new(tr(locale, "proBuyBtn"))
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(accent),
-                        )
-                        .clicked()
-                    {
-                        hub.config.update(|c| {
-                            c.license.tier = "pro".into();
-                            c.license.debug_override = None;
+                    ui.add_space(10.0);
+                }
+                ui.label(
+                    egui::RichText::new(tr(locale, "proSheetTitle"))
+                        .size(16.0)
+                        .strong()
+                        .color(pal.text_primary),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(tr(locale, "proSheetSub"))
+                        .size(12.2)
+                        .color(pal.text_secondary),
+                );
+                ui.add_space(14.0);
+
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    for k in ["proFeat1", "proFeat2", "proFeat3"] {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("✓")
+                                    .size(13.0)
+                                    .strong()
+                                    .color(pal.accent),
+                            );
+                            ui.label(
+                                egui::RichText::new(tr(locale, k))
+                                    .size(12.5)
+                                    .color(pal.text_primary),
+                            );
                         });
-                        st.show_buyout = false;
-                        hub.show_toast(tr(locale, "proUnlockedToast").to_string());
-                    }
-                    ui.add_space(6.0);
-                    if ui.link(tr(locale, "proLaterBtn")).clicked() {
-                        st.show_buyout = false;
+                        ui.add_space(3.0);
                     }
                 });
+
+                ui.add_space(14.0);
+                if apple_primary_btn(ui, tr(locale, "proBuyBtn"), pal.accent, 292.0).clicked() {
+                    hub.config.update(|c| {
+                        c.license.tier = "pro".into();
+                        c.license.debug_override = None;
+                    });
+                    st.show_buyout = false;
+                    hub.show_toast(tr(locale, "proUnlockedToast").to_string());
+                }
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(28.0);
+                    if ui.link(tr(locale, "proRestoreBtn")).clicked() {
+                        hub.config.update(|c| c.license.debug_override = None);
+                        st.show_buyout = false;
+                        hub.show_toast(tr(locale, "proRestoredToast").to_string());
+                    }
+                    ui.label(egui::RichText::new("·").color(pal.text_tertiary));
+                    if ui.link(tr(locale, "privacyTitle")).clicked() {
+                        open_external_target(LINK_PRIVACY);
+                    }
+                    ui.label(egui::RichText::new("·").color(pal.text_tertiary));
+                    if ui.link(tr(locale, "feedbackTitle")).clicked() {
+                        open_external_target(LINK_SUPPORT);
+                    }
+                });
+
+                ui.add_space(6.0);
+                if ui.link(tr(locale, "proLaterBtn")).clicked() {
+                    st.show_buyout = false;
+                }
             });
+        });
     }
 
-    // 3. Step-by-step Illustrated Guide Modal
+    // 3. Borderless Illustrated Guide Sheet
     if st.show_onboarding {
-        egui::Window::new("OneGlass")
-            .title_bar(false)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([420.0, 310.0])
-            .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(16.0);
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(220.0, 96.0), egui::Sense::hover());
-                    let p = ui.painter_at(rect);
-                    p.rect_stroke(
-                        egui::Rect::from_min_size(
-                            rect.min + egui::vec2(18.0, 14.0),
-                            egui::vec2(82.0, 54.0),
-                        ),
-                        6.0,
-                        egui::Stroke::new(1.8, accent),
-                    );
-                    p.rect_stroke(
-                        egui::Rect::from_min_size(
-                            rect.min + egui::vec2(120.0, 8.0),
-                            egui::vec2(86.0, 60.0),
-                        ),
-                        6.0,
-                        egui::Stroke::new(1.8, egui::Color32::GRAY),
-                    );
-                    p.line_segment(
-                        [
-                            rect.min + egui::vec2(104.0, 40.0),
-                            rect.min + egui::vec2(116.0, 40.0),
-                        ],
-                        egui::Stroke::new(2.0, accent),
-                    );
+        draw_sheet_backdrop_and_card(ctx, "onboarding_modal", 380.0, pal, |ui| {
+            ui.vertical_centered(|ui| {
+                // Miniature Studio Display + Laptop vector illustration
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(240.0, 92.0), Sense::hover());
+                let p = ui.painter();
+                let lap = Rect::from_min_size(rect.min + Vec2::new(16.0, 24.0), Vec2::new(76.0, 48.0));
+                let mon = Rect::from_min_size(rect.min + Vec2::new(126.0, 10.0), Vec2::new(96.0, 60.0));
+                p.rect_filled(lap, 5.0, pal.pill_subtle);
+                p.rect_stroke(lap, 5.0, Stroke::new(1.8, pal.accent));
+                p.line_segment(
+                    [
+                        Pos2::new(lap.left() - 6.0, lap.bottom() + 2.0),
+                        Pos2::new(lap.right() + 6.0, lap.bottom() + 2.0),
+                    ],
+                    Stroke::new(2.2, pal.text_secondary),
+                );
+                p.rect_filled(mon, 6.0, pal.pill_subtle);
+                p.rect_stroke(mon, 6.0, Stroke::new(1.8, pal.green));
+                p.line_segment(
+                    [
+                        Pos2::new(mon.center().x, mon.bottom()),
+                        Pos2::new(mon.center().x, mon.bottom() + 10.0),
+                    ],
+                    Stroke::new(3.0, pal.text_secondary),
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(mon.center().x - 18.0, mon.bottom() + 10.0),
+                        Pos2::new(mon.center().x + 18.0, mon.bottom() + 10.0),
+                    ],
+                    Stroke::new(2.2, pal.text_secondary),
+                );
+                p.line_segment(
+                    [Pos2::new(lap.right() + 8.0, 44.0), Pos2::new(mon.left() - 8.0, 44.0)],
+                    Stroke::new(1.8, pal.accent),
+                );
 
-                    ui.add_space(12.0);
-                    let (title_k, sub_k) = if st.onboarding_step == 0 {
-                        ("shareConnectedDisplay", "shareConnectedSub")
-                    } else {
-                        ("selfScreenReady", "selfPinSub")
-                    };
-                    ui.label(egui::RichText::new(tr(locale, title_k)).size(17.0).strong());
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(tr(locale, sub_k))
-                            .size(12.5)
-                            .color(egui::Color32::GRAY),
-                    );
-                    ui.add_space(20.0);
+                ui.add_space(10.0);
+                let (title_k, sub_k) = if st.onboarding_step == 0 {
+                    ("shareConnectedDisplay", "shareConnectedSub")
+                } else {
+                    ("selfScreenReady", "selfPinSub")
+                };
+                ui.label(
+                    egui::RichText::new(tr(locale, title_k))
+                        .size(16.5)
+                        .strong()
+                        .color(pal.text_primary),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(tr(locale, sub_k))
+                        .size(12.2)
+                        .color(pal.text_secondary),
+                );
+                ui.add_space(18.0);
 
-                    let btn_k = if st.onboarding_step == 0 {
-                        "obNextStep"
+                let btn_k = if st.onboarding_step == 0 {
+                    "obNextStep"
+                } else {
+                    "obFinish"
+                };
+                if apple_primary_btn(ui, tr(locale, btn_k), pal.accent, 200.0).clicked() {
+                    if st.onboarding_step == 0 {
+                        st.onboarding_step = 1;
                     } else {
-                        "obFinish"
-                    };
-                    if ui
-                        .add_sized(
-                            [200.0, 34.0],
-                            egui::Button::new(
-                                egui::RichText::new(tr(locale, btn_k)).color(egui::Color32::WHITE),
-                            )
-                            .fill(accent),
-                        )
-                        .clicked()
-                    {
-                        if st.onboarding_step == 0 {
-                            st.onboarding_step = 1;
-                        } else {
-                            st.show_onboarding = false;
-                            hub.config.update(|c| c.onboarding_completed = true);
-                        }
+                        st.show_onboarding = false;
+                        hub.config.update(|c| c.onboarding_completed = true);
                     }
+                }
 
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if st.onboarding_step > 0 && ui.link(tr(locale, "obPrevStep")).clicked() {
-                            st.onboarding_step = 0;
-                        }
-                        if st.onboarding_step == 0 && ui.link(tr(locale, "obSkipNext")).clicked() {
-                            st.onboarding_step = 1;
-                        }
-                    });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(130.0);
+                    if st.onboarding_step > 0 && ui.link(tr(locale, "obPrevStep")).clicked() {
+                        st.onboarding_step = 0;
+                    }
+                    if st.onboarding_step == 0 && ui.link(tr(locale, "obSkipNext")).clicked() {
+                        st.onboarding_step = 1;
+                    }
                 });
             });
+        });
     }
 }

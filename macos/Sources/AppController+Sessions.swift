@@ -548,6 +548,27 @@ extension AppController {
                 let code = (msg["code"] as? String) ?? ""
                 let swap = (msg["swapCtrlCmd"] as? Bool) ?? true
                 OGInjectKeyCode(code, kind == "keydown", swap)
+            case "combo":
+                let combo = (msg["combo"] as? String) ?? ""
+                switch combo {
+                case "alt_tab":
+                    OGInjectKeyCode("MetaLeft", true, false)
+                    OGInjectKeyCode("Tab", true, false)
+                    OGInjectKeyCode("Tab", false, false)
+                    OGInjectKeyCode("MetaLeft", false, false)
+                case "win_d":
+                    OGInjectKeyCode("F11", true, false)
+                    OGInjectKeyCode("F11", false, false)
+                case "task_mgr":
+                    OGInjectKeyCode("MetaLeft", true, false)
+                    OGInjectKeyCode("AltLeft", true, false)
+                    OGInjectKeyCode("Escape", true, false)
+                    OGInjectKeyCode("Escape", false, false)
+                    OGInjectKeyCode("AltLeft", false, false)
+                    OGInjectKeyCode("MetaLeft", false, false)
+                default:
+                    break
+                }
             case "reset_modifiers":
                 OGResetInputModifiers()
             default:
