@@ -386,7 +386,7 @@ impl HubEngine {
                     eng_tick
                         .tx_live_kbps
                         .store(((tx_b * 8) / 1000) as u32, Ordering::Relaxed);
-                    let cutoff = now_ms().saturating_sub(8_500);
+                    let cutoff = now_ms().saturating_sub(15_000);
                     eng_tick
                         .peers
                         .write()
@@ -640,28 +640,61 @@ impl HubEngine {
             return;
         };
         let _ = sock.set_broadcast(true);
+        let _ = sock.set_multicast_loop_v4(false);
         let _ = sock.join_multicast_v4(&Ipv4Addr::new(239, 255, 42, 99), &Ipv4Addr::UNSPECIFIED);
         let _ = sock.set_read_timeout(Some(Duration::from_millis(400)));
 
         let mut last_bcast = Instant::now() - Duration::from_secs(5);
+        let mut last_hw_refresh = Instant::now();
+        let mut tick_idx: u64 = 0;
         let mut buf = [0u8; 8192];
 
         while self.running.load(Ordering::Relaxed) {
-            if last_bcast.elapsed() >= Duration::from_millis(2000) {
+            if last_bcast.elapsed() >= Duration::from_millis(2500) {
                 last_bcast = Instant::now();
-                self.refresh_hardware();
+                tick_idx = tick_idx.wrapping_add(1);
+                if last_hw_refresh.elapsed() >= Duration::from_secs(10) {
+                    last_hw_refresh = Instant::now();
+                    self.refresh_hardware();
+                }
+                let is_streaming = self.outbound_extend_hash.load(Ordering::Relaxed) != 0
+                    || self.inbound_remote_hash.load(Ordering::Relaxed) != 0
+                    || self.stage_session_hash.load(Ordering::Relaxed) != 0
+                    || self.remote_session_hash.load(Ordering::Relaxed) != 0;
+                let do_broadcast = !is_streaming || (tick_idx % 4 == 0);
+
                 if let Ok(bytes) = serde_json::to_vec(&self.build_info_json()) {
-                    let _ = sock.send_to(&bytes, "239.255.42.99:42899");
-                    let _ = sock.send_to(&bytes, "255.255.255.255:42899");
-                    for ip in self.lan_ips.read().unwrap().iter() {
-                        if let Some((prefix, _)) = ip.rsplit_once('.') {
-                            let _ = sock.send_to(&bytes, format!("{}.255:42899", prefix));
+                    let known_ips: Vec<String> = self
+                        .peers
+                        .read()
+                        .unwrap()
+                        .values()
+                        .map(|p| p.ip.clone())
+                        .collect();
+                    for uip in known_ips {
+                        if !uip.is_empty() {
+                            let _ = sock.send_to(&bytes, format!("{}:42899", uip));
+                        }
+                    }
+                    if do_broadcast {
+                        let _ = sock.send_to(&bytes, "239.255.42.99:42899");
+                        let mut sent_subnet = false;
+                        for ip in self.lan_ips.read().unwrap().iter() {
+                            if let Some((prefix, _)) = ip.rsplit_once('.') {
+                                let _ = sock.send_to(&bytes, format!("{}.255:42899", prefix));
+                                sent_subnet = true;
+                            }
+                        }
+                        if !sent_subnet {
+                            let _ = sock.send_to(&bytes, "255.255.255.255:42899");
                         }
                     }
                 }
-                for mip in self.config.read().manual_peers {
-                    let e = self.clone();
-                    let _ = thread::spawn(move || e.probe_http_peer(&mip, 42890));
+                if do_broadcast {
+                    for mip in self.config.read().manual_peers {
+                        let e = self.clone();
+                        let _ = thread::spawn(move || e.probe_http_peer(&mip, 42890));
+                    }
                 }
             }
 
@@ -1154,6 +1187,10 @@ impl HubEngine {
             return;
         };
         match mtype {
+            "ping" => {
+                let t0 = msg.get("t0").cloned().unwrap_or_else(|| json!(0));
+                conn.send_json(&json!({"type": "pong", "t0": t0}));
+            }
             "hello" => {
                 let pid = msg.get("deviceId").and_then(|v| v.as_str()).unwrap_or("");
                 let ts = msg

@@ -439,7 +439,7 @@ extension AppController {
         remoteTarget = nil
         remoteSessionId = nil
         remoteCursorShape = "default"
-        remoteRenderer.flush()
+        remoteRenderer.teardown()
         audioPlayer.stop()
         NSCursor.arrow.set()
         exitImmersiveRemoteWindow()
@@ -808,6 +808,17 @@ extension AppController {
             inboundRemoteEncoder.requestKeyframe()
             inboundRemoteCapture.reemitLatestFrameNow()
 
+        case "pong":
+            if let num = msg["t0"] as? NSNumber, let pid = conn.peerId {
+                let t0 = UInt64(bitPattern: num.int64Value)
+                let nowNs = DispatchTime.now().uptimeNanoseconds
+                if t0 > 0 && nowNs >= t0 {
+                    let rtt = max(1, Int((nowNs - t0) / 1_000_000))
+                    lastPongAt[pid] = ProcessInfo.processInfo.systemUptime
+                    applyPeerLatency(deviceId: pid, rttMs: rtt)
+                }
+            }
+
         case "cursor_shape":
             if let shape = msg["shape"] as? String {
                 remoteCursorShape = shape
@@ -1020,6 +1031,7 @@ extension AppController {
                 audioPlayer.muted = true
                 audioPlayer.stop()
             }
+            stageRenderer.teardown()
             onCloseStageWindow?()
         }
         discovery.broadcastNow()

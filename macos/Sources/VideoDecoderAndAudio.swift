@@ -4,7 +4,9 @@ import AVFoundation
 import QuartzCore
 
 final class AnnexBSampleLayerRenderer {
-    let displayLayer: AVSampleBufferDisplayLayer
+    private var backingLayer: AVSampleBufferDisplayLayer?
+    private weak var containerLayer: CALayer?
+    private var containerBounds: CGRect = .zero
     private var formatDesc: CMVideoFormatDescription?
     private var lastSPS: Data?
     private var lastPPS: Data?
@@ -12,17 +14,43 @@ final class AnnexBSampleLayerRenderer {
     private(set) var decodedHeight: Int = 0
     private(set) var fillScreen: Bool = true
 
-    init() {
+    init() {}
+
+    @discardableResult
+    private func ensureLayerOnMain() -> AVSampleBufferDisplayLayer {
+        if let existing = backingLayer {
+            if existing.superlayer !== containerLayer, let host = containerLayer {
+                host.addSublayer(existing)
+                existing.frame = containerBounds
+            }
+            return existing
+        }
         let layer = AVSampleBufferDisplayLayer()
-        layer.videoGravity = .resize
+        layer.videoGravity = fillScreen ? .resize : .resizeAspect
         layer.backgroundColor = CGColor(gray: 0, alpha: 1)
-        self.displayLayer = layer
+        layer.frame = containerBounds
+        if let host = containerLayer {
+            host.addSublayer(layer)
+        }
+        backingLayer = layer
+        return layer
+    }
+
+    func attach(to superlayer: CALayer, bounds: CGRect) {
+        containerLayer = superlayer
+        containerBounds = bounds
+        _ = ensureLayerOnMain()
+    }
+
+    func updateFrame(_ bounds: CGRect) {
+        containerBounds = bounds
+        backingLayer?.frame = bounds
     }
 
     func setScaleFitActual(_ fill: Bool) {
         fillScreen = fill
         DispatchQueue.main.async { [weak self] in
-            self?.displayLayer.videoGravity = fill ? .resize : .resizeAspect
+            self?.backingLayer?.videoGravity = fill ? .resize : .resizeAspect
         }
     }
 
@@ -124,7 +152,8 @@ final class AnnexBSampleLayerRenderer {
         }
 
         DispatchQueue.main.async { [weak self] in
-            guard let layer = self?.displayLayer else { return }
+            guard let self = self else { return }
+            let layer = self.ensureLayerOnMain()
             if layer.status == .failed {
                 layer.flush()
             }
@@ -134,7 +163,19 @@ final class AnnexBSampleLayerRenderer {
 
     func flush() {
         DispatchQueue.main.async { [weak self] in
-            self?.displayLayer.flushAndRemoveImage()
+            self?.backingLayer?.flushAndRemoveImage()
+        }
+    }
+
+    func teardown() {
+        formatDesc = nil
+        lastSPS = nil
+        lastPPS = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let layer = self.backingLayer else { return }
+            layer.flushAndRemoveImage()
+            layer.removeFromSuperlayer()
+            self.backingLayer = nil
         }
     }
 

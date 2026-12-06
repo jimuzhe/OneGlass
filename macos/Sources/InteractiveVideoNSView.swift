@@ -21,7 +21,9 @@ final class InteractiveVideoHostView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
-        layer?.addSublayer(renderer.displayLayer)
+        if let hostLayer = layer {
+            renderer.attach(to: hostLayer, bounds: bounds)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -32,7 +34,10 @@ final class InteractiveVideoHostView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        renderer.displayLayer.frame = bounds
+        if let hostLayer = layer {
+            renderer.attach(to: hostLayer, bounds: bounds)
+        }
+        renderer.updateFrame(bounds)
         CATransaction.commit()
     }
 

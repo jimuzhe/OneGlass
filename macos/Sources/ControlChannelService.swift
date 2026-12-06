@@ -607,7 +607,11 @@ final class ControlServer {
                     buffer.removeSubrange(buffer.startIndex...nlIndex)
                     if !lineData.isEmpty,
                        let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] {
-                        onControlMessage?(conn, obj)
+                        if (obj["type"] as? String) == "ping" {
+                            conn.sendJSON(["type": "pong", "t0": obj["t0"] ?? 0])
+                        } else {
+                            onControlMessage?(conn, obj)
+                        }
                     }
                 }
             }

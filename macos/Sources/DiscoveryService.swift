@@ -8,9 +8,19 @@ final class DiscoveryService {
     private var sockFD: Int32 = -1
     private var running = false
     private var timer: DispatchSourceTimer?
+    private let stateLock = NSLock()
+    private var streamingActive = false
+    private var tickCount: UInt64 = 0
 
     var buildBeaconPayload: (() -> Data?)?
+    var knownUnicastIPs: (() -> [String])?
     var onBeaconReceived: (([String: Any], String) -> Void)?
+
+    func setStreamingActive(_ active: Bool) {
+        stateLock.lock()
+        streamingActive = active
+        stateLock.unlock()
+    }
 
     static func localIPv4Addresses() -> [(address: String, broadcast: String)] {
         var result: [(String, String)] = []
@@ -73,6 +83,8 @@ final class DiscoveryService {
         inet_pton(AF_INET, Self.multicastGroup, &mreq.imr_multiaddr)
         mreq.imr_interface.s_addr = INADDR_ANY.bigEndian
         setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, socklen_t(MemoryLayout<ip_mreq>.size))
+        var loopOff: UInt8 = 0
+        setsockopt(fd, IPPROTO_IP, IP_MULTICAST_LOOP, &loopOff, socklen_t(MemoryLayout<UInt8>.size))
 
         self.sockFD = fd
         self.running = true
@@ -82,9 +94,9 @@ final class DiscoveryService {
         }
 
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "com.oneglass.discovery.tx", qos: .utility))
-        t.schedule(deadline: .now() + 0.15, repeating: 2.0)
+        t.schedule(deadline: .now() + 0.15, repeating: 2.5)
         t.setEventHandler { [weak self] in
-            self?.broadcastNow()
+            self?.tickBroadcast()
         }
         t.resume()
         self.timer = t
@@ -100,12 +112,47 @@ final class DiscoveryService {
         }
     }
 
-    func broadcastNow() {
-        guard sockFD >= 0, let payload = buildBeaconPayload?() else { return }
-        var targets = Set<String>([Self.multicastGroup, "255.255.255.255"])
-        for (_, bcast) in Self.localIPv4Addresses() {
-            targets.insert(bcast)
+    private func tickBroadcast() {
+        stateLock.lock()
+        let isStreaming = streamingActive
+        tickCount &+= 1
+        let curTick = tickCount
+        stateLock.unlock()
+
+        if isStreaming {
+            // While streaming at 60fps over Wi-Fi, prefer high-rate unicast keepalives to known peers
+            // and step down legacy basic-rate 802.11 multicast/broadcast frames to once every 10s.
+            sendBeacon(includeBroadcast: (curTick % 4) == 0)
+        } else {
+            sendBeacon(includeBroadcast: true)
         }
+    }
+
+    func broadcastNow() {
+        sendBeacon(includeBroadcast: true)
+    }
+
+    private func sendBeacon(includeBroadcast: Bool) {
+        guard sockFD >= 0, let payload = buildBeaconPayload?() else { return }
+        var targets = Set<String>()
+        if let unicasts = knownUnicastIPs?() {
+            for uip in unicasts where !uip.isEmpty {
+                targets.insert(uip)
+            }
+        }
+        if includeBroadcast {
+            targets.insert(Self.multicastGroup)
+            let localIfaces = Self.localIPv4Addresses()
+            var addedSubnetBcast = false
+            for (_, bcast) in localIfaces where bcast != "255.255.255.255" {
+                targets.insert(bcast)
+                addedSubnetBcast = true
+            }
+            if !addedSubnetBcast {
+                targets.insert("255.255.255.255")
+            }
+        }
+        guard !targets.isEmpty else { return }
         payload.withUnsafeBytes { raw in
             guard let ptr = raw.baseAddress else { return }
             for ip in targets {

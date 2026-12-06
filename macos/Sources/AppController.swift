@@ -7,6 +7,8 @@ import ScreenCaptureKit
 final class LockedStacksCache: @unchecked Sendable {
     private let lock = NSLock()
     private var rawDict: [String: [[String: String]]] = [:]
+    private var rawMonitors: [[String: Any]] = []
+    private var peerIPs: [String] = []
 
     func update(_ stacks: [String: [StackMember]]) {
         var mapped: [String: [[String: String]]] = [:]
@@ -23,10 +25,34 @@ final class LockedStacksCache: @unchecked Sendable {
         lock.unlock()
     }
 
+    func updateMonitors(_ mons: [[String: Any]]) {
+        lock.lock()
+        rawMonitors = mons
+        lock.unlock()
+    }
+
+    func updatePeerIPs(_ ips: [String]) {
+        lock.lock()
+        peerIPs = ips
+        lock.unlock()
+    }
+
     func snapshot() -> [String: [[String: String]]] {
         lock.lock()
         defer { lock.unlock() }
         return rawDict
+    }
+
+    func snapshotMonitors() -> [[String: Any]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return rawMonitors
+    }
+
+    func snapshotPeerIPs() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return peerIPs
     }
 }
 
@@ -114,7 +140,14 @@ final class AppController: ObservableObject {
     var userDidOpenScreenSettings: Bool = false
     var promptedAxForCurrentSession: Bool = false
     private var appActiveObserver: NSObjectProtocol? = nil
+    private var screenParamsObserver: NSObjectProtocol? = nil
     var pendingPermissionAction: (() -> Void)? = nil
+
+    var peerLastSeen: [String: Date] = [:]
+    var lastPingSentAt: [String: TimeInterval] = [:]
+    var lastPongAt: [String: TimeInterval] = [:]
+    var lastSocketProbeAt: [String: TimeInterval] = [:]
+    private let rttProbeQueue = DispatchQueue(label: "com.oneglass.rtt.probe", qos: .utility, attributes: .concurrent)
 
     var outboundExtendSessionHash: UInt32 = 0
     var outboundExtendDest: (ip: String, port: UInt16)? = nil
@@ -333,6 +366,9 @@ final class AppController: ObservableObject {
             guard let self = self else { return nil }
             return try? JSONSerialization.data(withJSONObject: self.buildBeaconOrInfoDict())
         }
+        discovery.knownUnicastIPs = { [weak self] in
+            self?.stacksCache.snapshotPeerIPs() ?? []
+        }
 
         discovery.onBeaconReceived = { [weak self] dict, senderIP in
             Task { @MainActor [weak self] in
@@ -346,6 +382,18 @@ final class AppController: ObservableObject {
         statsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.tickTelemetryAndPrunePeers()
+            }
+        }
+
+        if screenParamsObserver == nil {
+            screenParamsObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshMonitorsAndIPs()
+                }
             }
         }
 
@@ -377,6 +425,10 @@ final class AppController: ObservableObject {
         if let obs = appActiveObserver {
             NotificationCenter.default.removeObserver(obs)
             appActiveObserver = nil
+        }
+        if let sObs = screenParamsObserver {
+            NotificationCenter.default.removeObserver(sObs)
+            screenParamsObserver = nil
         }
         if let hostId = extendHostId {
             controlServer.sendToPeer(hostId, message: [
@@ -483,6 +535,8 @@ final class AppController: ObservableObject {
 
     func refreshMonitorsAndIPs() {
         let rawMons = OGListFormattedMonitors(t("builtInScreen"), t("externalMonitor"))
+        let neutralMons = OGListFormattedMonitors("Built-in", "External")
+        stacksCache.updateMonitors(neutralMons)
         var parsed: [MonitorInfo] = []
         for d in rawMons {
             parsed.append(MonitorInfo(
@@ -499,8 +553,13 @@ final class AppController: ObservableObject {
                 primary: (d["primary"] as? Bool) ?? false
             ))
         }
-        monitors = parsed
-        lanIPs = DiscoveryService.localIPv4Addresses().map { $0.address }
+        if monitors != parsed {
+            monitors = parsed
+        }
+        let nextIPs = DiscoveryService.localIPv4Addresses().map { $0.address }
+        if lanIPs != nextIPs {
+            lanIPs = nextIPs
+        }
     }
 
     private func ensureBaseHostStacks() {
@@ -515,7 +574,11 @@ final class AppController: ObservableObject {
 
     nonisolated private func buildBeaconOrInfoDict() -> [String: Any] {
         let data = configStore.data
-        let rawMons = OGListFormattedMonitors("Built-in", "External")
+        var rawMons = stacksCache.snapshotMonitors()
+        if rawMons.isEmpty {
+            rawMons = OGListFormattedMonitors("Built-in", "External")
+            stacksCache.updateMonitors(rawMons)
+        }
         return [
             "magic": "ONEGLASS_V2",
             "deviceId": data.deviceId,
@@ -532,6 +595,9 @@ final class AppController: ObservableObject {
 
     private func ingestPeerDict(_ dict: [String: Any], fallbackIP: String) {
         guard let devId = dict["deviceId"] as? String, devId != configStore.data.deviceId else { return }
+        let now = Date()
+        peerLastSeen[devId] = now
+
         let name = (dict["deviceName"] as? String) ?? "Peer"
         let plat = (dict["platform"] as? String) ?? "win32"
         let cPort = UInt16((dict["ctrlPort"] as? Int) ?? 42890)
@@ -555,19 +621,35 @@ final class AppController: ObservableObject {
 
         let trusted = !reqPin || configStore.data.trustedPeers[devId] != nil
         if let idx = peers.firstIndex(where: { $0.deviceId == devId }) {
-            var updated = peers[idx]
-            updated.deviceName = name
-            updated.platform = plat
-            updated.ip = fallbackIP
-            updated.ctrlPort = cPort
-            updated.mediaPort = mPort
-            updated.isDisplayHost = isHost
-            updated.requirePin = reqPin
-            updated.trusted = trusted
-            if !mons.isEmpty { updated.monitors = mons }
-            if !stacks.isEmpty { updated.monitorStacks = stacks }
-            updated.lastSeen = Date()
-            peers[idx] = updated
+            let cur = peers[idx]
+            let nextMons = mons.isEmpty ? cur.monitors : mons
+            let nextStacks = stacks.isEmpty ? cur.monitorStacks : stacks
+            let changed = cur.deviceName != name
+                || cur.platform != plat
+                || cur.ip != fallbackIP
+                || cur.ctrlPort != cPort
+                || cur.mediaPort != mPort
+                || cur.isDisplayHost != isHost
+                || cur.requirePin != reqPin
+                || cur.trusted != trusted
+                || cur.monitors != nextMons
+                || cur.monitorStacks != nextStacks
+            if changed {
+                var updated = cur
+                updated.deviceName = name
+                updated.platform = plat
+                updated.ip = fallbackIP
+                updated.ctrlPort = cPort
+                updated.mediaPort = mPort
+                updated.isDisplayHost = isHost
+                updated.requirePin = reqPin
+                updated.trusted = trusted
+                updated.monitors = nextMons
+                updated.monitorStacks = nextStacks
+                updated.lastSeen = now
+                peers[idx] = updated
+                stacksCache.updatePeerIPs(peers.map { $0.ip })
+            }
         } else {
             let snap = PeerSnapshot(
                 deviceId: devId,
@@ -582,27 +664,95 @@ final class AppController: ObservableObject {
                 latencyMs: nil,
                 monitors: mons,
                 monitorStacks: stacks,
-                lastSeen: Date()
+                lastSeen: now
             )
             peers.append(snap)
-            probePeerRTT(snap)
+            stacksCache.updatePeerIPs(peers.map { $0.ip })
+            probePeerRTT(snap, nowSec: ProcessInfo.processInfo.systemUptime)
         }
     }
 
-    private func probePeerRTT(_ peer: PeerSnapshot) {
-        guard let url = URL(string: "http://\(peer.ip):\(peer.ctrlPort)/ping") else { return }
-        let t0 = DispatchTime.now().uptimeNanoseconds
-        Task {
-            var req = URLRequest(url: url, timeoutInterval: 1.5)
-            req.httpMethod = "GET"
-            if let (_, resp) = try? await URLSession.shared.data(for: req),
-               (resp as? HTTPURLResponse)?.statusCode == 200 {
-                let rtt = Int((DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000)
-                if let idx = self.peers.firstIndex(where: { $0.deviceId == peer.deviceId }) {
-                    self.peers[idx].latencyMs = max(1, rtt)
-                }
+    func applyPeerLatency(deviceId: String, rttMs: Int) {
+        let clean = max(1, rttMs)
+        guard let idx = peers.firstIndex(where: { $0.deviceId == deviceId }) else { return }
+        if let old = peers[idx].latencyMs, abs(old - clean) < 2 {
+            return
+        }
+        peers[idx].latencyMs = clean
+    }
+
+    private func probePeerRTT(_ peer: PeerSnapshot, nowSec: TimeInterval) {
+        let pid = peer.deviceId
+        if let conn = controlServer.connection(for: pid) {
+            if nowSec - (lastPingSentAt[pid] ?? 0) >= 2.0 {
+                lastPingSentAt[pid] = nowSec
+                let t0 = Int64(bitPattern: DispatchTime.now().uptimeNanoseconds)
+                conn.sendJSON(["type": "ping", "t0": t0])
+            }
+            // If peer supports control-channel pong (or hasn't timed out yet), never open extra TCP sockets!
+            let lastPong = lastPongAt[pid] ?? 0
+            if lastPong > 0 && (nowSec - lastPong) < 9.0 {
+                return
+            }
+            if peer.latencyMs != nil && (nowSec - (lastSocketProbeAt[pid] ?? 0)) < 10.0 {
+                return
+            }
+        } else {
+            let appVisible = (NSApp?.isActive == true)
+            if peer.latencyMs != nil && (!appVisible || (nowSec - (lastSocketProbeAt[pid] ?? 0)) < 6.0) {
+                return
             }
         }
+
+        lastSocketProbeAt[pid] = nowSec
+        let ip = peer.ip
+        let port = peer.ctrlPort
+        rttProbeQueue.async { [weak self] in
+            guard let rtt = Self.posixHttpPingMs(ip: ip, port: port) else { return }
+            Task { @MainActor [weak self] in
+                self?.applyPeerLatency(deviceId: pid, rttMs: rtt)
+            }
+        }
+    }
+
+    nonisolated private static func posixHttpPingMs(ip: String, port: UInt16) -> Int? {
+        let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var tv = timeval(tv_sec: 1, tv_usec: 200_000)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        guard inet_pton(AF_INET, ip, &addr.sin_addr) == 1 else { return nil }
+
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let rc = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard rc == 0 else { return nil }
+
+        let req = "GET /ping HTTP/1.1\r\nHost: \(ip)\r\nConnection: close\r\n\r\n"
+        let wrote = req.withCString { ptr in
+            Darwin.send(fd, ptr, req.utf8.count, 0)
+        }
+        guard wrote > 0 else { return nil }
+
+        var buf = [UInt8](repeating: 0, count: 256)
+        let n = Darwin.recv(fd, &buf, buf.count, 0)
+        guard n >= 12 else { return nil }
+        let head = String(decoding: buf.prefix(16), as: UTF8.self)
+        guard head.contains("200") else { return nil }
+        return max(1, Int((DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000))
     }
 
     func addManualIP(_ rawInput: String) async {
@@ -634,9 +784,16 @@ final class AppController: ObservableObject {
     }
 
     private func tickTelemetryAndPrunePeers() {
+        let isStreamingNow = (extendStatus == "active"
+            || remoteSessionId != nil
+            || activeStageSessionHash != 0
+            || inboundRemoteSessionId != nil)
+        discovery.setStreamingActive(isStreamingNow)
+
         if remoteSessionId != nil {
-            remoteLiveFps = rxFramesAccum
-            remoteLiveMbps = (Double(rxBytesAccum * 8) / 1_000_000.0 * 10).rounded() / 10
+            let nextMbps = (Double(rxBytesAccum * 8) / 1_000_000.0 * 10).rounded() / 10
+            if remoteLiveFps != rxFramesAccum { remoteLiveFps = rxFramesAccum }
+            if remoteLiveMbps != nextMbps { remoteLiveMbps = nextMbps }
         }
         rxFramesAccum = 0
         rxBytesAccum = 0
@@ -649,17 +806,27 @@ final class AppController: ObservableObject {
         txStatsLock.unlock()
 
         if extendStatus == "active" {
-            extendLiveFps = txF
-            extendLiveMbps = (Double(txB * 8) / 1_000_000.0 * 10).rounded() / 10
+            let nextMbps = (Double(txB * 8) / 1_000_000.0 * 10).rounded() / 10
+            if extendLiveFps != txF { extendLiveFps = txF }
+            if extendLiveMbps != nextMbps { extendLiveMbps = nextMbps }
         } else if extendStatus != "parked" {
-            extendLiveFps = 0
-            extendLiveMbps = 0.0
+            if extendLiveFps != 0 { extendLiveFps = 0 }
+            if extendLiveMbps != 0.0 { extendLiveMbps = 0.0 }
         }
 
-        let cutoff = Date().addingTimeInterval(-9.0)
-        peers.removeAll { $0.lastSeen < cutoff && $0.deviceId != extendHostId && $0.deviceId != remoteTarget?.deviceId }
+        let cutoff = Date().addingTimeInterval(-15.0)
+        let beforeCount = peers.count
+        peers.removeAll { p in
+            let seen = peerLastSeen[p.deviceId] ?? p.lastSeen
+            return seen < cutoff && p.deviceId != extendHostId && p.deviceId != remoteTarget?.deviceId
+        }
+        if peers.count != beforeCount {
+            stacksCache.updatePeerIPs(peers.map { $0.ip })
+        }
+
+        let nowSec = ProcessInfo.processInfo.systemUptime
         for p in peers {
-            probePeerRTT(p)
+            probePeerRTT(p, nowSec: nowSec)
         }
     }
 }
