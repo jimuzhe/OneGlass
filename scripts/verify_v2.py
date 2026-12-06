@@ -119,10 +119,10 @@ def audit_zero_hardcoded_cjk_and_privacy() -> None:
         banned_tokens.append(env_user)
 
     privacy_files = []
-    for sub in ["protocol", "macos/Sources", "macos/Bridge", "windows/src", "windows/ui", "scripts"]:
+    for sub in ["protocol", "macos/Sources", "macos/Bridge", "windows/src", "windows/ui", "website", "scripts"]:
         d = ROOT / sub
         if d.exists():
-            privacy_files.extend(p for p in d.rglob("*") if p.is_file() and not p.name.startswith("."))
+            privacy_files.extend(p for p in d.rglob("*") if p.is_file() and not p.is_symlink() and not p.name.startswith("."))
     privacy_files.extend([ROOT / "windows" / "Cargo.toml", ROOT / "windows" / "build.rs"])
 
     for p in privacy_files:
@@ -537,7 +537,31 @@ def audit_windows_js_syntax() -> None:
     if node_bin:
         for js_file in (ROOT / "windows" / "ui").glob("*.js"):
             subprocess.check_call([node_bin, "--check", str(js_file)])
-        ok("Windows WebView2 JS syntax verified via node --check")
+        for js_file in (ROOT / "website").glob("*.js"):
+            subprocess.check_call([node_bin, "--check", str(js_file)])
+        # Verify 4-locale parity in website/i18n.js & data-i18n keys in website/index.html
+        demo_js = (ROOT / "website" / "demo.js").read_text(encoding="utf-8")
+        if CJK_RE.search(demo_js):
+            fail("Hardcoded CJK found in website/demo.js")
+        web_html = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+        html_keys = re.findall(r'data-i18n="([A-Za-z0-9_]+)"', web_html)
+        check_script = (
+            "const fs=require('fs'),vm=require('vm');"
+            "const ctx={window:{}};"
+            f"vm.runInNewContext(fs.readFileSync({json.dumps(str(ROOT / 'website' / 'i18n.js'))},'utf8'),ctx);"
+            "const d=ctx.window.ONEGLASS_WEB_I18N;"
+            "const langs=['zh-Hans','zh-Hant','en','ja'];"
+            "const base=Object.keys(d['zh-Hans']).sort();"
+            "for(const l of langs){"
+            "  const ks=Object.keys(d[l]||{}).sort();"
+            "  if(JSON.stringify(ks)!==JSON.stringify(base)) throw new Error('Web locale mismatch '+l);"
+            "}"
+            f"for(const k of {json.dumps(html_keys)}){{"
+            "  if(!(k in d['zh-Hans'])) throw new Error('Missing web i18n key '+k);"
+            "}"
+        )
+        subprocess.check_call([node_bin, "-e", check_script])
+        ok("Windows WebView2 & Website JS syntax + 4-locale parity verified via node")
 
 
 def main() -> None:
