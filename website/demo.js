@@ -1,4 +1,4 @@
-/* OneGlass 1:1 Interactive App Window & 4-Locale Controller */
+/* OneGlass 1:1 Interactive App Window & 4-Capability Switcher Controller */
 (function () {
   "use strict";
 
@@ -11,7 +11,7 @@
     locale: detectInitialLocale(),
     isWindowsVisitor: /Win/i.test(navigator.platform || navigator.userAgent || ""),
     view: "home", // "home" | "settings" | "remote"
-    settingsTab: "gen", // "gen" | "disp" | "sec" | "about"
+    settingsTab: "disp", // "gen" | "disp" | "sec" | "about"
     stack: ["Studio PC"],
     pinCode: "4826",
     shareMonitors: false,
@@ -21,7 +21,8 @@
     muteRemoteSpeaker: true,
     requirePin: true,
     toastTimer: null,
-    remoteToastTimer: null
+    remoteToastTimer: null,
+    hudPeekTimer: null
   };
 
   function detectInitialLocale() {
@@ -65,6 +66,9 @@
     const pSpec = document.getElementById("primaryDownloadSpec");
     const sLink = document.getElementById("secondaryDownloadLink");
 
+    const bMac = document.getElementById("bottomMacBtn");
+    const bWin = document.getElementById("bottomWinBtn");
+
     if (state.isWindowsVisitor) {
       pBtn.href = winUrl;
       pSvg.innerHTML = WIN_SVG;
@@ -72,6 +76,8 @@
       pSpec.textContent = t("dlWinSpec");
       sLink.href = macUrl;
       sLink.textContent = t("dlSwitchMac");
+      bWin.className = "dl-btn-solid";
+      bMac.className = "dl-btn-subtle";
     } else {
       pBtn.href = macUrl;
       pSvg.innerHTML = APPLE_SVG;
@@ -79,6 +85,8 @@
       pSpec.textContent = t("dlMacSpec");
       sLink.href = winUrl;
       sLink.textContent = t("dlSwitchWin");
+      bMac.className = "dl-btn-solid";
+      bWin.className = "dl-btn-subtle";
     }
   }
 
@@ -120,7 +128,7 @@
         '      <div><div class="og-row-title">' + t("ogFillTitle") + '</div><div class="og-row-sub">' + t("ogFillSub") + "</div></div>" +
         '      <button type="button" class="og-switch ' + (state.adaptiveFill ? "on" : "") + '" data-sw="fill"></button>' +
         "    </div>" +
-        '    <div class="og-row"><span class="og-row-title">' + t("ogResTitle") + '</span><span class="og-row-right">' + t("ogResAuto") + ' ▾</span></div>' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogResTitle") + '</span><span class="og-row-right">' + t("ogResAuto") + " ▾</span></div>" +
         '    <div class="og-row"><span class="og-row-title">' + t("ogFpsTitle") + '</span><span class="og-row-right mono">120 Hz ▾</span></div>' +
         '    <div class="og-row"><span class="og-row-title">' + t("ogBitrateTitle") + '</span><span class="og-row-right mono">100 Mbps ▾</span></div>' +
         "  </div>" +
@@ -164,6 +172,13 @@
     }
   }
 
+  function activeSceneKey() {
+    if (state.view === "remote") return "remote";
+    if (state.view === "settings") return "settings";
+    if (state.stack.includes("ThinkPad X1")) return "stack";
+    return "extend";
+  }
+
   function renderAll() {
     const appWin = document.getElementById("ogAppWindow");
     const remScreen = document.getElementById("ogRemoteScreen");
@@ -172,6 +187,11 @@
     const stackInline = document.getElementById("stackStatusInline");
     const joinSimBtn = document.getElementById("simPeerJoinBtn");
     const popSimBtn = document.getElementById("simPeerPopBtn");
+
+    const curScene = activeSceneKey();
+    document.querySelectorAll("[data-scene]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-scene") === curScene);
+    });
 
     document.getElementById("ogPinTopValue").textContent = state.pinCode;
 
@@ -259,6 +279,19 @@
     }
   }
 
+  function enterRemoteWithBriefHudPeek() {
+    state.view = "remote";
+    const hud = document.getElementById("ogRemoteHud");
+    hud.classList.add("visible");
+    clearTimeout(state.hudPeekTimer);
+    state.hudPeekTimer = setTimeout(() => {
+      if (!hud.matches(":hover")) {
+        hud.classList.remove("visible");
+      }
+    }, 1800);
+    renderAll();
+  }
+
   function bindEvents() {
     const langSel = document.getElementById("langSelect");
     langSel.value = state.locale;
@@ -266,6 +299,27 @@
       state.locale = e.target.value;
       applyStaticCopy();
       renderAll();
+    });
+
+    document.getElementById("sceneTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-scene]");
+      if (!btn) return;
+      const sc = btn.getAttribute("data-scene");
+      if (sc === "extend") {
+        state.view = "home";
+        state.stack = ["Studio PC", "MacBook Pro"];
+        renderAll();
+      } else if (sc === "remote") {
+        enterRemoteWithBriefHudPeek();
+      } else if (sc === "stack") {
+        state.view = "home";
+        state.stack = ["Studio PC", "MacBook Pro", "ThinkPad X1"];
+        renderAll();
+      } else if (sc === "settings") {
+        state.view = "settings";
+        state.settingsTab = "disp";
+        renderAll();
+      }
     });
 
     document.getElementById("ogExtendToggleBtn").addEventListener("click", () => {
@@ -283,9 +337,7 @@
     });
 
     document.getElementById("ogEnterRemoteBtn").addEventListener("click", () => {
-      state.view = "remote";
-      document.getElementById("ogRemoteHud").classList.remove("visible");
-      renderAll();
+      enterRemoteWithBriefHudPeek();
     });
 
     document.getElementById("ogGearBtn").addEventListener("click", () => {
@@ -359,6 +411,7 @@
       const r = remScreen.getBoundingClientRect();
       const y = e.clientY - r.top;
       if (y <= 34) {
+        clearTimeout(state.hudPeekTimer);
         remHud.classList.add("visible");
       } else if (y > 82 && !remHud.matches(":hover")) {
         remHud.classList.remove("visible");
