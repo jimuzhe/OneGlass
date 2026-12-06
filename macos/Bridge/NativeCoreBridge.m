@@ -44,7 +44,17 @@
 
 static CGVirtualDisplay *gVirtualDisplay = nil;
 static CGDirectDisplayID gVirtualDisplayID = kCGNullDirectDisplay;
+static dispatch_queue_t gVirtDispQueue = NULL;
 static BOOL gBuiltinDimmed = NO;
+
+static void waitDisplaySettle(NSTimeInterval seconds) {
+    if (seconds <= 0) return;
+    if ([NSThread isMainThread]) {
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+    } else {
+        [NSThread sleepForTimeInterval:seconds];
+    }
+}
 
 static BOOL gLeftDown = NO;
 static BOOL gRightDown = NO;
@@ -213,11 +223,15 @@ BOOL OGCreateOrUpdateVirtualDisplay(
         restoreGammaIfNeeded();
         gVirtualDisplay = nil;
         gVirtualDisplayID = kCGNullDirectDisplay;
-        [NSThread sleepForTimeInterval:0.12];
+        waitDisplaySettle(0.14);
     }
 
     uint32_t maxW = hiDPI ? MAX(width * 2, 5120) : MAX(width, 2560);
     uint32_t maxH = hiDPI ? MAX(height * 2, 2880) : MAX(height, 1440);
+
+    if (!gVirtDispQueue) {
+        gVirtDispQueue = dispatch_queue_create("com.oneglass.virtualdisplay", DISPATCH_QUEUE_SERIAL);
+    }
 
     CGVirtualDisplayDescriptor *desc = [[CGVirtualDisplayDescriptor alloc] init];
     desc.name = @"OneGlass Display";
@@ -232,7 +246,7 @@ BOOL OGCreateOrUpdateVirtualDisplay(
     desc.bluePrimary = CGPointMake(0.1504, 0.0601);
     desc.whitePoint = CGPointMake(0.3127, 0.3290);
     if ([desc respondsToSelector:@selector(setDispatchQueue:)]) {
-        [desc setDispatchQueue:dispatch_get_main_queue()];
+        [desc setDispatchQueue:gVirtDispQueue];
     }
 
     CGVirtualDisplay *vd = [[CGVirtualDisplay alloc] initWithDescriptor:desc];
@@ -254,10 +268,11 @@ BOOL OGCreateOrUpdateVirtualDisplay(
     gVirtualDisplay = vd;
     gVirtualDisplayID = vd.displayID;
 
-    [NSThread sleepForTimeInterval:0.22];
+    waitDisplaySettle(0.24);
     selectPreferredMode(gVirtualDisplayID, width, height, hiDPI);
-    [NSThread sleepForTimeInterval:0.06];
+    waitDisplaySettle(0.10);
     applyTopology(gVirtualDisplayID, displayMode, placement);
+    waitDisplaySettle(0.10);
 
     if (outDisplayID) *outDisplayID = gVirtualDisplayID;
     if (outBounds) *outBounds = CGDisplayBounds(gVirtualDisplayID);

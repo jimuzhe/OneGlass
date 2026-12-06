@@ -174,6 +174,7 @@ extension AppController {
                 return
             }
             targetDisplayID = virtID
+            try? await Task.sleep(nanoseconds: 160_000_000)
         }
 
         // Respect H.264 Level 5.1 macroblock rate limit so Windows CMSH264DecoderMFT decodes 2K flawlessly
@@ -203,7 +204,11 @@ extension AppController {
             syncSystemAudioTap()
         } catch {
             await stopExtendSession()
-            requestPermissionsSheet()
+            if !(await verifyScreenCaptureLive()) {
+                requestPermissionsSheet()
+            } else {
+                showToast(t("ERR_NO_CAPTURE_SOURCE"))
+            }
         }
     }
 
@@ -626,7 +631,9 @@ extension AppController {
 
         case "request_idr":
             outboundEncoder.requestKeyframe()
+            outboundCapture.reemitLatestFrameNow()
             inboundRemoteEncoder.requestKeyframe()
+            inboundRemoteCapture.reemitLatestFrameNow()
 
         case "cursor_shape":
             if let shape = msg["shape"] as? String {

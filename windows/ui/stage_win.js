@@ -189,7 +189,11 @@
 
           for (;;) {
             const step = await reader.read();
-            if (step.done) break;
+            if (step.done) {
+              hasKey = false;
+              activeSig = '';
+              break;
+            }
             const inc = step.value;
             if (!inc || inc.length === 0) continue;
 

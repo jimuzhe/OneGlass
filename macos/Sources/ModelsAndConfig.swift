@@ -16,8 +16,80 @@ struct MonitorInfo: Codable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, width, height, physX, physY, physW, physH, scale
+        case x, y, scaleFactor
         case internalScreen = "internal"
         case primary
+    }
+
+    init(
+        id: String,
+        name: String,
+        width: Int,
+        height: Int,
+        physX: Int,
+        physY: Int,
+        physW: Int,
+        physH: Int,
+        scale: Double,
+        internalScreen: Bool,
+        primary: Bool
+    ) {
+        self.id = id
+        self.name = name
+        self.width = width
+        self.height = height
+        self.physX = physX
+        self.physY = physY
+        self.physW = physW
+        self.physH = physH
+        self.scale = scale
+        self.internalScreen = internalScreen
+        self.primary = primary
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decode(String.self, forKey: .id)) ?? "1"
+        self.name = (try? c.decode(String.self, forKey: .name)) ?? "Display"
+        let w = (try? c.decode(Int.self, forKey: .width)) ?? 1920
+        let h = (try? c.decode(Int.self, forKey: .height)) ?? 1080
+        self.width = w
+        self.height = h
+        self.physX = (try? c.decode(Int.self, forKey: .physX)) ?? (try? c.decode(Int.self, forKey: .x)) ?? 0
+        self.physY = (try? c.decode(Int.self, forKey: .physY)) ?? (try? c.decode(Int.self, forKey: .y)) ?? 0
+        let sc = (try? c.decode(Double.self, forKey: .scale)) ?? (try? c.decode(Double.self, forKey: .scaleFactor)) ?? 1.0
+        self.scale = sc
+        self.physW = (try? c.decode(Int.self, forKey: .physW)) ?? w
+        self.physH = (try? c.decode(Int.self, forKey: .physH)) ?? h
+        if let b = try? c.decode(Bool.self, forKey: .internalScreen) {
+            self.internalScreen = b
+        } else if let n = try? c.decode(Int.self, forKey: .internalScreen) {
+            self.internalScreen = n != 0
+        } else {
+            self.internalScreen = false
+        }
+        if let b = try? c.decode(Bool.self, forKey: .primary) {
+            self.primary = b
+        } else if let n = try? c.decode(Int.self, forKey: .primary) {
+            self.primary = n != 0
+        } else {
+            self.primary = false
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(width, forKey: .width)
+        try c.encode(height, forKey: .height)
+        try c.encode(physX, forKey: .physX)
+        try c.encode(physY, forKey: .physY)
+        try c.encode(physW, forKey: .physW)
+        try c.encode(physH, forKey: .physH)
+        try c.encode(scale, forKey: .scale)
+        try c.encode(internalScreen, forKey: .internalScreen)
+        try c.encode(primary, forKey: .primary)
     }
 }
 

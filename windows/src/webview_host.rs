@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 #[cfg(windows)]
 use std::ffi::c_void;
@@ -42,6 +42,7 @@ pub const WM_APP_STAGE_HIDE: u32 = 0x8007;
 
 static MAIN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static STAGE_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+static STAGE_WANT_VISIBLE: AtomicBool = AtomicBool::new(false);
 
 pub fn post_window_cmd(cmd: u32, wparam: usize) {
     #[cfg(windows)]
@@ -362,6 +363,13 @@ unsafe fn attach_webview_to_window(
             configure_and_navigate_controller(ctrl_ptr, target_hwnd, &url, is_stage);
             if is_stage {
                 STAGE_WV_CTRL.store(ctrl_ptr as isize, Ordering::SeqCst);
+                if !STAGE_WANT_VISIBLE.load(Ordering::SeqCst) {
+                    let vtbl = *(ctrl_ptr as *const *const usize);
+                    let set_vis: unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT =
+                        std::mem::transmute(*vtbl.add(4));
+                    let _ = set_vis(ctrl_ptr, BOOL(0));
+                    let _ = ShowWindow(target_hwnd, SW_HIDE);
+                }
             } else {
                 MAIN_WV_CTRL.store(ctrl_ptr as isize, Ordering::SeqCst);
             }
@@ -543,10 +551,19 @@ unsafe extern "system" fn main_wnd_proc(
             LRESULT(0)
         }
         WM_APP_STAGE_SHOW => {
+            STAGE_WANT_VISIBLE.store(true, Ordering::SeqCst);
             show_or_move_stage_window(wparam.0);
             LRESULT(0)
         }
         WM_APP_STAGE_HIDE => {
+            STAGE_WANT_VISIBLE.store(false, Ordering::SeqCst);
+            let ctrl = STAGE_WV_CTRL.load(Ordering::SeqCst) as *mut c_void;
+            if !ctrl.is_null() {
+                let vtbl = *(ctrl as *const *const usize);
+                let set_vis: unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT =
+                    std::mem::transmute(*vtbl.add(4));
+                let _ = set_vis(ctrl, BOOL(0));
+            }
             let raw = STAGE_HWND_RAW.load(Ordering::SeqCst);
             if raw != 0 {
                 let _ = ShowWindow(HWND(raw as *mut c_void), SW_HIDE);
@@ -661,6 +678,12 @@ unsafe fn show_or_move_stage_window(mon_id_num: usize) {
             h,
             SWP_SHOWWINDOW,
         );
+        let ctrl = STAGE_WV_CTRL.load(Ordering::SeqCst) as *mut c_void;
+        if !ctrl.is_null() {
+            let mut rc = RECT::default();
+            let _ = GetClientRect(shwnd, &mut rc);
+            controller_set_bounds(ctrl, rc);
+        }
         let _ = SetForegroundWindow(shwnd);
         return;
     }

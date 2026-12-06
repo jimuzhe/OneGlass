@@ -1486,6 +1486,9 @@ impl HubEngine {
         self.stage_session_hash.store(s_hash, Ordering::SeqCst);
         *self.stage_owner_peer.write().unwrap() = Some(peer_id.clone());
         *self.stage_monitor_id.write().unwrap() = Some(monitor_id.clone());
+        *self.stage_latest_frame.lock().unwrap() = None;
+        *self.stage_last_idr.lock().unwrap() = None;
+        *self.stage_h264_sub.lock().unwrap() = None;
         if let Ok(mut d) = self.stage_decoder.lock() {
             if let Some(ref mut dec) = *d {
                 dec.flush();
@@ -1498,6 +1501,17 @@ impl HubEngine {
             &peer_id,
             &json!({"type": "extend_state", "status": "active", "monitorId": monitor_id}),
         );
+        if let Some(conn) = self.connections.read().unwrap().get(&peer_id).cloned() {
+            let pid_chk = peer_id.clone();
+            let _ = thread::spawn(move || {
+                for delay_ms in [450u64, 1000u64] {
+                    thread::sleep(Duration::from_millis(delay_ms));
+                    if conn.peer_id.lock().unwrap().as_str() == pid_chk {
+                        conn.send_json(&json!({"type": "request_idr"}));
+                    }
+                }
+            });
+        }
     }
 
     pub fn pop_host_top(&self, monitor_id: Option<&str>) {
