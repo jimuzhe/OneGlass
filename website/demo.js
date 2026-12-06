@@ -56,27 +56,6 @@
       const k = el.getAttribute("data-i18n");
       if (k) el.textContent = t(k);
     });
-
-    const macUrl = "./downloads/OneGlass-macOS-arm64.zip";
-    const winUrl = "./downloads/OneGlass-Windows-x64.zip";
-    const pBtn = document.getElementById("primaryDownloadBtn");
-    const pSvg = document.getElementById("primaryOsSvg");
-    const pLab = document.getElementById("primaryDownloadLabel");
-    const sLink = document.getElementById("secondaryDownloadLink");
-
-    if (state.isWindowsVisitor) {
-      pBtn.href = winUrl;
-      pSvg.innerHTML = WIN_SVG;
-      pLab.textContent = t("dlWinBtn");
-      sLink.href = macUrl;
-      sLink.textContent = t("dlSwitchMac");
-    } else {
-      pBtn.href = macUrl;
-      pSvg.innerHTML = APPLE_SVG;
-      pLab.textContent = t("dlMacBtn");
-      sLink.href = winUrl;
-      sLink.textContent = t("dlSwitchWin");
-    }
   }
 
   function renderSettingsPane() {

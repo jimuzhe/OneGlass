@@ -7,8 +7,7 @@ window.ONEGLASS_WEB_I18N = {
     heroSub: "同一 Wi-Fi 下，免连线将另一台电脑变成扩展副屏或全屏远程桌面。",
     dlMacBtn: "下载 macOS 版",
     dlWinBtn: "下载 Windows 版",
-    dlSwitchWin: "获取 Windows 单文件版 (814 KB)",
-    dlSwitchMac: "获取 macOS 原生版 (1.5 MB)",
+    dlDualMeta: "macOS 14+ (1.5 MB) · Windows 10/11 免安装单文件 (814 KB)",
 
     stageRemoteTip: "鼠标移至画面最顶端可呼出悬浮控制条",
     stageSimPeerJoin: "+ 模拟另一台笔记本接入",
@@ -106,8 +105,7 @@ window.ONEGLASS_WEB_I18N = {
     heroSub: "同一 Wi-Fi 下，免連線將另一台電腦變成延伸副屏或全螢幕遠端桌面。",
     dlMacBtn: "下載 macOS 版",
     dlWinBtn: "下載 Windows 版",
-    dlSwitchWin: "取得 Windows 單檔案版 (814 KB)",
-    dlSwitchMac: "取得 macOS 原生版 (1.5 MB)",
+    dlDualMeta: "macOS 14+ (1.5 MB) · Windows 10/11 免安裝單檔案 (814 KB)",
 
     stageRemoteTip: "滑鼠移至畫面最頂端可呼出懸浮控制列",
     stageSimPeerJoin: "+ 模擬另一台筆電接入",
@@ -205,8 +203,7 @@ window.ONEGLASS_WEB_I18N = {
     heroSub: "Turn another Mac or Windows PC on your Wi-Fi into an extended display or full-screen remote desktop.",
     dlMacBtn: "Download for macOS",
     dlWinBtn: "Download for Windows",
-    dlSwitchWin: "Windows single-file .exe (814 KB)",
-    dlSwitchMac: "macOS native app (1.5 MB)",
+    dlDualMeta: "macOS 14+ (1.5 MB) · Windows 10/11 portable .exe (814 KB)",
 
     stageRemoteTip: "Move cursor to the top edge of the screen to reveal controls",
     stageSimPeerJoin: "+ Simulate another laptop joining",
@@ -304,8 +301,7 @@ window.ONEGLASS_WEB_I18N = {
     heroSub: "同じ Wi-Fi にある別の Mac や Windows を、ケーブル不要で拡張画面やフル画面リモートに。",
     dlMacBtn: "macOS 版をダウンロード",
     dlWinBtn: "Windows 版をダウンロード",
-    dlSwitchWin: "Windows 単一ファイル版 (814 KB)",
-    dlSwitchMac: "macOS ネイティブ版 (1.5 MB)",
+    dlDualMeta: "macOS 14+ (1.5 MB) · Windows 10/11 単一実行ファイル (814 KB)",
 
     stageRemoteTip: "マウスを画面最上部へ移動するとツールバーが表示されます",
     stageSimPeerJoin: "+ 別のノートPC割り込みを試す",

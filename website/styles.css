@@ -140,7 +140,15 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
+}
+
+.hero-btn-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
 }
 
 .btn-download {
@@ -149,12 +157,13 @@ body {
   justify-content: center;
   gap: 8px;
   height: 44px;
-  padding: 0 24px;
+  min-width: 178px;
+  padding: 0 22px;
   border-radius: 999px;
   background: #ffffff;
   color: var(--ink);
   text-decoration: none;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   box-shadow: 0 12px 28px rgba(6, 42, 96, 0.2);
   transition: transform 0.14s ease, box-shadow 0.16s ease;
@@ -169,17 +178,11 @@ body {
   transform: scale(0.97);
 }
 
-.alt-os-link {
-  font-size: 13px;
+.hero-dual-meta {
+  font-size: 12.5px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.9);
-  text-decoration: none;
+  color: rgba(255, 255, 255, 0.88);
   text-shadow: 0 1px 10px rgba(5, 46, 106, 0.18);
-}
-
-.alt-os-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 /* 1:1 OneGlass Window Stage */
