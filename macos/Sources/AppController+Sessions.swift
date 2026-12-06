@@ -604,11 +604,13 @@ extension AppController {
 
         case "stream_reconfig":
             let fps = min(60, max(15, (msg["fps"] as? Int) ?? 60))
-            let br = (msg["bitrateMbps"] as? Int) ?? 35
+            let br = (msg["bitrateMbps"] as? Int) ?? 60
             let chosen = monitors.first(where: { UInt32($0.id) == inboundRemoteMonitorId }) ?? monitors.first
             let rawW = Double(chosen?.physW ?? 2560)
-            let rawH = Double(chosen?.physH ?? 1440)
-            let scale = min(1.0, min(1920.0 / max(1.0, rawW), 1200.0 / max(1.0, rawH)))
+            let rawH = Double(chosen?.physH ?? 1600)
+            let maxW = br >= 60 ? 2880.0 : 2560.0
+            let maxH = br >= 60 ? 1880.0 : 1664.0
+            let scale = min(1.0, min(maxW / max(1.0, rawW), maxH / max(1.0, rawH)))
             let w = max(640, Int(rawW * scale) & ~1)
             let h = max(360, Int(rawH * scale) & ~1)
             inboundRemoteEncoder.configure(width: w, height: h, fps: fps, bitrateMbps: br)
@@ -688,8 +690,10 @@ extension AppController {
         let chosen = monitors.first(where: { $0.id == monitorId }) ?? monitors.first
         let dispID = UInt32(chosen?.id ?? "0") ?? CGMainDisplayID()
         let rawW = Double(chosen?.physW ?? 2560)
-        let rawH = Double(chosen?.physH ?? 1440)
-        let scale = min(1.0, min(1920.0 / max(1.0, rawW), 1200.0 / max(1.0, rawH)))
+        let rawH = Double(chosen?.physH ?? 1600)
+        let maxW = bitrateMbps >= 60 ? 2880.0 : 2560.0
+        let maxH = bitrateMbps >= 60 ? 1880.0 : 1664.0
+        let scale = min(1.0, min(maxW / max(1.0, rawW), maxH / max(1.0, rawH)))
         let w = max(640, Int(rawW * scale) & ~1)
         let h = max(360, Int(rawH * scale) & ~1)
         let safeFps = min(60, max(15, fps))

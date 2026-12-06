@@ -173,6 +173,10 @@
     const canvas = document.getElementById('remoteVideo');
     if (!canvas || typeof VideoDecoder === 'undefined') return;
     const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
     const ac = new AbortController();
     remoteStreamAbort = ac;
 

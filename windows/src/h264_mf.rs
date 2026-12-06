@@ -46,8 +46,20 @@ pub struct DecodedRgbaFrame {
     pub rgba: Vec<u8>,
 }
 
-/// Clamp capture dimensions proportionally within 1920x1080 (max supported by inbox CMSH264EncoderMFT)
+/// Clamp capture dimensions proportionally within 2560x1600 (falls back to 1080p automatically if needed)
 pub fn fit_encoder_dims(src_w: u32, src_h: u32) -> (u32, u32) {
+    let w = src_w.max(64);
+    let h = src_h.max(64);
+    if w <= 2560 && h <= 1600 {
+        return ((w & !1).max(64), (h & !1).max(64));
+    }
+    let scale = (2560.0 / (w as f64)).min(1600.0 / (h as f64));
+    let out_w = (((w as f64) * scale).round() as u32 & !1).clamp(64, 2560);
+    let out_h = (((h as f64) * scale).round() as u32 & !1).clamp(64, 1600);
+    (out_w, out_h)
+}
+
+pub fn fit_1080p_dims(src_w: u32, src_h: u32) -> (u32, u32) {
     let w = src_w.max(64);
     let h = src_h.max(64);
     if w <= 1920 && h <= 1080 {
@@ -60,6 +72,8 @@ pub fn fit_encoder_dims(src_w: u32, src_h: u32) -> (u32, u32) {
 }
 
 pub struct MfH264Encoder {
+    last_src_w: u32,
+    last_src_h: u32,
     enc_w: u32,
     enc_h: u32,
     fps: u32,
@@ -78,7 +92,7 @@ impl MfH264Encoder {
     pub fn new(src_w: u32, src_h: u32, fps: u32, bitrate_mbps: u32) -> Result<Self, String> {
         let (target_w, target_h) = fit_encoder_dims(src_w, src_h);
         let safe_fps = fps.clamp(15, 60);
-        let safe_br = (bitrate_mbps.clamp(4, 20)) * 1_000_000;
+        let safe_br = (bitrate_mbps.clamp(8, 80)) * 1_000_000;
 
         #[cfg(windows)]
         let (mft, actual_w, actual_h, actual_fps, sps_pps) =
@@ -88,6 +102,8 @@ impl MfH264Encoder {
         let (actual_w, actual_h, actual_fps, sps_pps) = (target_w, target_h, safe_fps, Vec::new());
 
         Ok(Self {
+            last_src_w: src_w,
+            last_src_h: src_h,
             enc_w: actual_w,
             enc_h: actual_h,
             fps: actual_fps,
@@ -116,6 +132,29 @@ impl MfH264Encoder {
         }
     }
 
+    pub fn update_bitrate_mbps(&mut self, mbps: u32) {
+        let next_bps = mbps.clamp(8, 100) * 1_000_000;
+        if next_bps == self.bitrate_bps {
+            return;
+        }
+        self.bitrate_bps = next_bps;
+        #[cfg(windows)]
+        unsafe {
+            let (want_w, want_h) = fit_encoder_dims(self.last_src_w, self.last_src_h);
+            if let Ok((new_mft, aw, ah, afps, seq_hdr)) =
+                create_encoder_mft_with_fallbacks(want_w, want_h, self.fps, self.bitrate_bps)
+            {
+                self.mft = Some(new_mft);
+                self.enc_w = aw;
+                self.enc_h = ah;
+                self.fps = afps;
+                self.sps_pps_header = seq_hdr;
+                self.nv12_buf.resize((aw as usize) * (ah as usize) * 3 / 2, 0);
+                self.force_keyframe();
+            }
+        }
+    }
+
     pub fn encode_bgra(
         &mut self,
         bgra: &[u8],
@@ -123,8 +162,10 @@ impl MfH264Encoder {
         src_w: u32,
         src_h: u32,
     ) -> Option<(Vec<u8>, bool)> {
-        let (want_w, want_h) = fit_encoder_dims(src_w, src_h);
-        if want_w != self.enc_w || want_h != self.enc_h {
+        if src_w != self.last_src_w || src_h != self.last_src_h {
+            self.last_src_w = src_w;
+            self.last_src_h = src_h;
+            let (want_w, want_h) = fit_encoder_dims(src_w, src_h);
             #[cfg(windows)]
             unsafe {
                 if let Ok((new_mft, aw, ah, afps, seq_hdr)) =
@@ -413,15 +454,18 @@ unsafe fn create_encoder_mft_with_fallbacks(
     fps: u32,
     bitrate_bps: u32,
 ) -> Result<(IMFTransform, u32, u32, u32, Vec<u8>), String> {
+    let (fhd_w, fhd_h) = fit_1080p_dims(w, h);
     let candidates = [
-        (w, h, fps, bitrate_bps),
-        (w, h, 30, bitrate_bps.min(12_000_000)),
-        (1920, 1080, 60, 15_000_000),
-        (1280, 720, 30, 8_000_000),
+        (w, h, fps, bitrate_bps, 100u32, 52u32),     // Native 2K High Profile Level 5.2
+        (w, h, fps, bitrate_bps, 66u32, 52u32),      // Native 2K Baseline Level 5.2
+        (fhd_w, fhd_h, fps, bitrate_bps, 100u32, 42u32), // 1080p High Profile Level 4.2
+        (fhd_w, fhd_h, fps, bitrate_bps, 66u32, 42u32),  // 1080p Baseline Level 4.2
+        (fhd_w, fhd_h, 30, bitrate_bps.min(25_000_000), 66u32, 40u32),
+        (1280, 720, 30, 15_000_000, 66u32, 31u32),
     ];
     let mut last_err = String::new();
-    for &(cw, ch, cfps, cbr) in &candidates {
-        match try_create_encoder_mft(cw, ch, cfps, cbr) {
+    for &(cw, ch, cfps, cbr, prof, lvl) in &candidates {
+        match try_create_encoder_mft(cw, ch, cfps, cbr, prof, lvl) {
             Ok((mft, seq)) => return Ok((mft, cw, ch, cfps, seq)),
             Err(e) => last_err = e,
         }
@@ -435,6 +479,8 @@ unsafe fn try_create_encoder_mft(
     h: u32,
     fps: u32,
     bitrate_bps: u32,
+    profile_idc: u32,
+    level_idc: u32,
 ) -> Result<(IMFTransform, Vec<u8>), String> {
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     MFStartup(MF_API_VERSION_CONST, 1).map_err(|e| format!("MFStartup failed: {}", e))?;
@@ -458,9 +504,9 @@ unsafe fn try_create_encoder_mft(
         .SetUINT32(&MF_MT_INTERLACE_MODE, 2)
         .map_err(|e| e.to_string())?;
     out_mt
-        .SetUINT32(&MF_MT_MPEG2_PROFILE, 66)
-        .map_err(|e| e.to_string())?; // Constrained Baseline (0 B-frames)
-    let _ = out_mt.SetUINT32(&MF_MT_MPEG2_LEVEL, 42); // Level 4.2 supports 1920x1080 @ 60fps
+        .SetUINT32(&MF_MT_MPEG2_PROFILE, profile_idc)
+        .map_err(|e| e.to_string())?;
+    let _ = out_mt.SetUINT32(&MF_MT_MPEG2_LEVEL, level_idc);
     out_mt
         .SetUINT64(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | (h as u64))
         .map_err(|e| e.to_string())?;

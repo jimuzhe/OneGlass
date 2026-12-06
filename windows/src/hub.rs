@@ -182,6 +182,7 @@ pub struct HubEngine {
     pub inbound_remote_conn: RwLock<Option<Arc<PeerConnHandle>>>,
     inbound_capture: Mutex<Option<WgcMonitorCapturer>>,
     inbound_force_idr: Arc<AtomicBool>,
+    inbound_bitrate_mbps: Arc<AtomicU32>,
     inbound_audio: Mutex<Option<WasapiLoopbackCapture>>,
 
     // Outbound Remote Control (Controlling another Mac/PC)
@@ -245,6 +246,7 @@ impl HubEngine {
             inbound_remote_conn: RwLock::new(None),
             inbound_capture: Mutex::new(None),
             inbound_force_idr: Arc::new(AtomicBool::new(false)),
+            inbound_bitrate_mbps: Arc::new(AtomicU32::new(60)),
             inbound_audio: Mutex::new(None),
             remote_target: RwLock::new(None),
             remote_session_id: RwLock::new(None),
@@ -1362,6 +1364,9 @@ impl HubEngine {
                 self.inbound_force_idr.store(true, Ordering::Relaxed);
             }
             "stream_reconfig" => {
+                if let Some(br) = msg.get("bitrateMbps").and_then(|v| v.as_u64()) {
+                    self.inbound_bitrate_mbps.store(br as u32, Ordering::Relaxed);
+                }
                 self.inbound_force_idr.store(true, Ordering::Relaxed);
             }
             "cursor_shape" => {
@@ -1627,6 +1632,9 @@ impl HubEngine {
 
         let force_idr = self.inbound_force_idr.clone();
         force_idr.store(true, Ordering::Relaxed);
+        let live_br = self.inbound_bitrate_mbps.clone();
+        live_br.store(bitrate_mbps, Ordering::Relaxed);
+        let mut cur_br = bitrate_mbps;
         let mut enc_opt: Option<MfH264Encoder> = None;
         let mut last_cursor: &'static str = "default";
         let conn_vid = ctrl_conn.clone();
@@ -1637,9 +1645,14 @@ impl HubEngine {
                 conn_vid.send_json(&json!({"type": "cursor_shape", "shape": cur}));
             }
             if enc_opt.is_none() {
-                enc_opt = MfH264Encoder::new(w, h, fps, bitrate_mbps).ok();
+                enc_opt = MfH264Encoder::new(w, h, fps, cur_br).ok();
             }
             if let Some(ref mut enc) = enc_opt {
+                let want_br = live_br.load(Ordering::Relaxed);
+                if want_br != cur_br {
+                    cur_br = want_br;
+                    enc.update_bitrate_mbps(cur_br);
+                }
                 if force_idr.swap(false, Ordering::Relaxed) {
                     enc.force_keyframe();
                 }

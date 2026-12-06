@@ -610,6 +610,14 @@ NSArray<NSDictionary<NSString *, id> *> *OGListFormattedMonitors(NSString *built
         BOOL builtin = CGDisplayIsBuiltin(d) ? YES : NO;
         size_t pw = CGDisplayPixelsWide(d);
         size_t ph = CGDisplayPixelsHigh(d);
+        CGDisplayModeRef dm = CGDisplayCopyDisplayMode(d);
+        if (dm) {
+            size_t mw = CGDisplayModeGetPixelWidth(dm);
+            size_t mh = CGDisplayModeGetPixelHeight(dm);
+            if (mw > pw) pw = mw;
+            if (mh > ph) ph = mh;
+            CFRelease(dm);
+        }
         double scale = b.size.width > 0 ? ((double)pw / b.size.width) : 1.0;
         NSString *name = builtin ? builtInLabel : externalLabel;
         [out addObject:@{
