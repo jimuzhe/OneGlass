@@ -1,4 +1,4 @@
-/* OneGlass Interactive Studio Desk Sandbox & 4-Locale Controller */
+/* OneGlass 1:1 Interactive App Window & 4-Locale Controller */
 (function () {
   "use strict";
 
@@ -10,17 +10,18 @@
   const state = {
     locale: detectInitialLocale(),
     isWindowsVisitor: /Win/i.test(navigator.platform || navigator.userAgent || ""),
-    scenario: "extend", // "extend" | "stack" | "remote" | "settings"
-    appView: "stage", // "stage" | "settings"
+    view: "home", // "home" | "settings" | "remote"
     settingsTab: "gen", // "gen" | "disp" | "sec" | "about"
-    stack: ["Studio PC", "MacBook Pro"], // LIFO Display Stack
-    remoteActive: false,
-    aspectFill: true,
-    placementRight: true,
-    shareMonitorOn: false,
-    swapKeysOn: true,
-    topBarPinnedHover: false,
-    transferTimer: null
+    stack: ["Studio PC"], // LIFO monitor stack
+    pinCode: "4826",
+    shareMonitors: false,
+    swapKeys: true,
+    adaptiveFill: true,
+    audioOnMonitor: false,
+    muteRemoteSpeaker: true,
+    requirePin: true,
+    toastTimer: null,
+    remoteToastTimer: null
   };
 
   function detectInitialLocale() {
@@ -39,399 +40,353 @@
     return tbl[key] !== undefined ? tbl[key] : key;
   }
 
-  function applyStaticTranslations() {
+  function showWindowToast(msg) {
+    const el = document.getElementById("ogWindowToast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => el.classList.add("hidden"), 2200);
+  }
+
+  function applyStaticCopy() {
     document.documentElement.lang = state.locale;
     document.title = t("metaTitle");
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const k = el.getAttribute("data-i18n");
       if (k) el.textContent = t(k);
     });
-    updateOsDownloadButtons();
-  }
 
-  function updateOsDownloadButtons() {
-    const macHref = "./downloads/OneGlass-macOS-arm64.zip";
-    const winHref = "./downloads/OneGlass-Windows-x64.zip";
-
-    const pBtn = document.getElementById("heroPrimaryDlBtn");
-    const pIcon = document.getElementById("heroPrimaryIcon");
-    const pLabel = document.getElementById("heroPrimaryLabel");
-    const pMeta = document.getElementById("heroPrimaryMeta");
-    const sLink = document.getElementById("heroSecondaryDlLink");
-
-    const bpBtn = document.getElementById("bottomPrimaryDlBtn");
-    const bpLabel = document.getElementById("bottomPrimaryLabel");
-    const bsLink = document.getElementById("bottomSecondaryDlLink");
+    const macUrl = "./downloads/OneGlass-macOS-arm64.zip";
+    const winUrl = "./downloads/OneGlass-Windows-x64.zip";
+    const pBtn = document.getElementById("primaryDownloadBtn");
+    const pSvg = document.getElementById("primaryOsSvg");
+    const pLab = document.getElementById("primaryDownloadLabel");
+    const pMeta = document.getElementById("primaryDownloadMeta");
+    const sLink = document.getElementById("secondaryDownloadLink");
 
     if (state.isWindowsVisitor) {
-      pBtn.href = winHref;
-      pIcon.innerHTML = WIN_SVG;
-      pLabel.textContent = t("dlWinPrimary");
-      pMeta.textContent = t("dlWinMeta");
-      sLink.href = macHref;
-      sLink.textContent = t("dlSwitchToMac");
-
-      bpBtn.href = winHref;
-      bpLabel.textContent = t("dlWinPrimary");
-      bsLink.href = macHref;
-      bsLink.textContent = t("dlSwitchToMac");
+      pBtn.href = winUrl;
+      pSvg.innerHTML = WIN_SVG;
+      pLab.textContent = t("dlWinBtn");
+      pMeta.textContent = t("dlWinNote");
+      sLink.href = macUrl;
+      sLink.textContent = t("dlOtherMac");
     } else {
-      pBtn.href = macHref;
-      pIcon.innerHTML = APPLE_SVG;
-      pLabel.textContent = t("dlMacPrimary");
-      pMeta.textContent = t("dlMacMeta");
-      sLink.href = winHref;
-      sLink.textContent = t("dlSwitchToWin");
-
-      bpBtn.href = macHref;
-      bpLabel.textContent = t("dlMacPrimary");
-      bsLink.href = winHref;
-      bsLink.textContent = t("dlSwitchToWin");
+      pBtn.href = macUrl;
+      pSvg.innerHTML = APPLE_SVG;
+      pLab.textContent = t("dlMacBtn");
+      pMeta.textContent = t("dlMacNote");
+      sLink.href = winUrl;
+      sLink.textContent = t("dlOtherWin");
     }
   }
 
-  function renderMiniSettings() {
-    const container = document.getElementById("miniSetContent");
-    if (!container) return;
+  function renderSettingsPane() {
+    const body = document.getElementById("ogSettingsBody");
+    if (!body) return;
 
-    document.querySelectorAll("[data-mset]").forEach((b) => {
-      b.classList.toggle("active", b.getAttribute("data-mset") === state.settingsTab);
+    document.querySelectorAll("[data-stab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-stab") === state.settingsTab);
     });
 
     if (state.settingsTab === "gen") {
-      container.innerHTML =
-        '<div class="mini-set-card">' +
-        '  <div class="mini-set-row"><span>' + t("appSetDevName") + '</span><span class="mini-set-val mono">MacBook Pro</span></div>' +
-        '  <div class="mini-set-row">' +
-        '    <div><div>' + t("appSetShareMon") + '</div><div class="mini-set-sub">' + t("appSetShareSub") + '</div></div>' +
-        '    <button class="mini-pill-switch ' + (state.shareMonitorOn ? "on" : "") + '" data-toggle-key="share"></button>' +
-        '  </div>' +
-        '  <div class="mini-set-row"><span>' + t("appSetSwapKey") + '</span>' +
-        '    <button class="mini-pill-switch ' + (state.swapKeysOn ? "on" : "") + '" data-toggle-key="swap"></button>' +
-        '  </div>' +
-        '</div>';
+      body.innerHTML =
+        '<div class="og-sec-block">' +
+        '  <div class="og-sec-label">' + t("ogSecDevice") + "</div>" +
+        '  <div class="og-card-group">' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogDevName") + '</span><span class="og-row-right mono">MacBook Pro</span></div>' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogLang") + '</span><span class="og-row-right">' + t("ogLangFollow") + " ▾</span></div>" +
+        '    <div class="og-row">' +
+        '      <div><div class="og-row-title">' + t("ogShareTitle") + '</div><div class="og-row-sub">' + t("ogShareSub") + "</div></div>" +
+        '      <button type="button" class="og-switch ' + (state.shareMonitors ? "on" : "") + '" data-sw="share"></button>' +
+        "    </div>" +
+        "  </div>" +
+        "</div>" +
+        '<div class="og-sec-block">' +
+        '  <div class="og-card-group">' +
+        '    <div class="og-row">' +
+        '      <div><div class="og-row-title">' + t("ogSwapTitle") + '</div><div class="og-row-sub">' + t("ogSwapSub") + "</div></div>" +
+        '      <button type="button" class="og-switch ' + (state.swapKeys ? "on" : "") + '" data-sw="swap"></button>' +
+        "    </div>" +
+        "  </div>" +
+        "</div>";
     } else if (state.settingsTab === "disp") {
-      container.innerHTML =
-        '<div class="mini-set-card">' +
-        '  <div class="mini-set-row">' +
-        '    <div><div>' + t("appSetAdaptive") + '</div><div class="mini-set-sub">' + t("appSetAdaptiveSub") + '</div></div>' +
-        '    <button class="mini-pill-switch ' + (state.aspectFill ? "on" : "") + '" data-toggle-key="aspect"></button>' +
-        '  </div>' +
-        '  <div class="mini-set-row"><span>' + t("appSetFps") + '</span><span class="mini-set-val mono">120 Hz ▾</span></div>' +
-        '  <div class="mini-set-row"><span>' + t("appSetBitrate") + '</span><span class="mini-set-val mono">100 Mbps ▾</span></div>' +
-        '</div>' +
-        '<div class="mini-foot-tip">' + t("appSetWifiNote") + '</div>';
+      body.innerHTML =
+        '<div class="og-sec-block">' +
+        '  <div class="og-sec-label">' + t("ogSecDisplay") + "</div>" +
+        '  <div class="og-card-group">' +
+        '    <div class="og-row">' +
+        '      <div><div class="og-row-title">' + t("ogFillTitle") + '</div><div class="og-row-sub">' + t("ogFillSub") + "</div></div>" +
+        '      <button type="button" class="og-switch ' + (state.adaptiveFill ? "on" : "") + '" data-sw="fill"></button>' +
+        "    </div>" +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogResTitle") + '</span><span class="og-row-right mono">2560 × 1440 HiDPI ▾</span></div>' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogFpsTitle") + '</span><span class="og-row-right mono">120 Hz ▾</span></div>' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogBitrateTitle") + '</span><span class="og-row-right mono">100 Mbps ▾</span></div>' +
+        "  </div>" +
+        '  <div class="og-footnote"><span>' + t("ogWifiFoot") + '</span><button type="button" class="og-link-btn" id="openWifiModalLink">' + t("ogWifiOpen") + "</button></div>" +
+        "</div>" +
+        '<div class="og-sec-block">' +
+        '  <div class="og-sec-label">' + t("ogSecAudio") + "</div>" +
+        '  <div class="og-card-group">' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogPlayOnMon") + '</span><button type="button" class="og-switch ' + (state.audioOnMonitor ? "on" : "") + '" data-sw="audmon"></button></div>' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogMuteRemote") + '</span><button type="button" class="og-switch ' + (state.muteRemoteSpeaker ? "on" : "") + '" data-sw="muterem"></button></div>' +
+        "  </div>" +
+        "</div>";
     } else if (state.settingsTab === "sec") {
-      container.innerHTML =
-        '<div class="mini-set-card">' +
-        '  <div class="mini-set-row"><span>' + t("appSetPin") + '</span><span class="mini-set-val mono"><strong>4826</strong></span></div>' +
-        '  <div class="mini-set-row"><span>IP</span><span class="mini-set-val mono">192.168.1.12</span></div>' +
-        '  <div class="mini-set-row"><span>' + t("appSetPermScreen") + '</span><span class="mini-set-val" style="color:#28cd41;font-weight:600;">✓ ' + t("appSetGranted") + '</span></div>' +
-        '</div>';
+      body.innerHTML =
+        '<div class="og-sec-block">' +
+        '  <div class="og-sec-label">' + t("ogSecSecurity") + "</div>" +
+        '  <div class="og-card-group">' +
+        '    <div class="og-row">' +
+        '      <div><div class="og-row-title">' + t("ogPinTitle") + '</div><div class="og-row-sub">' + t("ogPinSub") + "</div></div>" +
+        '      <div class="og-row-right"><strong class="mono">' + state.pinCode + '</strong><button type="button" class="og-link-btn" id="resetPinInlineBtn">' + t("ogPinReset") + "</button></div>" +
+        "    </div>" +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogReqPin") + '</span><button type="button" class="og-switch ' + (state.requirePin ? "on" : "") + '" data-sw="reqpin"></button></div>' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogLocalIp") + '</span><span class="og-row-right mono">192.168.1.12</span></div>' +
+        "  </div>" +
+        "</div>" +
+        '<div class="og-sec-block">' +
+        '  <div class="og-sec-label">' + t("ogSecPerm") + "</div>" +
+        '  <div class="og-card-group">' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogPermScreen") + '</span><span class="og-row-right" style="color:#28cd41;font-weight:600;">✓ ' + t("ogPermGranted") + "</span></div>" +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogPermAx") + '</span><span class="og-row-right" style="color:#28cd41;font-weight:600;">✓ ' + t("ogPermGranted") + "</span></div>" +
+        "  </div>" +
+        "</div>";
     } else {
-      container.innerHTML =
-        '<div class="mini-set-card">' +
-        '  <div class="mini-set-row"><span>OneGlass</span><span class="mini-set-val mono">v2.0.0</span></div>' +
-        '  <div class="mini-set-row"><span>' + t("appSetEdition") + '</span><span class="mini-set-val">' + t("appSetEditionVal") + '</span></div>' +
-        '</div>';
+      body.innerHTML =
+        '<div class="og-sec-block">' +
+        '  <div class="og-card-group">' +
+        '    <div class="og-row"><span class="og-row-title">OneGlass</span><span class="og-row-right mono">v2.0.0</span></div>' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogAboutEdition") + '</span><span class="og-row-right">' + t("ogAboutNative") + "</span></div>" +
+        "  </div>" +
+        "</div>";
     }
   }
 
-  function renderDeskSandbox() {
-    document.querySelectorAll(".scenario-tab").forEach((btn) => {
-      btn.classList.toggle("active", btn.getAttribute("data-scenario") === state.scenario);
-    });
+  function renderAll() {
+    const frame = document.getElementById("desktopFrame");
+    const appWin = document.getElementById("ogAppWindow");
+    const remScreen = document.getElementById("ogRemoteScreen");
+    const captionText = document.getElementById("stageCaptionText");
+    const stackInline = document.getElementById("stackStatusInline");
+    const joinSimBtn = document.getElementById("simPeerJoinBtn");
+    const popSimBtn = document.getElementById("simPeerPopBtn");
 
-    const rig = document.getElementById("dualRig");
-    rig.classList.toggle("reversed", !state.placementRight);
+    document.getElementById("ogPinTopValue").textContent = state.pinCode;
 
-    // Top context bar
-    const topOwner = state.stack[state.stack.length - 1];
-    const macInStack = state.stack.includes("MacBook Pro");
-    const thirdInStack = state.stack.includes("ThinkPad X1");
+    if (state.view === "remote") {
+      frame.classList.add("is-remote-full");
+      appWin.classList.add("hidden");
+      remScreen.classList.remove("hidden");
+      captionText.textContent = t("stageRemoteTip");
+      stackInline.classList.add("hidden");
+      joinSimBtn.classList.add("hidden");
+      popSimBtn.classList.add("hidden");
 
-    const bc = document.getElementById("demoStackBreadcrumb");
-    bc.textContent = t("deskQueuePrefix") + state.stack.join("  →  ");
+      const remCanvas = document.getElementById("remDesktopCanvas");
+      const fillBtn = document.getElementById("remToggleFillBtn");
+      remCanvas.classList.toggle("fill", state.adaptiveFill);
+      fillBtn.classList.toggle("active", state.adaptiveFill);
+      fillBtn.textContent = state.adaptiveFill ? t("remFillOn") : t("remFillOff");
+      return;
+    }
 
-    const thirdBtn = document.getElementById("simThirdLaptopBtn");
-    const popBtn = document.getElementById("simPopTopBtn");
-    const dropBtn = document.getElementById("simDropFileBtn");
+    frame.classList.remove("is-remote-full");
+    appWin.classList.remove("hidden");
+    remScreen.classList.add("hidden");
+    captionText.textContent = t("stageHintIdle");
 
-    thirdBtn.classList.toggle("hidden", state.remoteActive || thirdInStack);
-    popBtn.classList.toggle("hidden", state.remoteActive || state.stack.length <= 1);
-    dropBtn.classList.toggle("hidden", !state.remoteActive);
-
-    // Mini OneGlass Window inside MacBook
-    const isSettings = state.appView === "settings";
-    document.getElementById("miniStagePane").classList.toggle("hidden", isSettings);
-    document.getElementById("miniSettingsPane").classList.toggle("hidden", !isSettings);
-    document.getElementById("miniBackBtn").classList.toggle("hidden", !isSettings);
-    document.getElementById("miniSettingsSeg").classList.toggle("hidden", !isSettings);
-    document.getElementById("miniSelfPill").classList.toggle("hidden", isSettings);
+    const isSettings = state.view === "settings";
+    document.getElementById("ogHomeStage").classList.toggle("hidden", isSettings);
+    document.getElementById("ogSettingsStage").classList.toggle("hidden", !isSettings);
+    document.getElementById("ogBackBtn").classList.toggle("hidden", !isSettings);
+    document.getElementById("ogSettingsTabs").classList.toggle("hidden", !isSettings);
+    document.getElementById("ogPinBadge").classList.toggle("hidden", isSettings);
+    document.getElementById("ogSelfBadge").classList.toggle("hidden", isSettings);
+    document.getElementById("ogGearBtn").classList.toggle("active", isSettings);
 
     if (isSettings) {
-      renderMiniSettings();
+      renderSettingsPane();
     }
 
-    const miniCard = document.getElementById("miniMonCard");
-    const miniEyebrow = document.getElementById("miniCardEyebrow");
-    const miniSub = document.getElementById("miniCardSub");
-    const extBtn = document.getElementById("miniExtendBtn");
-    const posBtn = document.getElementById("miniPlacementBtn");
+    const topOwner = state.stack[state.stack.length - 1];
+    const macJoined = state.stack.includes("MacBook Pro");
+    const thirdJoined = state.stack.includes("ThinkPad X1");
 
-    posBtn.textContent = state.placementRight ? t("appPosRight") : t("appPosLeft");
+    stackInline.classList.toggle("hidden", state.stack.length <= 1);
+    stackInline.textContent = t("ogStackLabel") + state.stack.join(" → ");
+    joinSimBtn.classList.toggle("hidden", !macJoined || thirdJoined);
+    popSimBtn.classList.toggle("hidden", !thirdJoined);
 
-    if (macInStack && topOwner === "MacBook Pro" && !state.remoteActive) {
-      miniCard.classList.add("is-active");
-      miniEyebrow.textContent = t("appActiveExtend");
-      miniSub.textContent = "2560 × 1440 · 60Hz HiDPI";
-      extBtn.textContent = t("appLeaveExtend");
+    const hudCard = document.getElementById("ogMonitorHud");
+    const hudEye = document.getElementById("ogHudEyebrow");
+    const hudCap = document.getElementById("ogHudCaption");
+    const extBtn = document.getElementById("ogExtendToggleBtn");
+    const audBtn = document.getElementById("ogAudioRouteBtn");
+
+    audBtn.textContent = state.audioOnMonitor ? t("ogAudioMonitor") : t("ogAudioLocal");
+
+    if (macJoined && topOwner === "MacBook Pro") {
+      hudCard.classList.add("is-active");
+      hudEye.textContent = t("ogExtending");
+      hudCap.textContent = t("ogLiveExtend");
+      extBtn.textContent = t("ogLeaveExtend");
       extBtn.classList.add("is-leave");
-    } else if (macInStack && topOwner !== "MacBook Pro" && !state.remoteActive) {
-      miniCard.classList.add("is-active");
-      miniEyebrow.textContent = t("appParkedExtend");
-      miniSub.textContent = topOwner + " · LIFO";
-      extBtn.textContent = t("appLeaveExtend");
+      audBtn.classList.remove("hidden");
+    } else if (macJoined && topOwner === "ThinkPad X1") {
+      hudCard.classList.add("is-active");
+      hudEye.textContent = t("ogQueued");
+      hudCap.textContent = t("ogPreemptedBy");
+      extBtn.textContent = t("ogLeaveExtend");
       extBtn.classList.add("is-leave");
-    } else {
-      miniCard.classList.remove("is-active");
-      miniEyebrow.textContent = t("appAvailableHost");
-      miniSub.textContent = "2560 × 1440 · Code 4826";
-      extBtn.textContent = t("appJoinExtend");
+      audBtn.classList.add("hidden");
+    } else if (topOwner === "ThinkPad X1") {
+      hudCard.classList.remove("is-active");
+      hudEye.textContent = t("ogAvailable");
+      hudCap.textContent = t("ogPreemptedBy");
+      extBtn.textContent = t("ogJoinExtend");
       extBtn.classList.remove("is-leave");
-    }
-
-    // Right 27" Studio Monitor Screen
-    const viewport = document.getElementById("studioMonitorViewport");
-    const canvas = document.getElementById("simMonitorCanvas");
-    const centerBadge = document.getElementById("simCenterBadge");
-    const scbEyebrow = document.getElementById("scbEyebrow");
-    const scbPin = document.getElementById("scbPin");
-    const scbSub = document.getElementById("scbSub");
-    const remoteWs = document.getElementById("simRemoteWorkstation");
-    const crossWin = document.getElementById("crossDragWindow");
-    const floatBar = document.getElementById("simFloatingBar");
-    const aspectBtn = document.getElementById("simToggleAspectBtn");
-
-    viewport.classList.toggle("fill-aspect", state.aspectFill);
-    aspectBtn.classList.toggle("active", state.aspectFill);
-    aspectBtn.textContent = state.aspectFill ? t("deskAspectFillOn") : t("deskAspectFillOff");
-
-    canvas.className = "sim-monitor-canvas";
-
-    if (state.remoteActive) {
-      canvas.classList.add("mode-remote");
-      centerBadge.classList.add("hidden");
-      remoteWs.classList.remove("hidden");
-      crossWin.classList.add("hidden");
-      floatBar.classList.toggle("visible", state.topBarPinnedHover);
+      audBtn.classList.add("hidden");
     } else {
-      remoteWs.classList.add("hidden");
-      floatBar.classList.remove("visible");
-      centerBadge.classList.remove("hidden");
-
-      if (topOwner === "MacBook Pro") {
-        canvas.classList.add("mode-extend");
-        scbEyebrow.textContent = t("deskWinExtendedFrom");
-        scbPin.classList.add("hidden");
-        scbSub.textContent = "2560 × 1440 HiDPI · 60 FPS · 100 Mbps";
-        crossWin.classList.remove("hidden");
-      } else if (topOwner === "ThinkPad X1") {
-        canvas.classList.add("mode-third");
-        scbEyebrow.textContent = t("deskWinExtendedThird");
-        scbPin.classList.add("hidden");
-        scbSub.textContent = t("deskWinThirdSub");
-        crossWin.classList.add("hidden");
-      } else {
-        scbEyebrow.textContent = t("deskWinNativeDesktop");
-        scbPin.classList.remove("hidden");
-        scbSub.textContent = t("deskWinWaitingSub");
-        crossWin.classList.add("hidden");
-      }
+      hudCard.classList.remove("is-active");
+      hudEye.textContent = t("ogAvailable");
+      hudCap.textContent = t("ogShowingDesktop");
+      extBtn.textContent = t("ogJoinExtend");
+      extBtn.classList.remove("is-leave");
+      audBtn.classList.add("hidden");
     }
-  }
-
-  function applyScenarioPreset(mode) {
-    state.scenario = mode;
-    if (mode === "extend") {
-      state.remoteActive = false;
-      state.appView = "stage";
-      state.stack = ["Studio PC", "MacBook Pro"];
-    } else if (mode === "stack") {
-      state.remoteActive = false;
-      state.appView = "stage";
-      state.stack = ["Studio PC", "MacBook Pro", "ThinkPad X1"];
-    } else if (mode === "remote") {
-      state.remoteActive = true;
-      state.appView = "stage";
-      state.topBarPinnedHover = false;
-    } else if (mode === "settings") {
-      state.remoteActive = false;
-      state.appView = "settings";
-      state.settingsTab = "disp";
-    }
-    renderDeskSandbox();
   }
 
   function bindEvents() {
-    const langSel = document.getElementById("langSwitcher");
+    const langSel = document.getElementById("langSelect");
     langSel.value = state.locale;
     langSel.addEventListener("change", (e) => {
       state.locale = e.target.value;
-      applyStaticTranslations();
-      renderDeskSandbox();
+      applyStaticCopy();
+      renderAll();
     });
 
-    document.querySelectorAll(".scenario-tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        applyScenarioPreset(btn.getAttribute("data-scenario"));
-      });
-    });
-
-    document.getElementById("miniExtendBtn").addEventListener("click", () => {
-      state.remoteActive = false;
+    document.getElementById("ogExtendToggleBtn").addEventListener("click", () => {
       if (state.stack.includes("MacBook Pro")) {
         state.stack = state.stack.filter((d) => d !== "MacBook Pro");
       } else {
         state.stack.push("MacBook Pro");
       }
-      state.scenario = state.stack.length >= 3 ? "stack" : "extend";
-      renderDeskSandbox();
+      renderAll();
     });
 
-    document.getElementById("miniRemoteBtn").addEventListener("click", () => {
-      applyScenarioPreset("remote");
+    document.getElementById("ogAudioRouteBtn").addEventListener("click", () => {
+      state.audioOnMonitor = !state.audioOnMonitor;
+      renderAll();
     });
 
-    document.getElementById("miniPlacementBtn").addEventListener("click", () => {
-      state.placementRight = !state.placementRight;
-      renderDeskSandbox();
+    document.getElementById("ogEnterRemoteBtn").addEventListener("click", () => {
+      state.view = "remote";
+      document.getElementById("ogRemoteHud").classList.remove("visible");
+      renderAll();
     });
 
-    document.getElementById("miniGearBtn").addEventListener("click", () => {
-      state.appView = state.appView === "settings" ? "stage" : "settings";
-      if (state.appView === "settings") state.scenario = "settings";
-      renderDeskSandbox();
+    document.getElementById("ogGearBtn").addEventListener("click", () => {
+      state.view = state.view === "settings" ? "home" : "settings";
+      renderAll();
     });
 
-    document.getElementById("miniBackBtn").addEventListener("click", () => {
-      state.appView = "stage";
-      state.scenario = state.remoteActive ? "remote" : "extend";
-      renderDeskSandbox();
+    document.getElementById("ogBackBtn").addEventListener("click", () => {
+      state.view = "home";
+      renderAll();
     });
 
-    document.getElementById("miniSettingsSeg").addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-mset]");
+    document.getElementById("ogPinBadge").addEventListener("click", () => {
+      showWindowToast(t("ogCode") + ": " + state.pinCode);
+    });
+
+    document.getElementById("ogSettingsTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-stab]");
       if (btn) {
-        state.settingsTab = btn.getAttribute("data-mset");
-        renderMiniSettings();
+        state.settingsTab = btn.getAttribute("data-stab");
+        renderSettingsPane();
       }
     });
 
-    document.getElementById("miniSetContent").addEventListener("click", (e) => {
-      const sw = e.target.closest("[data-toggle-key]");
-      if (!sw) return;
-      const k = sw.getAttribute("data-toggle-key");
-      if (k === "share") state.shareMonitorOn = !state.shareMonitorOn;
-      if (k === "swap") state.swapKeysOn = !state.swapKeysOn;
-      if (k === "aspect") state.aspectFill = !state.aspectFill;
-      renderDeskSandbox();
+    document.getElementById("ogSettingsBody").addEventListener("click", (e) => {
+      const sw = e.target.closest("[data-sw]");
+      if (sw) {
+        const k = sw.getAttribute("data-sw");
+        if (k === "share") state.shareMonitors = !state.shareMonitors;
+        if (k === "swap") state.swapKeys = !state.swapKeys;
+        if (k === "fill") state.adaptiveFill = !state.adaptiveFill;
+        if (k === "audmon") state.audioOnMonitor = !state.audioOnMonitor;
+        if (k === "muterem") state.muteRemoteSpeaker = !state.muteRemoteSpeaker;
+        if (k === "reqpin") state.requirePin = !state.requirePin;
+        renderSettingsPane();
+        return;
+      }
+      if (e.target.closest("#openWifiModalLink")) {
+        document.getElementById("ogWifiModal").classList.remove("hidden");
+        return;
+      }
+      if (e.target.closest("#resetPinInlineBtn")) {
+        state.pinCode = String(Math.floor(1000 + Math.random() * 9000));
+        renderAll();
+      }
     });
 
-    document.getElementById("simThirdLaptopBtn").addEventListener("click", () => {
-      if (!state.stack.includes("MacBook Pro")) {
-        state.stack.push("MacBook Pro");
-      }
+    document.getElementById("ogWifiCloseBtn").addEventListener("click", () => {
+      document.getElementById("ogWifiModal").classList.add("hidden");
+    });
+
+    document.getElementById("simPeerJoinBtn").addEventListener("click", () => {
       if (!state.stack.includes("ThinkPad X1")) {
         state.stack.push("ThinkPad X1");
+        renderAll();
       }
-      state.scenario = "stack";
-      renderDeskSandbox();
     });
 
-    document.getElementById("simPopTopBtn").addEventListener("click", () => {
+    document.getElementById("simPeerPopBtn").addEventListener("click", () => {
       if (state.stack.length > 1) {
         state.stack.pop();
-      }
-      renderDeskSandbox();
-    });
-
-    // Auto-hiding dark frosted top bar on top-edge hover in Remote Control mode
-    const viewport = document.getElementById("studioMonitorViewport");
-    const floatBar = document.getElementById("simFloatingBar");
-    viewport.addEventListener("mousemove", (e) => {
-      if (!state.remoteActive) return;
-      const rect = viewport.getBoundingClientRect();
-      const relY = e.clientY - rect.top;
-      if (relY <= 34) {
-        state.topBarPinnedHover = true;
-        floatBar.classList.add("visible");
-      } else if (relY > 74 && !floatBar.matches(":hover")) {
-        state.topBarPinnedHover = false;
-        floatBar.classList.remove("visible");
+        renderAll();
       }
     });
-    viewport.addEventListener("mouseleave", () => {
-      if (!state.remoteActive) return;
-      state.topBarPinnedHover = false;
-      floatBar.classList.remove("visible");
+
+    // Remote Fullscreen Auto-Hiding Dark Frosted Glass Top Bar
+    const remScreen = document.getElementById("ogRemoteScreen");
+    const remHud = document.getElementById("ogRemoteHud");
+    remScreen.addEventListener("mousemove", (e) => {
+      if (state.view !== "remote") return;
+      const r = remScreen.getBoundingClientRect();
+      const y = e.clientY - r.top;
+      if (y <= 34) {
+        remHud.classList.add("visible");
+      } else if (y > 82 && !remHud.matches(":hover")) {
+        remHud.classList.remove("visible");
+      }
+    });
+    remScreen.addEventListener("mouseleave", () => {
+      remHud.classList.remove("visible");
     });
 
-    document.getElementById("simToggleAspectBtn").addEventListener("click", () => {
-      state.aspectFill = !state.aspectFill;
-      renderDeskSandbox();
+    document.getElementById("remToggleFillBtn").addEventListener("click", () => {
+      state.adaptiveFill = !state.adaptiveFill;
+      renderAll();
     });
 
-    document.getElementById("simEndRemoteBtn").addEventListener("click", () => {
-      applyScenarioPreset("extend");
-    });
-
-    document.getElementById("simDropFileBtn").addEventListener("click", () => {
-      const toast = document.getElementById("simTransferToast");
-      toast.textContent = t("deskTransferring");
+    document.getElementById("remSendFileBtn").addEventListener("click", () => {
+      const toast = document.getElementById("remTransferToast");
+      toast.textContent = t("remSentToast");
       toast.classList.remove("hidden");
-      clearTimeout(state.transferTimer);
-      state.transferTimer = setTimeout(() => {
-        toast.classList.add("hidden");
-      }, 2800);
+      clearTimeout(state.remoteToastTimer);
+      state.remoteToastTimer = setTimeout(() => toast.classList.add("hidden"), 2600);
     });
 
-    // Horizontal cross-bezel drag for the demo Sketch window
-    const dragWin = document.getElementById("crossDragWindow");
-    const rig = document.getElementById("dualRig");
-    let dragging = false;
-    let startX = 0;
-    let startY = 0;
-    let origLeft = 0;
-    let origTop = 0;
-
-    dragWin.addEventListener("pointerdown", (e) => {
-      if (window.innerWidth <= 920) return;
-      dragging = true;
-      dragWin.setPointerCapture(e.pointerId);
-      startX = e.clientX;
-      startY = e.clientY;
-      origLeft = dragWin.offsetLeft;
-      origTop = dragWin.offsetTop;
+    document.getElementById("remExitBtn").addEventListener("click", () => {
+      state.view = "home";
+      renderAll();
     });
-
-    dragWin.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
-      const rigRect = rig.getBoundingClientRect();
-      const nextLeft = Math.max(12, Math.min(rigRect.width - dragWin.offsetWidth - 12, origLeft + (e.clientX - startX)));
-      const nextTop = Math.max(28, Math.min(rigRect.height - dragWin.offsetHeight - 16, origTop + (e.clientY - startY)));
-      dragWin.style.left = nextLeft + "px";
-      dragWin.style.top = nextTop + "px";
-    });
-
-    const stopDrag = () => {
-      dragging = false;
-    };
-    dragWin.addEventListener("pointerup", stopDrag);
-    dragWin.addEventListener("pointercancel", stopDrag);
   }
 
-  applyStaticTranslations();
+  applyStaticCopy();
   bindEvents();
-  renderDeskSandbox();
+  renderAll();
 })();
