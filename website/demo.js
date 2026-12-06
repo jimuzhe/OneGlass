@@ -65,9 +65,6 @@
     const pSpec = document.getElementById("primaryDownloadSpec");
     const sLink = document.getElementById("secondaryDownloadLink");
 
-    const bMac = document.getElementById("bottomMacBtn");
-    const bWin = document.getElementById("bottomWinBtn");
-
     if (state.isWindowsVisitor) {
       pBtn.href = winUrl;
       pSvg.innerHTML = WIN_SVG;
@@ -75,8 +72,6 @@
       pSpec.textContent = t("dlWinSpec");
       sLink.href = macUrl;
       sLink.textContent = t("dlSwitchMac");
-      bWin.className = "dl-btn-dark";
-      bMac.className = "dl-btn-quiet";
     } else {
       pBtn.href = macUrl;
       pSvg.innerHTML = APPLE_SVG;
@@ -84,8 +79,6 @@
       pSpec.textContent = t("dlMacSpec");
       sLink.href = winUrl;
       sLink.textContent = t("dlSwitchWin");
-      bMac.className = "dl-btn-dark";
-      bWin.className = "dl-btn-quiet";
     }
   }
 
@@ -174,7 +167,8 @@
   function renderAll() {
     const appWin = document.getElementById("ogAppWindow");
     const remScreen = document.getElementById("ogRemoteScreen");
-    const captionText = document.getElementById("stageCaptionText");
+    const ctxLine = document.getElementById("stageContextLine");
+    const remHint = document.getElementById("stageRemoteHint");
     const stackInline = document.getElementById("stackStatusInline");
     const joinSimBtn = document.getElementById("simPeerJoinBtn");
     const popSimBtn = document.getElementById("simPeerPopBtn");
@@ -184,7 +178,8 @@
     if (state.view === "remote") {
       appWin.classList.add("hidden");
       remScreen.classList.remove("hidden");
-      captionText.textContent = t("stageRemoteTip");
+      ctxLine.classList.remove("hidden");
+      remHint.classList.remove("hidden");
       stackInline.classList.add("hidden");
       joinSimBtn.classList.add("hidden");
       popSimBtn.classList.add("hidden");
@@ -199,7 +194,7 @@
 
     appWin.classList.remove("hidden");
     remScreen.classList.add("hidden");
-    captionText.textContent = t("stageHintIdle");
+    remHint.classList.add("hidden");
 
     const isSettings = state.view === "settings";
     document.getElementById("ogHomeStage").classList.toggle("hidden", isSettings);
@@ -218,7 +213,9 @@
     const macJoined = state.stack.includes("MacBook Pro");
     const thirdJoined = state.stack.includes("ThinkPad X1");
 
-    stackInline.classList.toggle("hidden", state.stack.length <= 1);
+    const hasActiveStack = state.stack.length > 1;
+    ctxLine.classList.toggle("hidden", !hasActiveStack);
+    stackInline.classList.toggle("hidden", !hasActiveStack);
     stackInline.textContent = t("ogStackLabel") + state.stack.join(" → ");
     joinSimBtn.classList.toggle("hidden", !macJoined || thirdJoined);
     popSimBtn.classList.toggle("hidden", !thirdJoined);

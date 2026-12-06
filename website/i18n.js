@@ -1,25 +1,23 @@
-/* OneGlass Website 4-Locale Dictionary (Concise Visual-First Edition) */
+/* OneGlass Website 4-Locale Dictionary — Pure Single-Window Sky Edition */
 window.ONEGLASS_WEB_I18N = {
   "zh-Hans": {
     metaTitle: "OneGlass — 隔空借一块屏幕",
-    navDemo: "在线体验",
-    navFeatures: "核心特点",
+    navFeatures: "特点",
     navDownload: "下载",
 
     heroTitle: "隔空借一块屏幕。",
-    heroSub: "同一无线网下，免采集卡与连线，把桌上的另一台电脑变成扩展副屏或全屏远程桌面。",
+    heroSub: "同一无线网下，免采集卡与连线，连接你的 Mac 与 Windows。",
     dlMacBtn: "下载 macOS 版",
     dlWinBtn: "下载 Windows 版",
     dlMacSpec: "macOS 14+ · 1.5 MB",
     dlWinSpec: "免安装单文件 · 813 KB",
-    dlSwitchWin: "获取 Windows 单文件版 (813 KB) →",
-    dlSwitchMac: "获取 macOS 原生版 (1.5 MB) →",
+    dlSwitchWin: "Windows 单文件版 (813 KB) →",
+    dlSwitchMac: "macOS 原生版 (1.5 MB) →",
 
-    stageHintIdle: "真机 1:1 交互窗口 · 点击按钮直接体验扩展副屏、沉浸远程与四栏设置",
-    stageRemoteTip: "已进入沉浸全屏远程控制 · 将鼠标移到画面最顶端可呼出悬浮控制条",
-    stageSimPeerJoin: "+ 模拟第三台笔记本接入抢占",
+    stageRemoteTip: "将鼠标移至画面最顶端可呼出悬浮控制条",
+    stageSimPeerJoin: "+ 模拟另一台笔记本接入抢占",
     stageSimPeerPop: "断开顶层设备，看自动回退",
-    ogStackLabel: "当前屏幕队列：",
+    ogStackLabel: "当前屏幕：",
 
     ogBack: "返回",
     ogCode: "连接码",
@@ -91,54 +89,35 @@ window.ONEGLASS_WEB_I18N = {
     remWinTaskSearch: "搜索",
     remSentToast: "已直传至对方「下载」文件夹 (78 MB/s)",
 
-    feat1Title: "比例自适应，满屏无黑边",
-    feat1Desc: "自动按目标屏幕长宽比生成 HiDPI 分辨率，16:10 连 16:9 也严丝合缝，最高 2K 120Hz。",
-    visLaptopTag: "MacBook · 16:10",
-    visMonitorTag: "2560 × 1440 · 16:9 满屏",
+    f1Title: "满屏扩展 · 2K 120Hz",
+    f1Body: "按目标显示器比例自适应铺满无黑边；多台电脑共用一块大屏，退出自动切回上一台。",
+    f2Title: "沉浸远控 · 拖拽秒传",
+    f2Body: "全屏铺满对方桌面，顶部工具条默认隐藏、鼠标移顶呼出，支持键鼠直控与大文件互传。",
+    f3Title: "1 MB 纯原生 · 只走内网",
+    f3Body: "SwiftUI 与 Rust 编写，4 位连接码首次配对后同网秒连，音画与文件绝不经过外网。",
 
-    feat2Title: "无白边沉浸远程与秒传",
-    feat2Desc: "远程画面默认全屏铺满，顶栏自动隐藏、鼠标移顶呼出；支持键鼠直控与大文件拖拽直传。",
-    visHoverTip: "鼠标移至顶部呼出",
-    visDropBadge: "渲染成片.mov · 78 MB/s ✓",
-
-    feat3Title: "多机共用，退出自动回退",
-    feat3Desc: "平时显示台式机桌面；哪台笔记本接入就切给谁，断开或合盖自动退回上一台画面。",
-    visStateBase: "底座桌面",
-    visStateStandby: "后台待命",
-    visStateActive: "当前显示",
-    visAutoReturn: "断开后自动退回上一台",
-
-    feat4Title: "1 MB 级纯原生，只走内网",
-    feat4Desc: "SwiftUI 与 Rust 原生编写，零臃肿依赖；4 位连接码配对后同网秒连，数据绝不出外网。",
-    visMacPkg: "macOS 原生包",
-    visWinPkg: "Windows 单文件",
-    visLanOnly: "局域网点对点直连",
-
-    dlStripTitle: "两台电脑连上同一个 Wi-Fi，打开就能用。",
-    dlStripSub: "支持 macOS 14.0+ (Apple Silicon) 与 Windows 10 / 11 (64 位免安装)",
-    footerCopy: "OneGlass · 局域网扩展副屏与远程桌面"
+    footDlMac: "下载 macOS 版 (1.5 MB)",
+    footDlWin: "下载 Windows 版 (813 KB)"
   },
 
   "zh-Hant": {
     metaTitle: "OneGlass — 隔空借一塊螢幕",
-    navDemo: "線上體驗",
-    navFeatures: "核心特點",
+    navFeatures: "特點",
     navDownload: "下載",
 
     heroTitle: "隔空借一塊螢幕。",
-    heroSub: "同一無線網下，免擷取卡與連線，把桌上的另一台電腦變成延伸副屏或全螢幕遠端桌面。",
+    heroSub: "同一無線網下，免擷取卡與連線，連接你的 Mac 與 Windows。",
     dlMacBtn: "下載 macOS 版",
     dlWinBtn: "下載 Windows 版",
     dlMacSpec: "macOS 14+ · 1.5 MB",
     dlWinSpec: "免安裝單檔案 · 813 KB",
-    dlSwitchWin: "取得 Windows 單檔案版 (813 KB) →",
-    dlSwitchMac: "取得 macOS 原生版 (1.5 MB) →",
+    dlSwitchWin: "Windows 單檔案版 (813 KB) →",
+    dlSwitchMac: "macOS 原生版 (1.5 MB) →",
 
-    stageHintIdle: "實機 1:1 互動視窗 · 點擊按鈕直接體驗延伸副屏、沉浸遠端與四欄設定",
-    stageRemoteTip: "已進入沉浸全螢幕遠端控制 · 將滑鼠移至畫面最頂端可呼出懸浮控制列",
-    stageSimPeerJoin: "+ 模擬第三台筆電接入搶佔",
+    stageRemoteTip: "將滑鼠移至畫面最頂端可呼出懸浮控制列",
+    stageSimPeerJoin: "+ 模擬另一台筆電接入搶佔",
     stageSimPeerPop: "中斷頂層裝置，看自動回退",
-    ogStackLabel: "目前螢幕佇列：",
+    ogStackLabel: "目前螢幕：",
 
     ogBack: "返回",
     ogCode: "連線碼",
@@ -210,54 +189,35 @@ window.ONEGLASS_WEB_I18N = {
     remWinTaskSearch: "搜尋",
     remSentToast: "已直傳至對方「下載」資料夾 (78 MB/s)",
 
-    feat1Title: "比例自適應，滿版無黑邊",
-    feat1Desc: "自動依目標螢幕長寬比產生 HiDPI 解析度，16:10 連 16:9 也嚴絲合縫，最高 2K 120Hz。",
-    visLaptopTag: "MacBook · 16:10",
-    visMonitorTag: "2560 × 1440 · 16:9 滿版",
+    f1Title: "滿版延伸 · 2K 120Hz",
+    f1Body: "依目標顯示器比例自適應鋪滿無黑邊；多台電腦共用一塊大螢幕，退出自動切回上一台。",
+    f2Title: "沉浸遠控 · 拖曳秒傳",
+    f2Body: "全螢幕鋪滿對方桌面，頂部工具列預設隱藏、滑鼠移頂呼出，支援鍵鼠直控與大檔案互傳。",
+    f3Title: "1 MB 純原生 · 只走內網",
+    f3Body: "SwiftUI 與 Rust 編寫，4 位連線碼首次配對後同網秒連，音畫與檔案絕不經過外網。",
 
-    feat2Title: "無白邊沉浸遠端與秒傳",
-    feat2Desc: "遠端畫面預設全螢幕鋪滿，頂欄自動隱藏、滑鼠移頂呼出；支援鍵鼠直控與大檔案拖曳直傳。",
-    visHoverTip: "滑鼠移至頂部呼出",
-    visDropBadge: "算圖成片.mov · 78 MB/s ✓",
-
-    feat3Title: "多機共用，退出自動回退",
-    feat3Desc: "平時顯示桌機畫面；哪台筆電接入就切給誰，中斷或闔蓋自動退回上一台畫面。",
-    visStateBase: "底座桌面",
-    visStateStandby: "背景待命",
-    visStateActive: "目前顯示",
-    visAutoReturn: "中斷後自動退回上一台",
-
-    feat4Title: "1 MB 級純原生，只走內網",
-    feat4Desc: "SwiftUI 與 Rust 原生編寫，零臃腫依賴；4 位連線碼配對後同網秒連，資料絕不出外網。",
-    visMacPkg: "macOS 原生包",
-    visWinPkg: "Windows 單檔案",
-    visLanOnly: "區域網路點對點直連",
-
-    dlStripTitle: "兩台電腦連上同一個 Wi-Fi，打開就能用。",
-    dlStripSub: "支援 macOS 14.0+ (Apple Silicon) 與 Windows 10 / 11 (64 位元免安裝)",
-    footerCopy: "OneGlass · 區域網路延伸副屏與遠端桌面"
+    footDlMac: "下載 macOS 版 (1.5 MB)",
+    footDlWin: "下載 Windows 版 (813 KB)"
   },
 
   en: {
     metaTitle: "OneGlass — Borrow Any Screen on Your Desk",
-    navDemo: "Live Demo",
     navFeatures: "Features",
     navDownload: "Download",
 
     heroTitle: "Borrow any screen on your desk.",
-    heroSub: "Turn another Mac or Windows PC on your Wi-Fi into an extended display or full-bleed remote desktop—no cables or capture cards.",
+    heroSub: "Connect your Mac and Windows PC over Wi-Fi—no cables or capture cards.",
     dlMacBtn: "Download for macOS",
     dlWinBtn: "Download for Windows",
     dlMacSpec: "macOS 14+ · 1.5 MB",
     dlWinSpec: "Portable .exe · 813 KB",
-    dlSwitchWin: "Get Windows single-file .exe (813 KB) →",
-    dlSwitchMac: "Get native macOS app (1.5 MB) →",
+    dlSwitchWin: "Windows single-file .exe (813 KB) →",
+    dlSwitchMac: "macOS native app (1.5 MB) →",
 
-    stageHintIdle: "1:1 interactive window · Try Extend Display, Fullscreen Remote, or 4-tab Settings directly",
-    stageRemoteTip: "Immersive Remote Control · Move cursor to the very top edge to reveal the floating bar",
-    stageSimPeerJoin: "+ Simulate 3rd laptop taking over",
+    stageRemoteTip: "Move cursor to the top edge of the screen to reveal the floating bar",
+    stageSimPeerJoin: "+ Simulate another laptop taking over",
     stageSimPeerPop: "Disconnect top device (auto-fallback)",
-    ogStackLabel: "Display stack: ",
+    ogStackLabel: "Active stack: ",
 
     ogBack: "Back",
     ogCode: "Code",
@@ -329,42 +289,24 @@ window.ONEGLASS_WEB_I18N = {
     remWinTaskSearch: "Search",
     remSentToast: "Sent directly to remote Downloads (78 MB/s)",
 
-    feat1Title: "Edge-to-edge adaptive fill",
-    feat1Desc: "Matches your target monitor's exact aspect ratio in crisp HiDPI—no letterboxing from 16:10 to 16:9, up to 2K 120Hz.",
-    visLaptopTag: "MacBook · 16:10",
-    visMonitorTag: "2560 × 1440 · 16:9 Full",
+    f1Title: "Full-Bleed 2K 120Hz Extend",
+    f1Body: "Adapts to your monitor's exact aspect ratio with zero black bars. Shared across multiple laptops with automatic fallback.",
+    f2Title: "Frameless Remote & File Drop",
+    f2Body: "Edge-to-edge remote control with an auto-hiding top bar that appears on hover, plus instant LAN file transfer.",
+    f3Title: "1 MB Native · Strictly LAN",
+    f3Body: "Crafted in SwiftUI and Rust with zero Electron bloat. Pair once via 4-digit code—nothing ever leaves your router.",
 
-    feat2Title: "Frameless remote & instant drop",
-    feat2Desc: "Full-bleed remote desktop with an auto-hiding top bar that appears on top-edge hover, plus direct LAN file drop.",
-    visHoverTip: "Hover top edge to reveal",
-    visDropBadge: "Master_Render.mov · 78 MB/s ✓",
-
-    feat3Title: "Shared by many, auto-fallback",
-    feat3Desc: "Shows the host PC by default. Any paired laptop can take over on demand and automatically yields back when unplugged or closed.",
-    visStateBase: "Host Desktop",
-    visStateStandby: "Standby",
-    visStateActive: "On Screen",
-    visAutoReturn: "Auto-returns to previous device",
-
-    feat4Title: "1 MB pure native, strictly LAN",
-    feat4Desc: "Built natively in SwiftUI and Rust with zero Electron bloat. Pair once with a 4-digit code—traffic never leaves your router.",
-    visMacPkg: "macOS Native",
-    visWinPkg: "Windows Portable",
-    visLanOnly: "Direct Local Wi-Fi",
-
-    dlStripTitle: "Open on two computers on the same Wi-Fi and connect.",
-    dlStripSub: "macOS 14.0+ (Apple Silicon) · Windows 10 / 11 (64-bit single-file .exe)",
-    footerCopy: "OneGlass · Local Extended Display & Remote Desktop"
+    footDlMac: "macOS (1.5 MB)",
+    footDlWin: "Windows .exe (813 KB)"
   },
 
   ja: {
-    metaTitle: "OneGlass — デスクの画面を、ワイヤレスで借りる",
-    navDemo: "ライブ体験",
-    navFeatures: "主な特長",
+    metaTitle: "OneGlass — デスクの画面を、空越しに借りる",
+    navFeatures: "特長",
     navDownload: "ダウンロード",
 
     heroTitle: "デスクの画面を、空越しに借りる。",
-    heroSub: "同じ Wi-Fi にある別の Mac や Windows を、ケーブル不要で拡張ディスプレイやフル画面リモートデスクトップに。",
+    heroSub: "同じ Wi-Fi でケーブル不要。Mac と Windows をつなぐ拡張ディスプレイ＆リモート画面。",
     dlMacBtn: "macOS 版をダウンロード",
     dlWinBtn: "Windows 版をダウンロード",
     dlMacSpec: "macOS 14+ · 1.5 MB",
@@ -372,11 +314,10 @@ window.ONEGLASS_WEB_I18N = {
     dlSwitchWin: "Windows 単一ファイル版 (813 KB) →",
     dlSwitchMac: "macOS ネイティブ版 (1.5 MB) →",
 
-    stageHintIdle: "実機 1:1 ウィンドウ · ボタンをクリックして拡張画面・没入リモート・4タブ設定を体験",
-    stageRemoteTip: "フル画面リモート操作中 · マウスを画面最上部へ移動するとツールバーが表示されます",
-    stageSimPeerJoin: "+ 3台目のノートPC割り込みを試す",
+    stageRemoteTip: "マウスを画面最上部へ移動するとツールバーが表示されます",
+    stageSimPeerJoin: "+ 別のノートPC割り込みを試す",
     stageSimPeerPop: "最上位を切断して自動復帰を確認",
-    ogStackLabel: "画面スタック：",
+    ogStackLabel: "表示中：",
 
     ogBack: "戻る",
     ogCode: "接続コード",
@@ -448,31 +389,14 @@ window.ONEGLASS_WEB_I18N = {
     remWinTaskSearch: "検索",
     remSentToast: "相手の「ダウンロード」へ直接転送しました (78 MB/s)",
 
-    feat1Title: "黒帯なしの全画面フィット",
-    feat1Desc: "相手モニターの比率に合わせて HiDPI 解像度を自動生成。16:10 から 16:9 へも余白なく最大 2K 120Hz 表示。",
-    visLaptopTag: "MacBook · 16:10",
-    visMonitorTag: "2560 × 1440 · 16:9 全画面",
+    f1Title: "黒帯なし拡張 · 2K 120Hz",
+    f1Body: "相手モニターの比率に自動フィット。複数PCで共有でき、切断すれば前の画面へ自動で戻ります。",
+    f2Title: "没入リモート＆高速転送",
+    f2Body: "フル画面表示で上部バーは自動非表示（上端ホバーで表示）。マウス操作とファイル転送に対応。",
+    f3Title: "1MB 純ネイティブ · LAN完結",
+    f3Body: "SwiftUI と Rust で軽量実装。4桁コードで初回ペアリング後は自動接続し、外部通信はゼロ。",
 
-    feat2Title: "没入フル画面リモート＆高速転送",
-    feat2Desc: "上部バーは自動で隠れ、マウスを上端へ動かした時だけ表示。フル画面操作とドラッグ転送に対応。",
-    visHoverTip: "上端ホバーで表示",
-    visDropBadge: "書き出し映像.mov · 78 MB/s ✓",
-
-    feat3Title: "複数PCで共有、切断で自動復帰",
-    feat3Desc: "普段はホスト画面を表示。使いたいPCからワンクリックで切り替え、閉じれば元の画面へ自動で戻ります。",
-    visStateBase: "ホスト画面",
-    visStateStandby: "待機中",
-    visStateActive: "表示中",
-    visAutoReturn: "切断すると前のPCへ自動復帰",
-
-    feat4Title: "1MB級の純ネイティブ・LAN完結",
-    feat4Desc: "SwiftUI と Rust で軽量実装。4桁コードで初回ペアリング後は自動接続し、外部サーバーを一切経由しません。",
-    visMacPkg: "macOS ネイティブ",
-    visWinPkg: "Windows 単一実行",
-    visLanOnly: "ローカルLAN直結",
-
-    dlStripTitle: "同じ Wi-Fi の2台で開くだけ、すぐ繋がります。",
-    dlStripSub: "macOS 14.0+ (Apple Silicon) · Windows 10 / 11 (64bit インストール不要)",
-    footerCopy: "OneGlass · ローカル拡張ディスプレイ＆リモートデスクトップ"
+    footDlMac: "macOS 版 (1.5 MB)",
+    footDlWin: "Windows 版 (813 KB)"
   }
 };
