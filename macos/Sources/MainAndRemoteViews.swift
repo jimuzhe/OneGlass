@@ -12,9 +12,7 @@ struct RootContainerView: View {
             } else {
                 VStack(spacing: 0) {
                     TopChromeBar(app: app)
-                    if app.activeTab == "onboarding" {
-                        OnboardingStepView(app: app)
-                    } else if app.activeTab == "settings" {
+                    if app.activeTab == "settings" {
                         SettingsAndAboutView(app: app)
                     } else {
                         HomeStageView(app: app)
@@ -55,6 +53,9 @@ struct RootContainerView: View {
         }
         .sheet(isPresented: $app.showWifiGuideSheet) {
             WifiBandwidthGuideSheetView(app: app)
+        }
+        .sheet(isPresented: $app.showPermissionsSheet) {
+            MacPermissionsSheetView(app: app)
         }
     }
 }

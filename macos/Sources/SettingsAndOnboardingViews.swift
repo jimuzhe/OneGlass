@@ -1,17 +1,12 @@
 import SwiftUI
 import AppKit
 
-struct OnboardingStepView: View {
+struct MacPermissionsSheetView: View {
     @ObservedObject var app: AppController
 
-    private var isStep0: Bool { app.onboardingStep == 0 }
-    private var currentGranted: Bool { isStep0 ? app.screenGranted : app.axGranted }
-
     var body: some View {
-        VStack(spacing: 16) {
-            Spacer()
-
-            // Miniature Native macOS System Settings Illustration
+        VStack(spacing: 14) {
+            // Miniature Native macOS System Settings Illustration (Single clean surface)
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 8, height: 8)
@@ -24,98 +19,146 @@ struct OnboardingStepView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 12)
-                .frame(height: 28)
+                .frame(height: 26)
                 .overlay(Divider(), alignment: .bottom)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(isStep0 ? app.t("obMockScreenRow") : app.t("obMockAxRow"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-
-                    HStack {
-                        Image(nsImage: NSApp.applicationIconImage)
-                            .resizable()
-                            .frame(width: 22, height: 22)
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                        Text("OneGlass")
-                            .font(.system(size: 12.5, weight: .medium))
-                        Spacer()
-                        Capsule()
-                            .fill(Color.green)
-                            .frame(width: 34, height: 20)
-                            .overlay(
-                                Circle()
-                                    .fill(Color.white)
-                                    .frame(width: 16, height: 16)
-                                    .padding(.trailing, 2),
-                                alignment: .trailing
-                            )
-                    }
+                HStack {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 22, height: 22)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                    Text("OneGlass")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                    Capsule()
+                        .fill(Color.green)
+                        .frame(width: 34, height: 20)
+                        .overlay(
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 16, height: 16)
+                                .padding(.trailing, 2),
+                            alignment: .trailing
+                        )
                 }
-                .padding(14)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
-            .frame(width: 288)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
 
-            Text(isStep0 ? app.t("obStep1Title") : app.t("obStep2Title"))
-                .font(.system(size: 18, weight: .semibold))
+            Text(app.t("permSheetTitle"))
+                .font(.system(size: 16, weight: .semibold))
 
-            Text(isStep0 ? app.t("obStep1Hint") : app.t("obStep2Hint"))
-                .font(.system(size: 12.5))
+            Text(app.t("permSheetSub"))
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
 
-            Button(action: handlePrimaryAction) {
-                Text(currentGranted ? (isStep0 ? app.t("obNextStep") : app.t("obFinish")) : app.t("obOpenSettings"))
-                    .frame(minWidth: 156)
+            Divider()
+
+            // Live 2-item Permission Status Rows (No opaque Step 1 -> Step 2 lockup)
+            VStack(spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(app.t("permScreenTitle"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(app.t("permRequiredTag"))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        Text(app.t("permScreenSub"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if app.screenGranted {
+                        Label(app.t("permGrantedBadge"), systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.green)
+                    } else {
+                        Button(app.t("permOpenAction")) {
+                            app.openScreenCaptureSystemSettings()
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12, weight: .medium))
+                    }
+                }
+
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(app.t("permAxTitle"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(app.t("permOptionalTag"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.tertiary)
+                        }
+                        Text(app.t("permAxSub"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if app.axGranted {
+                        Label(app.t("permGrantedBadge"), systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.green)
+                    } else {
+                        Button(app.t("permOpenAction")) {
+                            app.openAccessibilitySystemSettings()
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12, weight: .medium))
+                    }
+                }
+            }
+
+            Text(app.t("permToggleReloadHint"))
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Single Primary CTA
+            Button(action: {
+                if app.screenGranted {
+                    app.completePendingPermissionIfReady()
+                } else {
+                    app.openScreenCaptureSystemSettings()
+                }
+            }) {
+                Text(app.screenGranted ? app.t("permPrimaryContinue") : app.t("permPrimaryOpenScreen"))
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
 
-            HStack(spacing: 20) {
-                if !isStep0 {
-                    Button(app.t("obPrevStep")) {
-                        app.onboardingStep = 0
+            HStack(spacing: 16) {
+                if !app.screenGranted {
+                    Button(app.t("permRecheckBtn")) {
+                        Task { @MainActor in
+                            if await app.verifyScreenCaptureLive() {
+                                app.completePendingPermissionIfReady()
+                            } else {
+                                app.showToast(app.t("screenPermRequiredToast"))
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.accentColor)
                 }
-                Button(isStep0 ? app.t("obSkipNext") : app.t("obSkipFinish")) {
-                    if isStep0 {
-                        app.onboardingStep = 1
-                    } else {
-                        app.finishOnboarding()
-                    }
+
+                Button(app.t("cancelBtn")) {
+                    app.dismissPermissionsSheet()
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             }
-
-            Spacer()
         }
-        .padding(.horizontal, 28)
-    }
-
-    private func handlePrimaryAction() {
-        if isStep0 {
-            if app.screenGranted {
-                app.onboardingStep = 1
-            } else {
-                OGRequestPermission("screenCapture")
-                app.refreshPermissions()
-            }
-        } else {
-            if app.axGranted {
-                app.finishOnboarding()
-            } else {
-                OGRequestPermission("accessibility")
-                app.refreshPermissions()
-            }
-        }
+        .padding(24)
+        .frame(width: 420)
     }
 }
 
@@ -418,6 +461,48 @@ struct SettingsAndAboutView: View {
                 }
             }
 
+            Section(app.t("secPermissions")) {
+                LabeledContent {
+                    if app.screenGranted {
+                        Label(app.t("permGrantedBadge"), systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.green)
+                    } else {
+                        Button(app.t("permOpenAction")) {
+                            app.openScreenCaptureSystemSettings()
+                        }
+                        .buttonStyle(.link)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.t("permScreenTitle"))
+                        Text(app.t("permScreenSub"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                LabeledContent {
+                    if app.axGranted {
+                        Label(app.t("permGrantedBadge"), systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.green)
+                    } else {
+                        Button(app.t("permOpenAction")) {
+                            app.openAccessibilitySystemSettings()
+                        }
+                        .buttonStyle(.link)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.t("permAxTitle"))
+                        Text(app.t("permAxSub"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             Section(app.t("secAbout")) {
                 LabeledContent(app.t("versionLabel")) {
                     Text("2.0.0")
@@ -437,13 +522,6 @@ struct SettingsAndAboutView: View {
                             .buttonStyle(.link)
                         }
                     }
-                }
-
-                LabeledContent(app.t("reopenOnboarding")) {
-                    Button(app.t("reopenAction")) {
-                        app.startOnboarding(step: 0)
-                    }
-                    .buttonStyle(.link)
                 }
 
                 LabeledContent(app.t("rateApp")) {
@@ -493,6 +571,7 @@ struct SettingsAndAboutView: View {
         .formStyle(.grouped)
         .onAppear {
             nameDraft = app.configStore.data.deviceName
+            app.refreshPermissions()
         }
         .onDisappear {
             commitDeviceName()

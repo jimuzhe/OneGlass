@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import Combine
 import CoreGraphics
+import ScreenCaptureKit
 
 final class LockedStacksCache: @unchecked Sendable {
     private let lock = NSLock()
@@ -99,7 +100,13 @@ final class AppController: ObservableObject {
 
     @Published var showBuyoutSheet: Bool = false
     @Published var showWifiGuideSheet: Bool = false
+    @Published var showPermissionsSheet: Bool = false
     @Published var toastMessage: String? = nil
+
+    private var liveScreenVerified: Bool = false
+    var userDidOpenScreenSettings: Bool = false
+    private var appActiveObserver: NSObjectProtocol? = nil
+    var pendingPermissionAction: (() -> Void)? = nil
 
     var outboundExtendSessionHash: UInt32 = 0
     var outboundExtendDest: (ip: String, port: UInt16)? = nil
@@ -306,14 +313,35 @@ final class AppController: ObservableObject {
             }
         }
 
-        if !screenGranted || !axGranted {
-            startOnboarding(step: screenGranted ? 1 : 0)
+        if appActiveObserver == nil {
+            appActiveObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    self.refreshPermissions()
+                    if self.userDidOpenScreenSettings && !self.screenGranted {
+                        self.userDidOpenScreenSettings = false
+                        if await self.verifyScreenCaptureLive() {
+                            self.completePendingPermissionIfReady()
+                        }
+                    } else if self.showPermissionsSheet && self.screenGranted {
+                        self.completePendingPermissionIfReady()
+                    }
+                }
+            }
         }
     }
 
     func shutdownAll() {
         statsTimer?.invalidate()
         onboardingTimer?.invalidate()
+        if let obs = appActiveObserver {
+            NotificationCenter.default.removeObserver(obs)
+            appActiveObserver = nil
+        }
         if let hostId = extendHostId {
             controlServer.sendToPeer(hostId, message: [
                 "type": "extend_leave",
@@ -337,42 +365,71 @@ final class AppController: ObservableObject {
         var sc: ObjCBool = false
         _ = OGCheckPermissions(&ax, &sc)
         axGranted = ax.boolValue
-        screenGranted = sc.boolValue
+        if sc.boolValue {
+            liveScreenVerified = true
+        }
+        screenGranted = sc.boolValue || liveScreenVerified
     }
 
-    func startOnboarding(step: Int = 0) {
-        onboardingStep = step
-        activeTab = "onboarding"
+    func verifyScreenCaptureLive() async -> Bool {
+        refreshPermissions()
+        if screenGranted { return true }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            if !content.displays.isEmpty {
+                liveScreenVerified = true
+                screenGranted = true
+                return true
+            }
+        } catch {}
+        return false
+    }
+
+    func openScreenCaptureSystemSettings() {
+        userDidOpenScreenSettings = true
+        OGRequestPermission("screenCapture")
+    }
+
+    func openAccessibilitySystemSettings() {
+        OGRequestPermission("accessibility")
+    }
+
+    func requestPermissionsSheet(then action: (() -> Void)? = nil) {
+        pendingPermissionAction = action
+        refreshPermissions()
+        showPermissionsSheet = true
         onboardingTimer?.invalidate()
-        var prevSC = screenGranted
-        var prevAX = axGranted
-        onboardingTimer = Timer.scheduledTimer(withTimeInterval: 0.9, repeats: true) { [weak self] _ in
+        onboardingTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self = self, self.activeTab == "onboarding" else { return }
+                guard let self = self else { return }
+                if !self.showPermissionsSheet {
+                    self.onboardingTimer?.invalidate()
+                    self.onboardingTimer = nil
+                    return
+                }
                 self.refreshPermissions()
-                if self.onboardingStep == 0 && !prevSC && self.screenGranted {
-                    prevSC = true
-                    self.onboardingStep = 1
-                    if self.axGranted { self.finishOnboarding() }
-                    return
-                }
-                if self.onboardingStep == 1 && !prevAX && self.axGranted {
-                    prevAX = true
-                    self.finishOnboarding()
-                    return
-                }
-                prevSC = self.screenGranted
-                prevAX = self.axGranted
             }
         }
     }
 
-    func finishOnboarding() {
+    func completePendingPermissionIfReady() {
+        guard screenGranted else { return }
         onboardingTimer?.invalidate()
         onboardingTimer = nil
         configStore.data.onboardingCompleted = true
         configStore.save()
-        activeTab = "stage"
+        showPermissionsSheet = false
+        if let act = pendingPermissionAction {
+            pendingPermissionAction = nil
+            act()
+        }
+    }
+
+    func dismissPermissionsSheet() {
+        onboardingTimer?.invalidate()
+        onboardingTimer = nil
+        pendingPermissionAction = nil
+        showPermissionsSheet = false
     }
 
     func updateLanguage(_ newPref: String) {

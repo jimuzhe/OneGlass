@@ -61,6 +61,14 @@ extension AppController {
 
     func startExtendSession(host: PeerSnapshot, monitorId: String?) async {
         let chosenMon = monitorId ?? selectedMonitorByHost[host.deviceId] ?? host.monitors.first?.id ?? "1"
+        if !(await verifyScreenCaptureLive()) {
+            requestPermissionsSheet { [weak self] in
+                Task { @MainActor [weak self] in
+                    await self?.startExtendSession(host: host, monitorId: chosenMon)
+                }
+            }
+            return
+        }
         if extendHostId != nil && (extendHostId != host.deviceId || extendMonitorId != chosenMon) {
             await stopExtendSession()
         }
@@ -194,9 +202,8 @@ extension AppController {
             try await outboundCapture.start(displayID: targetDisplayID, width: capW, height: capH, fps: safeFps, showsCursor: true)
             syncSystemAudioTap()
         } catch {
-            showToast(t("screenPermRequiredToast"))
-            refreshPermissions()
             await stopExtendSession()
+            requestPermissionsSheet()
         }
     }
 
@@ -728,7 +735,7 @@ extension AppController {
             conn.sendJSON(["type": "remote_error", "errorCode": "ERR_NO_CAPTURE_SOURCE"])
             refreshPermissions()
             if !screenGranted && NSApp != nil {
-                startOnboarding(step: 0)
+                requestPermissionsSheet()
                 NSApplication.shared.activate(ignoringOtherApps: true)
             }
             showToast(t("screenPermRequiredToast"))

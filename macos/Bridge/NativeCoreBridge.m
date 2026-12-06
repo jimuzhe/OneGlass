@@ -83,15 +83,14 @@ BOOL OGCheckPermissions(BOOL *outAccessibility, BOOL *outScreenCapture) {
 
 void OGRequestPermission(NSString *kind) {
     if ([kind isEqualToString:@"accessibility"] || [kind isEqualToString:@"all"]) {
-        NSDictionary *opts = @{ (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES };
+        NSDictionary *opts = @{ (__bridge NSString *)kAXTrustedCheckOptionPrompt: @NO };
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
+        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
+        if (url) [[NSWorkspace sharedWorkspace] openURL:url];
     }
     if ([kind isEqualToString:@"screenCapture"] || [kind isEqualToString:@"all"]) {
-        if (!CGPreflightScreenCaptureAccess()) {
-            CGRequestScreenCaptureAccess();
-            NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
-            if (url) [[NSWorkspace sharedWorkspace] openURL:url];
-        }
+        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
+        if (url) [[NSWorkspace sharedWorkspace] openURL:url];
     }
 }
 
