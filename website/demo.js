@@ -12,7 +12,7 @@
     isWindowsVisitor: /Win/i.test(navigator.platform || navigator.userAgent || ""),
     view: "home", // "home" | "settings" | "remote"
     settingsTab: "gen", // "gen" | "disp" | "sec" | "about"
-    stack: ["Studio PC"], // LIFO monitor stack
+    stack: ["Studio PC"],
     pinCode: "4826",
     shareMonitors: false,
     swapKeys: true,
@@ -62,23 +62,30 @@
     const pBtn = document.getElementById("primaryDownloadBtn");
     const pSvg = document.getElementById("primaryOsSvg");
     const pLab = document.getElementById("primaryDownloadLabel");
-    const pMeta = document.getElementById("primaryDownloadMeta");
+    const pSpec = document.getElementById("primaryDownloadSpec");
     const sLink = document.getElementById("secondaryDownloadLink");
+
+    const bMac = document.getElementById("bottomMacBtn");
+    const bWin = document.getElementById("bottomWinBtn");
 
     if (state.isWindowsVisitor) {
       pBtn.href = winUrl;
       pSvg.innerHTML = WIN_SVG;
       pLab.textContent = t("dlWinBtn");
-      pMeta.textContent = t("dlWinNote");
+      pSpec.textContent = t("dlWinSpec");
       sLink.href = macUrl;
-      sLink.textContent = t("dlOtherMac");
+      sLink.textContent = t("dlSwitchMac");
+      bWin.className = "dl-btn-dark";
+      bMac.className = "dl-btn-quiet";
     } else {
       pBtn.href = macUrl;
       pSvg.innerHTML = APPLE_SVG;
       pLab.textContent = t("dlMacBtn");
-      pMeta.textContent = t("dlMacNote");
+      pSpec.textContent = t("dlMacSpec");
       sLink.href = winUrl;
-      sLink.textContent = t("dlOtherWin");
+      sLink.textContent = t("dlSwitchWin");
+      bMac.className = "dl-btn-dark";
+      bWin.className = "dl-btn-quiet";
     }
   }
 
@@ -158,14 +165,13 @@
         '<div class="og-sec-block">' +
         '  <div class="og-card-group">' +
         '    <div class="og-row"><span class="og-row-title">OneGlass</span><span class="og-row-right mono">v2.0.0</span></div>' +
-        '    <div class="og-row"><span class="og-row-title">' + t("ogAboutEdition") + '</span><span class="og-row-right">' + t("ogAboutNative") + "</span></div>" +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogAboutEdition") + '</span><span class="og-row-right mono">SwiftUI + Rust</span></div>' +
         "  </div>" +
         "</div>";
     }
   }
 
   function renderAll() {
-    const frame = document.getElementById("desktopFrame");
     const appWin = document.getElementById("ogAppWindow");
     const remScreen = document.getElementById("ogRemoteScreen");
     const captionText = document.getElementById("stageCaptionText");
@@ -176,7 +182,6 @@
     document.getElementById("ogPinTopValue").textContent = state.pinCode;
 
     if (state.view === "remote") {
-      frame.classList.add("is-remote-full");
       appWin.classList.add("hidden");
       remScreen.classList.remove("hidden");
       captionText.textContent = t("stageRemoteTip");
@@ -192,7 +197,6 @@
       return;
     }
 
-    frame.classList.remove("is-remote-full");
     appWin.classList.remove("hidden");
     remScreen.classList.add("hidden");
     captionText.textContent = t("stageHintIdle");

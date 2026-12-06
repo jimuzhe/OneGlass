@@ -3,273 +3,352 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OneGlass — 局域网扩展副屏与远程桌面</title>
+  <title>OneGlass — 隔空借一块屏幕</title>
   <link rel="icon" type="image/png" href="./assets/icon.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header class="topbar-site">
-    <div class="page-wrap nav-row">
-      <a href="#" class="site-brand">
-        <img src="./assets/icon.png" alt="OneGlass" class="site-brand-icon" />
-        <span class="site-brand-name">OneGlass</span>
+  <!-- Full-Viewport Blue Sky & White Clouds Atmospheric Backdrop -->
+  <div class="sky-backdrop" aria-hidden="true"></div>
+
+  <header class="sky-header">
+    <div class="container nav-bar">
+      <a href="#" class="brand-link">
+        <img src="./assets/icon.png" alt="OneGlass" class="brand-icon" />
+        <span class="brand-title">OneGlass</span>
       </a>
 
-      <div class="site-nav-right">
-        <a href="#live-window" class="site-nav-link" data-i18n="navDemo">在线试用</a>
-        <a href="#how-it-works" class="site-nav-link" data-i18n="navDetails">细节说明</a>
-        <a href="#downloads" class="site-nav-link" data-i18n="navDownload">下载</a>
-        <select id="langSelect" class="site-lang-select" aria-label="Language">
+      <nav class="nav-actions">
+        <a href="#live-window" class="nav-item" data-i18n="navDemo">在线体验</a>
+        <a href="#features" class="nav-item" data-i18n="navFeatures">核心特点</a>
+        <a href="#downloads" class="nav-item" data-i18n="navDownload">下载</a>
+        <select id="langSelect" class="lang-pill" aria-label="Language">
           <option value="zh-Hans">&#31616;&#20307;&#20013;&#25991;</option>
           <option value="zh-Hant">&#32321;&#39636;&#20013;&#25991;</option>
           <option value="en">English</option>
           <option value="ja">&#26085;&#26412;&#35486;</option>
         </select>
-      </div>
+      </nav>
     </div>
   </header>
 
   <main>
-    <!-- Editorial Left-Aligned Hero (No uppercase eyebrows, no centered SaaS clichés) -->
-    <section class="hero-wrap page-wrap">
-      <h1 class="hero-title" data-i18n="heroTitle">把桌上那台连着显示器的电脑，借过来当副屏。</h1>
-      <p class="hero-lead" data-i18n="heroLead">
-        工位或书桌上有一台接了大屏的 Windows 台式机，手边又放了一台 MacBook？不用买采集卡，也不用伸手去显示器后面拔插线。两台电脑连在同一个路由器下，点一下就能把那块屏幕变成扩展副屏，或者全屏控制对方。
+    <!-- Concise Airy Hero Over Clear Cerulean Sky -->
+    <section class="sky-hero container">
+      <h1 class="hero-headline" data-i18n="heroTitle">隔空借一块屏幕。</h1>
+      <p class="hero-subtitle" data-i18n="heroSub">
+        同一无线网下，免采集卡与连线，把桌上的另一台电脑变成扩展副屏或全屏远程桌面。
       </p>
 
-      <div class="hero-download-row">
-        <a id="primaryDownloadBtn" href="./downloads/OneGlass-macOS-arm64.zip" class="dl-primary-btn" download>
-          <svg id="primaryOsSvg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"></svg>
+      <div class="hero-cta-group">
+        <a id="primaryDownloadBtn" href="./downloads/OneGlass-macOS-arm64.zip" class="btn-hero-primary" download>
+          <svg id="primaryOsSvg" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"></svg>
           <span id="primaryDownloadLabel" data-i18n="dlMacBtn">下载 macOS 版</span>
+          <span id="primaryDownloadSpec" class="btn-hero-spec mono" data-i18n="dlMacSpec">macOS 14+ · 1.5 MB</span>
         </a>
-        <span id="primaryDownloadMeta" class="dl-spec-note" data-i18n="dlMacNote">macOS 14+ · Apple Silicon · 1.5 MB</span>
-        <span class="dl-dot">·</span>
-        <a id="secondaryDownloadLink" href="./downloads/OneGlass-Windows-x64.zip" class="dl-secondary-link" download data-i18n="dlOtherWin">Windows 单文件版 (813 KB)</a>
+        <a id="secondaryDownloadLink" href="./downloads/OneGlass-Windows-x64.zip" class="hero-other-os" download data-i18n="dlSwitchWin">
+          获取 Windows 单文件版 (813 KB) →
+        </a>
       </div>
     </section>
 
-    <!-- 1:1 Interactive Real OneGlass Window on a Desktop Wallpaper Stage -->
-    <section class="showcase-wrap page-wrap" id="live-window">
-      <div class="showcase-caption-bar">
-        <span id="stageCaptionText" class="showcase-caption-text" data-i18n="stageHintIdle">
-          下面就是实际运行时的窗口界面，可以直接点里面的按钮试试：
+    <!-- 1:1 Real OneGlass Window Floating Directly in the Sky & Clouds (Zero Outer Wrapper Box) -->
+    <section class="window-stage container" id="live-window">
+      <!-- MODE A: Real 1:1 OneGlass Native Window -->
+      <div class="og-real-window" id="ogAppWindow">
+        <div class="og-win-topbar">
+          <div class="og-win-left">
+            <div class="og-traffic-lights">
+              <span></span><span></span><span></span>
+            </div>
+            <button type="button" class="og-back-pill hidden" id="ogBackBtn">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+              <span data-i18n="ogBack">返回</span>
+            </button>
+          </div>
+
+          <!-- 4-Tab Segmented Control (Shown in Settings) -->
+          <div class="og-settings-tabs hidden" id="ogSettingsTabs" role="tablist">
+            <button type="button" class="og-stab active" data-stab="gen" data-i18n="ogTabGen">通用</button>
+            <button type="button" class="og-stab" data-stab="disp" data-i18n="ogTabDisp">画面与声音</button>
+            <button type="button" class="og-stab" data-stab="sec" data-i18n="ogTabSec">连接与权限</button>
+            <button type="button" class="og-stab" data-stab="about" data-i18n="ogTabAbout">关于</button>
+          </div>
+
+          <div class="og-win-right">
+            <button type="button" class="og-pin-pill" id="ogPinBadge">
+              <span data-i18n="ogCode">连接码</span>
+              <strong class="mono" id="ogPinTopValue">4826</strong>
+            </button>
+            <div class="og-self-pill" id="ogSelfBadge">
+              <i class="og-green-dot"></i>
+              <span>MacBook Pro</span>
+            </div>
+            <button type="button" class="og-gear-btn" id="ogGearBtn" aria-label="Settings">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Home Stage -->
+        <div class="og-home-stage" id="ogHomeStage">
+          <div class="og-sculpture-wrap">
+            <div class="og-sculpture-bezel">
+              <div class="og-sculpture-screen">
+                <div class="og-sculpture-card" id="ogMonitorHud">
+                  <div class="og-hud-eyebrow" id="ogHudEyebrow" data-i18n="ogAvailable">可用共享显示器</div>
+                  <div class="og-hud-title">Windows Studio PC</div>
+                  <div class="og-hud-caption" id="ogHudCaption" data-i18n="ogShowingDesktop">2560 × 1440 · 当前显示台式机桌面</div>
+                </div>
+              </div>
+              <div class="og-sculpture-chin">One Glass</div>
+            </div>
+            <div class="og-sculpture-neck"></div>
+            <div class="og-sculpture-foot"></div>
+          </div>
+
+          <div class="og-action-row">
+            <button type="button" class="og-btn-main" id="ogExtendToggleBtn" data-i18n="ogJoinExtend">作为扩展副屏接入</button>
+            <button type="button" class="og-btn-sub hidden" id="ogAudioRouteBtn" data-i18n="ogAudioLocal">声音：本机</button>
+            <button type="button" class="og-btn-sub" id="ogEnterRemoteBtn" data-i18n="ogRemoteBtn">远程控制</button>
+          </div>
+
+          <div class="og-inline-params">
+            <select id="ogModeSelect" class="og-quiet-select" aria-label="Display mode">
+              <option value="extend" data-i18n="ogModeExtend">扩展副屏</option>
+              <option value="main" data-i18n="ogModeMain">设为主屏</option>
+              <option value="mirror" data-i18n="ogModeMirror">镜像复制</option>
+            </select>
+            <span class="og-sep-dot">·</span>
+            <select id="ogPosSelect" class="og-quiet-select" aria-label="Placement">
+              <option value="right" data-i18n="ogPosRight">大屏在右</option>
+              <option value="left" data-i18n="ogPosLeft">大屏在左</option>
+            </select>
+            <span class="og-sep-dot">·</span>
+            <span class="og-telemetry-inline">
+              <i class="og-green-dot"></i>
+              <span data-i18n="ogDirectLan">局域网直连 · 1 ms</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- 4-Tab Settings Stage -->
+        <div class="og-settings-stage hidden" id="ogSettingsStage">
+          <div class="og-settings-inner" id="ogSettingsBody"></div>
+        </div>
+
+        <!-- 80MHz Router Modal -->
+        <div class="og-modal-backdrop hidden" id="ogWifiModal">
+          <div class="og-modal-sheet">
+            <div class="og-modal-title" data-i18n="ogWifiModalTitle">开启 5GHz 80MHz 频宽</div>
+            <p class="og-modal-text" data-i18n="ogWifiModalBody"></p>
+            <button type="button" class="og-btn-main full" id="ogWifiCloseBtn" data-i18n="ogWifiModalClose">知道了</button>
+          </div>
+        </div>
+
+        <div class="og-toast hidden" id="ogWindowToast"></div>
+      </div>
+
+      <!-- MODE B: Frameless Immersive Remote Control Screen (Same Footprint, Zero White Chrome) -->
+      <div class="og-remote-window hidden" id="ogRemoteScreen">
+        <div class="og-floating-hud" id="ogRemoteHud">
+          <span class="og-fh-name">Windows Studio PC</span>
+          <span class="og-fh-div"></span>
+          <span class="og-fh-stat mono"><i class="og-green-dot"></i> 1ms · 60 FPS · 78 Mbps</span>
+          <button type="button" class="og-fh-btn active" id="remToggleFillBtn" data-i18n="remFillOn">铺满全屏</button>
+          <button type="button" class="og-fh-btn" id="remSendFileBtn" data-i18n="remSendFile">传文件</button>
+          <span class="og-fh-div"></span>
+          <button type="button" class="og-fh-btn end" id="remExitBtn" data-i18n="remEnd">退出</button>
+        </div>
+
+        <div class="rem-desktop-canvas fill" id="remDesktopCanvas">
+          <div class="rem-explorer-win">
+            <div class="rem-exp-bar">
+              <span data-i18n="remWinExplorerTitle">下载 — 此电脑</span>
+              <div class="rem-exp-winbtns"><span>─</span><span>□</span><span>✕</span></div>
+            </div>
+            <div class="rem-exp-list">
+              <div class="rem-exp-row">
+                <span data-i18n="remWinFile1">项目排期表_v3.xlsx</span>
+                <span class="rem-file-size mono">1.8 MB</span>
+              </div>
+              <div class="rem-exp-row">
+                <span data-i18n="remWinFile2">渲染成片_2560p.mov</span>
+                <span class="rem-file-size mono">412 MB</span>
+              </div>
+              <div class="rem-exp-row">
+                <span data-i18n="remWinFile3">接口设计文档.pdf</span>
+                <span class="rem-file-size mono">6.4 MB</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="rem-win-taskbar">
+            <div class="rem-tb-center">
+              <span class="rem-tb-winlogo">⊞</span>
+              <span class="rem-tb-search" data-i18n="remWinTaskSearch">搜索</span>
+              <span class="rem-tb-app">📁</span>
+            </div>
+            <div class="rem-tb-clock mono">16:42</div>
+          </div>
+
+          <div class="og-toast hidden" id="remTransferToast"></div>
+        </div>
+      </div>
+
+      <!-- Subtle Smoked-Glass Interactive Caption Bar Beneath Window -->
+      <div class="stage-pill-bar">
+        <span id="stageCaptionText" data-i18n="stageHintIdle">
+          真机 1:1 交互窗口 · 点击按钮直接体验扩展副屏、沉浸远程与四栏设置
         </span>
-        <div class="showcase-sim-controls" id="stackSimControls">
-          <span id="stackStatusInline" class="stack-inline-text hidden"></span>
-          <button type="button" id="simPeerJoinBtn" class="sim-inline-btn hidden" data-i18n="stageSimPeerJoin">+ 模拟另一台笔记本抢占屏幕</button>
-          <button type="button" id="simPeerPopBtn" class="sim-inline-btn hidden" data-i18n="stageSimPeerPop">断开顶层设备，看自动回退</button>
-        </div>
-      </div>
-
-      <!-- Desktop Frame -->
-      <div class="desktop-wallpaper-frame" id="desktopFrame">
-        <!-- MODE A: Real 1:1 OneGlass Native Application Window -->
-        <div class="og-real-window" id="ogAppWindow">
-          <!-- Fixed 44px Native Top Chrome -->
-          <div class="og-win-topbar">
-            <div class="og-win-left">
-              <div class="og-traffic-lights">
-                <span></span><span></span><span></span>
-              </div>
-              <button type="button" class="og-back-pill hidden" id="ogBackBtn">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
-                <span data-i18n="ogBack">返回</span>
-              </button>
-            </div>
-
-            <!-- 4-Tab Segmented Control (Shown in Settings) -->
-            <div class="og-settings-tabs hidden" id="ogSettingsTabs" role="tablist">
-              <button type="button" class="og-stab active" data-stab="gen" data-i18n="ogTabGen">通用</button>
-              <button type="button" class="og-stab" data-stab="disp" data-i18n="ogTabDisp">画面与声音</button>
-              <button type="button" class="og-stab" data-stab="sec" data-i18n="ogTabSec">连接与权限</button>
-              <button type="button" class="og-stab" data-stab="about" data-i18n="ogTabAbout">关于</button>
-            </div>
-
-            <div class="og-win-right">
-              <button type="button" class="og-pin-pill" id="ogPinBadge">
-                <span data-i18n="ogCode">连接码</span>
-                <strong class="mono" id="ogPinTopValue">4826</strong>
-              </button>
-              <div class="og-self-pill" id="ogSelfBadge">
-                <i class="og-green-dot"></i>
-                <span id="ogSelfNameTop">MacBook Pro</span>
-              </div>
-              <button type="button" class="og-gear-btn" id="ogGearBtn" aria-label="Settings">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="3"></circle>
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          <!-- VIEW 1: Home Stage (Exact Monitor Sculpture + Single Primary CTA) -->
-          <div class="og-home-stage" id="ogHomeStage">
-            <div class="og-sculpture-wrap">
-              <div class="og-sculpture-bezel">
-                <div class="og-sculpture-screen" id="ogMonitorScreen">
-                  <div class="og-sculpture-card" id="ogMonitorHud">
-                    <div class="og-hud-eyebrow" id="ogHudEyebrow" data-i18n="ogAvailable">可用共享显示器</div>
-                    <div class="og-hud-title">Windows Studio PC</div>
-                    <div class="og-hud-caption" id="ogHudCaption" data-i18n="ogShowingDesktop">2560 × 1440 · 当前显示台式机桌面</div>
-                  </div>
-                </div>
-                <div class="og-sculpture-chin">One Glass</div>
-              </div>
-              <div class="og-sculpture-neck"></div>
-              <div class="og-sculpture-foot"></div>
-            </div>
-
-            <div class="og-action-row">
-              <button type="button" class="og-btn-main" id="ogExtendToggleBtn" data-i18n="ogJoinExtend">作为扩展副屏接入</button>
-              <button type="button" class="og-btn-sub hidden" id="ogAudioRouteBtn" data-i18n="ogAudioLocal">声音：本机</button>
-              <button type="button" class="og-btn-sub" id="ogEnterRemoteBtn" data-i18n="ogRemoteBtn">远程控制</button>
-            </div>
-
-            <div class="og-inline-params">
-              <select id="ogModeSelect" class="og-quiet-select" aria-label="Display mode">
-                <option value="extend" data-i18n="ogModeExtend">扩展副屏</option>
-                <option value="main" data-i18n="ogModeMain">设为主屏</option>
-                <option value="mirror" data-i18n="ogModeMirror">镜像复制</option>
-              </select>
-              <span class="og-sep-dot">·</span>
-              <select id="ogPosSelect" class="og-quiet-select" aria-label="Placement">
-                <option value="right" data-i18n="ogPosRight">大屏在右</option>
-                <option value="left" data-i18n="ogPosLeft">大屏在左</option>
-              </select>
-              <span class="og-sep-dot">·</span>
-              <span class="og-telemetry-inline">
-                <i class="og-green-dot"></i>
-                <span data-i18n="ogDirectLan">局域网直连 · 1 ms</span>
-              </span>
-            </div>
-          </div>
-
-          <!-- VIEW 2: Clean 4-Tab Inset-Grouped Settings -->
-          <div class="og-settings-stage hidden" id="ogSettingsStage">
-            <div class="og-settings-inner" id="ogSettingsBody"></div>
-          </div>
-
-          <!-- Optional 80MHz Router Guide Modal inside the App Window -->
-          <div class="og-modal-backdrop hidden" id="ogWifiModal">
-            <div class="og-modal-sheet">
-              <div class="og-modal-title" data-i18n="ogWifiModalTitle">开启路由器 5GHz 80MHz 频宽</div>
-              <p class="og-modal-text" data-i18n="ogWifiModalBody"></p>
-              <button type="button" class="og-btn-main full" id="ogWifiCloseBtn" data-i18n="ogWifiModalClose">知道了</button>
-            </div>
-          </div>
-
-          <!-- In-Window Toast -->
-          <div class="og-toast hidden" id="ogWindowToast"></div>
-        </div>
-
-        <!-- MODE B: Full-Bleed Immersive Remote Control View (Replaces Window when Remote is clicked) -->
-        <div class="og-remote-fullscreen hidden" id="ogRemoteScreen">
-          <!-- Auto-Hiding Dark Frosted Glass Top Bar (Hidden until mouse touches top edge) -->
-          <div class="og-floating-hud" id="ogRemoteHud">
-            <span class="og-fh-name">Windows Studio PC</span>
-            <span class="og-fh-div"></span>
-            <span class="og-fh-stat mono"><i class="og-green-dot"></i> 1ms · 60 FPS · 78 Mbps</span>
-            <button type="button" class="og-fh-btn active" id="remToggleFillBtn" data-i18n="remFillOn">铺满全屏</button>
-            <button type="button" class="og-fh-btn" id="remSendFileBtn" data-i18n="remSendFile">传文件</button>
-            <span class="og-fh-div"></span>
-            <button type="button" class="og-fh-btn end" id="remExitBtn" data-i18n="remEnd">结束</button>
-          </div>
-
-          <!-- Realistic Clean Remote Windows Desktop Surface -->
-          <div class="rem-desktop-canvas fill" id="remDesktopCanvas">
-            <div class="rem-explorer-win">
-              <div class="rem-exp-bar">
-                <span class="rem-exp-title" data-i18n="remWinExplorerTitle">下载 — 此电脑</span>
-                <div class="rem-exp-winbtns"><span>─</span><span>□</span><span>✕</span></div>
-              </div>
-              <div class="rem-exp-list">
-                <div class="rem-exp-row">
-                  <span class="rem-file-name" data-i18n="remWinFile1">项目排期表_v3.xlsx</span>
-                  <span class="rem-file-size mono">1.8 MB</span>
-                </div>
-                <div class="rem-exp-row">
-                  <span class="rem-file-name" data-i18n="remWinFile2">渲染输出_2560p.mov</span>
-                  <span class="rem-file-size mono">412 MB</span>
-                </div>
-                <div class="rem-exp-row">
-                  <span class="rem-file-name" data-i18n="remWinFile3">接口说明文档.pdf</span>
-                  <span class="rem-file-size mono">6.4 MB</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="rem-win-taskbar">
-              <div class="rem-tb-center">
-                <span class="rem-tb-winlogo">⊞</span>
-                <span class="rem-tb-search" data-i18n="remWinTaskSearch">搜索</span>
-                <span class="rem-tb-app active">📁</span>
-              </div>
-              <div class="rem-tb-clock mono">16:42</div>
-            </div>
-
-            <div class="og-toast hidden" id="remTransferToast"></div>
-          </div>
+        <div class="stage-sim-group" id="stackSimControls">
+          <span id="stackStatusInline" class="stack-inline-pill mono hidden"></span>
+          <button type="button" id="simPeerJoinBtn" class="sim-pill-btn hidden" data-i18n="stageSimPeerJoin">+ 模拟第三台笔记本接入抢占</button>
+          <button type="button" id="simPeerPopBtn" class="sim-pill-btn hidden" data-i18n="stageSimPeerPop">断开顶层设备，看自动回退</button>
         </div>
       </div>
     </section>
 
-    <!-- Plainspoken Editorial Notes (Grouped by generous whitespace, zero 01/02/03 SaaS list or KPI grid) -->
-    <section class="editorial-notes page-wrap" id="how-it-works">
-      <article class="note-block">
-        <h2 class="note-heading" data-i18n="note1Heading">谁要用就切给谁，退了自动切回去</h2>
-        <p class="note-body" data-i18n="note1Body">
-          显示器平时还是台式机自己的桌面。你的 MacBook 点一下接入，屏幕就切过来做扩展副屏；如果桌上还有第三台电脑临时要投屏，直接点接入就能顶上来。最上面的人点退出或者合上电脑，显示器会自动回到上一台电脑的画面，不用人过去按显示器菜单。
-        </p>
-      </article>
+    <!-- Visual-First 2x2 Feature Bento (Minimal Words, Clear UI Diagrams) -->
+    <section class="bento-section container" id="features">
+      <div class="bento-grid">
+        <!-- Card 1: Adaptive Aspect Fill -->
+        <article class="bento-card">
+          <div class="bento-visual vis-aspect">
+            <div class="vis-laptop">
+              <div class="vis-lap-screen">
+                <span class="vis-span-win left"></span>
+              </div>
+              <div class="vis-lap-base"></div>
+              <span class="vis-caption-tag mono" data-i18n="visLaptopTag">MacBook · 16:10</span>
+            </div>
 
-      <article class="note-block">
-        <h2 class="note-heading" data-i18n="note2Heading">16:10 连 16:9 也不会留一圈黑边</h2>
-        <p class="note-body" data-i18n="note2Body">
-          MacBook 屏幕偏高（16:10），外接显示器大多偏宽（16:9 或带鱼屏）。打开「自适应屏幕比例铺满」后，扩展副屏会直接照着目标显示器的比例生成分辨率；远程控制则默认全屏铺满，原本碍眼的白色顶部状态栏也改成了默认隐藏，只有把鼠标移到屏幕最顶端才会浮出来。
-        </p>
-      </article>
+            <div class="vis-glide-arrow" aria-hidden="true">→</div>
 
-      <article class="note-block">
-        <h2 class="note-heading" data-i18n="note3Heading">总共就一两兆大，装完很安静</h2>
-        <p class="note-body" data-i18n="note3Body">
-          没有用 Electron 打包整个浏览器。macOS 版用 SwiftUI、ScreenCaptureKit 和 VideoToolbox 硬编码写成，安装包 1.5 MB；Windows 版用 Rust 写成免安装单文件，只有 813 KB，双击直接打开。首次输一次 4 位连接码配对后同网秒连，画面和拖拽传输的文件只走你家里的路由器内网，不碰外网。
-        </p>
-      </article>
+            <div class="vis-widescreen">
+              <div class="vis-wide-screen">
+                <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+                <span class="vis-span-win right"></span>
+                <span class="vis-hz-pill mono">120Hz</span>
+              </div>
+              <div class="vis-wide-stand"></div>
+              <span class="vis-caption-tag accent mono" data-i18n="visMonitorTag">2560 × 1440 · 16:9 满屏</span>
+            </div>
+          </div>
+          <div class="bento-copy">
+            <h2 data-i18n="feat1Title">比例自适应，满屏无黑边</h2>
+            <p data-i18n="feat1Desc">自动按目标屏幕长宽比生成 HiDPI 分辨率，16:10 连 16:9 也严丝合缝，最高 2K 120Hz。</p>
+          </div>
+        </article>
+
+        <!-- Card 2: Immersive Remote & File Drop -->
+        <article class="bento-card">
+          <div class="bento-visual vis-remote">
+            <div class="vis-dark-stage">
+              <div class="vis-hover-capsule">
+                <i class="og-green-dot"></i>
+                <span class="mono">1ms · 60 FPS</span>
+                <span class="vis-cap-chip" data-i18n="remFillOn">铺满全屏</span>
+                <span class="vis-cap-chip" data-i18n="remSendFile">传文件</span>
+              </div>
+              <div class="vis-cursor-hint">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="#ffffff" stroke="#1d1d1f" stroke-width="1.5"><path d="M5 3l14 8-6.5 2L9 19.5 5 3z"/></svg>
+                <span data-i18n="visHoverTip">鼠标移至顶部呼出</span>
+              </div>
+              <div class="vis-file-drop-pill mono" data-i18n="visDropBadge">渲染成片.mov · 78 MB/s ✓</div>
+            </div>
+          </div>
+          <div class="bento-copy">
+            <h2 data-i18n="feat2Title">无白边沉浸远程与秒传</h2>
+            <p data-i18n="feat2Desc">远程画面默认全屏铺满，顶栏自动隐藏、鼠标移顶呼出；支持键鼠直控与大文件拖拽直传。</p>
+          </div>
+        </article>
+
+        <!-- Card 3: Multi-PC Shared Stack & Auto-Fallback -->
+        <article class="bento-card">
+          <div class="bento-visual vis-stack">
+            <div class="vis-stack-rows">
+              <div class="vis-stack-item active">
+                <span class="vis-dev"><i class="og-green-dot"></i> ThinkPad X1</span>
+                <span class="vis-badge-active" data-i18n="visStateActive">当前显示</span>
+              </div>
+              <div class="vis-stack-item">
+                <span class="vis-dev">MacBook Pro</span>
+                <span class="vis-badge-muted" data-i18n="visStateStandby">后台待命</span>
+              </div>
+              <div class="vis-stack-item muted">
+                <span class="vis-dev">Studio PC</span>
+                <span class="vis-badge-muted" data-i18n="visStateBase">底座桌面</span>
+              </div>
+            </div>
+            <div class="vis-fallback-note">
+              <span>↩</span>
+              <span data-i18n="visAutoReturn">断开后自动退回上一台</span>
+            </div>
+          </div>
+          <div class="bento-copy">
+            <h2 data-i18n="feat3Title">多机共用，退出自动回退</h2>
+            <p data-i18n="feat3Desc">平时显示台式机桌面；哪台笔记本接入就切给谁，断开或合盖自动退回上一台画面。</p>
+          </div>
+        </article>
+
+        <!-- Card 4: 1MB Pure Native & Local LAN -->
+        <article class="bento-card">
+          <div class="bento-visual vis-native">
+            <div class="vis-pkg-pair">
+              <div class="vis-pkg-pill">
+                <span class="vis-pkg-os" data-i18n="visMacPkg">macOS 原生包</span>
+                <strong class="mono">1.5 MB</strong>
+              </div>
+              <div class="vis-pkg-pill">
+                <span class="vis-pkg-os" data-i18n="visWinPkg">Windows 单文件</span>
+                <strong class="mono">813 KB</strong>
+              </div>
+            </div>
+            <div class="vis-pin-strip">
+              <div class="vis-pin-digits mono"><span>4</span><span>8</span><span>2</span><span>6</span></div>
+              <span class="vis-lan-tag"><i class="og-green-dot"></i> <span data-i18n="visLanOnly">局域网点对点直连</span></span>
+            </div>
+          </div>
+          <div class="bento-copy">
+            <h2 data-i18n="feat4Title">1 MB 级纯原生，只走内网</h2>
+            <p data-i18n="feat4Desc">SwiftUI 与 Rust 原生编写，零臃肿依赖；4 位连接码配对后同网秒连，数据绝不出外网。</p>
+          </div>
+        </article>
+      </div>
     </section>
 
-    <!-- Quiet Two-Column Download & System Requirements -->
-    <section class="downloads-wrap page-wrap" id="downloads">
-      <h2 class="downloads-heading" data-i18n="dlSpecHeading">下载与环境要求</h2>
-      <div class="downloads-columns">
-        <div class="dl-platform-col">
-          <div class="dl-plat-header">
-            <h3 data-i18n="dlMacCardTitle">macOS</h3>
-            <span class="mono dl-plat-size">v2.0.0 · 1.5 MB</span>
+    <!-- Clean Single-Row Download Strip -->
+    <section class="download-strip-wrap container" id="downloads">
+      <div class="download-strip">
+        <div class="dl-strip-left">
+          <img src="./assets/icon.png" alt="OneGlass" class="dl-strip-icon" />
+          <div>
+            <h2 class="dl-strip-title" data-i18n="dlStripTitle">两台电脑连上同一个 Wi-Fi，打开就能用。</h2>
+            <p class="dl-strip-sub" data-i18n="dlStripSub">支持 macOS 14.0+ (Apple Silicon) 与 Windows 10 / 11 (64 位免安装)</p>
           </div>
-          <p class="dl-plat-desc" data-i18n="dlMacCardSpec">
-            支持 macOS 14.0 及以上版本（Apple Silicon 原生构建）。拖入「应用程序」文件夹即可使用。
-          </p>
-          <a href="./downloads/OneGlass-macOS-arm64.zip" class="dl-text-action" download data-i18n="dlMacBtn">下载 macOS 版</a>
         </div>
 
-        <div class="dl-platform-col">
-          <div class="dl-plat-header">
-            <h3 data-i18n="dlWinCardTitle">Windows</h3>
-            <span class="mono dl-plat-size">v2.0.0 · 813 KB</span>
-          </div>
-          <p class="dl-plat-desc" data-i18n="dlWinCardSpec">
-            支持 Windows 10（1903+）与 Windows 11 64 位系统。单文件免安装，无需额外安装运行库。
-          </p>
-          <a href="./downloads/OneGlass-Windows-x64.zip" class="dl-text-action" download data-i18n="dlWinBtn">下载 Windows 版</a>
+        <div class="dl-strip-actions">
+          <a id="bottomMacBtn" href="./downloads/OneGlass-macOS-arm64.zip" class="dl-btn-dark" download>
+            <span data-i18n="dlMacBtn">下载 macOS 版</span>
+            <small class="mono">1.5 MB</small>
+          </a>
+          <a id="bottomWinBtn" href="./downloads/OneGlass-Windows-x64.zip" class="dl-btn-quiet" download>
+            <span data-i18n="dlWinBtn">下载 Windows 版</span>
+            <small class="mono">813 KB</small>
+          </a>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-foot page-wrap">
-    <span data-i18n="footerNote">OneGlass · 纯局域网点对点直连工具</span>
-    <span class="mono">macOS &amp; Windows</span>
+  <footer class="sky-footer container">
+    <span data-i18n="footerCopy">OneGlass · 局域网扩展副屏与远程桌面</span>
+    <span class="mono">v2.0.0 · macOS &amp; Windows</span>
   </footer>
 
   <script src="./i18n.js"></script>
