@@ -7,24 +7,46 @@ import AVFoundation
 final class HardwareH264Encoder {
     private var session: VTCompressionSession?
     private let queue = DispatchQueue(label: "com.oneglass.h264.enc", qos: .userInteractive)
+    private let stateLock = NSLock()
+    private var inFlightCount: Int = 0
+    private var lastForcedIdrNs: UInt64 = 0
     private var forceNextIDR = true
     private var width: Int32 = 0
     private var height: Int32 = 0
     private var fps: Int32 = 60
-    private var bitrateBps: Int32 = 35_000_000
+    private var targetBitrateBps: Int32 = 35_000_000
+    private var currentBitrateBps: Int32 = 35_000_000
+    private var lastCongestionNs: UInt64 = 0
     var onEncodedAnnexB: ((Data, Bool) -> Void)?
+
+    private static func applyBitrateProperties(_ s: VTCompressionSession, bps: Int32) {
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: bps as CFNumber)
+        let bytesPerSec = max(600_000, Int(Double(bps) * 0.125 * 1.15))
+        let dataLimit = [bytesPerSec, 1] as [NSNumber]
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: dataLimit as CFArray)
+    }
 
     func configure(width: Int, height: Int, fps: Int, bitrateMbps: Int) {
         queue.sync {
             let w = Int32(max(640, width & ~1))
             let h = Int32(max(360, height & ~1))
             let f = Int32(max(15, min(120, fps)))
-            let br = Int32(max(5, min(150, bitrateMbps)) * 1_000_000)
+            // Cap effective H.264 stream target by resolution so 100Mbps config never causes Wi-Fi bufferbloat on 1K/2K screens
+            let maxSensibleMbps: Int
+            if w >= 3200 {
+                maxSensibleMbps = min(bitrateMbps, 65)
+            } else if w >= 2200 {
+                maxSensibleMbps = min(bitrateMbps, 32)
+            } else {
+                maxSensibleMbps = min(bitrateMbps, 22)
+            }
+            let br = Int32(max(6, maxSensibleMbps) * 1_000_000)
 
             if let existing = session, w == self.width, h == self.height {
                 self.fps = f
-                self.bitrateBps = br
-                VTSessionSetProperty(existing, key: kVTCompressionPropertyKey_AverageBitRate, value: br as CFNumber)
+                self.targetBitrateBps = br
+                self.currentBitrateBps = br
+                Self.applyBitrateProperties(existing, bps: br)
                 VTSessionSetProperty(existing, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: f as CFNumber)
                 return
             }
@@ -33,7 +55,8 @@ final class HardwareH264Encoder {
             self.width = w
             self.height = h
             self.fps = f
-            self.bitrateBps = br
+            self.targetBitrateBps = br
+            self.currentBitrateBps = br
             self.forceNextIDR = true
 
             let spec: [CFString: Any] = [
@@ -57,30 +80,79 @@ final class HardwareH264Encoder {
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
-            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: br as CFNumber)
-            let dataLimit = [Int(br) / 6, 1] as [NSNumber]
-            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: dataLimit as CFArray)
+            Self.applyBitrateProperties(s, bps: br)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: f as CFNumber)
-            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: f as CFNumber)
+            // Use a 10-second periodic GOP over reliable transport so 1Hz IDR spikes never stall Wi-Fi; on-demand IDR handles any drops immediately
+            let gopFrames = f * 10
+            let gopSeconds: Double = 10.0
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: gopFrames as CFNumber)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: gopSeconds as CFNumber)
             VTCompressionSessionPrepareToEncodeFrames(s)
             self.session = s
         }
     }
 
-    func requestKeyframe() {
-        queue.async { self.forceNextIDR = true }
+    func requestKeyframe(congested: Bool = false) {
+        let nowNs = DispatchTime.now().uptimeNanoseconds
+        stateLock.lock()
+        // Throttle forced IDR requests to at most once per 350ms to prevent IDR congestion storms
+        let allowForce = (nowNs &- lastForcedIdrNs) >= 350_000_000
+        if allowForce {
+            lastForcedIdrNs = nowNs
+        }
+        stateLock.unlock()
+
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            if allowForce {
+                self.forceNextIDR = true
+            }
+            if congested, let s = self.session {
+                self.lastCongestionNs = nowNs
+                let floorBps: Int32 = (self.width >= 3200) ? 18_000_000 : 10_000_000
+                let steppedDown = max(floorBps, Int32(Double(self.currentBitrateBps) * 0.70))
+                if steppedDown < self.currentBitrateBps {
+                    self.currentBitrateBps = steppedDown
+                    Self.applyBitrateProperties(s, bps: steppedDown)
+                }
+            }
+        }
     }
 
     func encode(pixelBuffer: CVImageBuffer, pts: CMTime) {
+        stateLock.lock()
+        // Never queue >2 buffers in VideoToolbox so SCStream's IOSurface pool is never starved
+        if inFlightCount >= 2 {
+            stateLock.unlock()
+            return
+        }
+        inFlightCount += 1
+        stateLock.unlock()
+
         queue.async { [weak self] in
-            guard let self = self, let s = self.session else { return }
+            guard let self = self, let s = self.session else {
+                self?.stateLock.lock()
+                if let c = self?.inFlightCount, c > 0 { self?.inFlightCount = c - 1 }
+                self?.stateLock.unlock()
+                return
+            }
+
+            // Smoothly recover bitrate after 2.5s of congestion-free streaming
+            let nowNs = DispatchTime.now().uptimeNanoseconds
+            if self.currentBitrateBps < self.targetBitrateBps && (nowNs &- self.lastCongestionNs) >= 2_500_000_000 {
+                self.lastCongestionNs = nowNs
+                let nextBps = min(self.targetBitrateBps, Int32(Double(self.currentBitrateBps) * 1.25))
+                self.currentBitrateBps = nextBps
+                Self.applyBitrateProperties(s, bps: nextBps)
+            }
+
             var props: [CFString: Any]? = nil
             if self.forceNextIDR {
                 props = [kVTEncodeFrameOptionKey_ForceKeyFrame: true]
                 self.forceNextIDR = false
             }
             var flagsOut = VTEncodeInfoFlags()
-            VTCompressionSessionEncodeFrame(
+            let encodeStatus = VTCompressionSessionEncodeFrame(
                 s,
                 imageBuffer: pixelBuffer,
                 presentationTimeStamp: pts,
@@ -88,10 +160,19 @@ final class HardwareH264Encoder {
                 frameProperties: props as CFDictionary?,
                 infoFlagsOut: &flagsOut
             ) { [weak self] status, _, sampleBuffer in
-                guard status == noErr, let sb = sampleBuffer, let self = self else { return }
-                if let (annexB, isKey) = Self.sampleBufferToAnnexB(sb) {
-                    self.onEncodedAnnexB?(annexB, isKey)
+                if let self = self {
+                    self.stateLock.lock()
+                    self.inFlightCount = max(0, self.inFlightCount - 1)
+                    self.stateLock.unlock()
+                    if status == noErr, let sb = sampleBuffer, let (annexB, isKey) = Self.sampleBufferToAnnexB(sb) {
+                        self.onEncodedAnnexB?(annexB, isKey)
+                    }
                 }
+            }
+            if encodeStatus != noErr {
+                self.stateLock.lock()
+                self.inFlightCount = max(0, self.inFlightCount - 1)
+                self.stateLock.unlock()
             }
         }
     }

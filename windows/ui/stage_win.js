@@ -124,8 +124,18 @@
     let lastSps = null;
     let lastPps = null;
     let useSoftware = false;
+    let hadHwFrame = false;
     let hasKey = false;
     let ts = 0;
+    let lastIdrReqMs = 0;
+
+    function requestIdrThrottled() {
+      const now = performance.now();
+      if (now - lastIdrReqMs >= 350) {
+        lastIdrReqMs = now;
+        rpc('request_idr');
+      }
+    }
 
     async function configureAvcCDecoder(sps, pps) {
       const p = sps[1].toString(16).padStart(2, '0');
@@ -142,6 +152,7 @@
       decoder = new VideoDecoder({
         output: function (frame) {
           try {
+            if (!useSoftware) hadHwFrame = true;
             const fw = frame.displayWidth || frame.codedWidth || 1920;
             const fh = frame.displayHeight || frame.codedHeight || 1080;
             if (canvas.width !== fw || canvas.height !== fh) {
@@ -155,15 +166,17 @@
           }
         },
         error: function () {
-          const alreadySw = useSoftware;
-          useSoftware = true;
           activeSig = '';
           hasKey = false;
-          if (alreadySw) {
-            rpc('decoder_cap_fallback');
-          } else {
-            rpc('request_idr');
+          if (!hadHwFrame) {
+            const alreadySw = useSoftware;
+            useSoftware = true;
+            if (alreadySw) {
+              rpc('decoder_cap_fallback');
+              return;
+            }
           }
+          requestIdrThrottled();
         }
       });
 
@@ -194,6 +207,8 @@
     }
 
     (async function loop() {
+      let rxBuf = new Uint8Array(2 * 1024 * 1024);
+      let rxLen = 0;
       for (;;) {
         try {
           const resp = await fetch('/ui-stream/stage', { cache: 'no-store' });
@@ -202,7 +217,7 @@
             continue;
           }
           const reader = resp.body.getReader();
-          let acc = new Uint8Array(0);
+          rxLen = 0;
 
           for (;;) {
             const step = await reader.read();
@@ -214,26 +229,31 @@
             const inc = step.value;
             if (!inc || inc.length === 0) continue;
 
-            const merged = new Uint8Array(acc.length + inc.length);
-            merged.set(acc, 0);
-            merged.set(inc, acc.length);
-            acc = merged;
+            if (rxLen + inc.length > rxBuf.length) {
+              let nextCap = rxBuf.length * 2;
+              while (nextCap < rxLen + inc.length) nextCap *= 2;
+              const grown = new Uint8Array(nextCap);
+              if (rxLen > 0) grown.set(rxBuf.subarray(0, rxLen), 0);
+              rxBuf = grown;
+            }
+            rxBuf.set(inc, rxLen);
+            rxLen += inc.length;
 
             let offset = 0;
-            while (acc.length - offset >= 5) {
+            while (rxLen - offset >= 5) {
               const fLen =
-                (acc[offset] |
-                  (acc[offset + 1] << 8) |
-                  (acc[offset + 2] << 16) |
-                  (acc[offset + 3] << 24)) >>>
+                (rxBuf[offset] |
+                  (rxBuf[offset + 1] << 8) |
+                  (rxBuf[offset + 2] << 16) |
+                  (rxBuf[offset + 3] << 24)) >>>
                 0;
-              const isKeyFlag = acc[offset + 4] === 1;
+              const isKeyFlag = rxBuf[offset + 4] === 1;
               if (fLen === 0) {
                 offset += 5;
                 continue;
               }
-              if (acc.length - offset < 5 + fLen) break;
-              const nalBytes = acc.subarray(offset + 5, offset + 5 + fLen);
+              if (rxLen - offset < 5 + fLen) break;
+              const nalBytes = rxBuf.subarray(offset + 5, offset + 5 + fLen);
               offset += 5 + fLen;
 
               const nalus = splitAnnexBNalus(nalBytes);
@@ -262,11 +282,15 @@
                 }
                 hasKey = true;
               } else if (!hasKey || !decoder || decoder.state !== 'configured') {
-                rpc('request_idr');
+                requestIdrThrottled();
                 continue;
               }
 
-              if (decoder.decodeQueueSize > 4 && !isKey) continue;
+              if (decoder.decodeQueueSize > 8 && !isKey) {
+                hasKey = false;
+                requestIdrThrottled();
+                continue;
+              }
 
               let totalAvcc = 0;
               for (let k = 0; k < slices.length; k++) totalAvcc += 4 + slices[k].length;
@@ -293,10 +317,13 @@
                 );
               } catch (_) {
                 hasKey = false;
-                rpc('request_idr');
+                requestIdrThrottled();
               }
             }
-            if (offset > 0) acc = acc.slice(offset);
+            if (offset > 0) {
+              if (offset < rxLen) rxBuf.copyWithin(0, offset, rxLen);
+              rxLen -= offset;
+            }
           }
         } catch (_) {
           await new Promise((r) => setTimeout(r, 250));

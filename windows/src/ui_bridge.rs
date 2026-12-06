@@ -151,20 +151,23 @@ fn handle_ui_conn(mut stream: TcpStream, hub: Arc<HubEngine>) {
 }
 
 fn serve_h264_stream(stream: &mut TcpStream, hub: &Arc<HubEngine>, is_stage: bool) {
+    let _ = stream.set_nodelay(true);
     let hdr = b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
     if stream.write_all(hdr).is_err() {
         return;
     }
     let _ = stream.flush();
 
-    let (tx, rx) = std::sync::mpsc::sync_channel::<(bool, Vec<u8>)>(20);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<(bool, Vec<u8>)>(24);
     let cached_idr = if is_stage {
+        hub.stage_wait_idr.store(true, Ordering::Relaxed);
         *hub.stage_h264_sub.lock().unwrap() = Some(tx);
         if let Some(ref owner) = *hub.stage_owner_peer.read().unwrap() {
             hub.send_to_peer(owner, &json!({"type": "request_idr"}));
         }
         hub.stage_last_idr.lock().unwrap().clone()
     } else {
+        hub.remote_wait_idr.store(true, Ordering::Relaxed);
         *hub.remote_h264_sub.lock().unwrap() = Some(tx);
         if let Some(ref peer) = *hub.remote_target.read().unwrap() {
             hub.send_to_peer(&peer.device_id, &json!({"type": "request_idr"}));
@@ -172,14 +175,23 @@ fn serve_h264_stream(stream: &mut TcpStream, hub: &Arc<HubEngine>, is_stage: boo
         hub.remote_last_idr.lock().unwrap().clone()
     };
 
+    let mut wire_buf = Vec::with_capacity(256 * 1024);
+
     if let Some(idr) = cached_idr {
         if !idr.is_empty() {
-            let mut frame_hdr = [0u8; 5];
-            frame_hdr[0..4].copy_from_slice(&(idr.len() as u32).to_le_bytes());
-            frame_hdr[4] = 1;
-            let _ = stream.write_all(&frame_hdr);
-            let _ = stream.write_all(&idr);
+            wire_buf.clear();
+            wire_buf.extend_from_slice(&(idr.len() as u32).to_le_bytes());
+            wire_buf.push(1);
+            wire_buf.extend_from_slice(&idr);
+            if stream.write_all(&wire_buf).is_err() {
+                return;
+            }
             let _ = stream.flush();
+            if is_stage {
+                hub.stage_wait_idr.store(false, Ordering::Relaxed);
+            } else {
+                hub.remote_wait_idr.store(false, Ordering::Relaxed);
+            }
         }
     }
 
@@ -189,13 +201,12 @@ fn serve_h264_stream(stream: &mut TcpStream, hub: &Arc<HubEngine>, is_stage: boo
                 if annex_b.is_empty() {
                     continue;
                 }
-                let mut frame_hdr = [0u8; 5];
-                frame_hdr[0..4].copy_from_slice(&(annex_b.len() as u32).to_le_bytes());
-                frame_hdr[4] = if is_key { 1 } else { 0 };
-                if stream.write_all(&frame_hdr).is_err() {
-                    break;
-                }
-                if stream.write_all(&annex_b).is_err() {
+                wire_buf.clear();
+                wire_buf.reserve(5 + annex_b.len());
+                wire_buf.extend_from_slice(&(annex_b.len() as u32).to_le_bytes());
+                wire_buf.push(if is_key { 1 } else { 0 });
+                wire_buf.extend_from_slice(&annex_b);
+                if stream.write_all(&wire_buf).is_err() {
                     break;
                 }
             }

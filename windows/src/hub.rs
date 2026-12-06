@@ -42,13 +42,32 @@ pub struct PeerConnHandle {
     pub peer_id: Mutex<String>,
     pub remote_ip: String,
     pub authenticated: AtomicBool,
+    drop_until_keyframe: AtomicBool,
     writer: Arc<Mutex<TcpStream>>,
     media_tx: std::sync::mpsc::SyncSender<Vec<u8>>,
 }
 
+fn configure_tcp_media_buffers(stream: &TcpStream) {
+    let _ = stream.set_nodelay(true);
+    #[cfg(windows)]
+    unsafe {
+        use std::os::windows::io::AsRawSocket;
+        use windows::Win32::Networking::WinSock::{
+            setsockopt, SOCKET, SOL_SOCKET, SO_RCVBUF, SO_SNDBUF,
+        };
+        let raw = SOCKET(stream.as_raw_socket() as usize);
+        let snd_sz: i32 = 384 * 1024;
+        let rcv_sz: i32 = 2 * 1024 * 1024;
+        let snd_bytes = std::slice::from_raw_parts(&snd_sz as *const i32 as *const u8, 4);
+        let rcv_bytes = std::slice::from_raw_parts(&rcv_sz as *const i32 as *const u8, 4);
+        let _ = setsockopt(raw, SOL_SOCKET, SO_SNDBUF, Some(snd_bytes));
+        let _ = setsockopt(raw, SOL_SOCKET, SO_RCVBUF, Some(rcv_bytes));
+    }
+}
+
 impl PeerConnHandle {
     pub fn new(peer_id: String, remote_ip: String, writer_stream: TcpStream) -> Arc<Self> {
-        let _ = writer_stream.set_nodelay(true);
+        configure_tcp_media_buffers(&writer_stream);
         let writer = Arc::new(Mutex::new(writer_stream));
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(2);
         let w_bg = writer.clone();
@@ -68,6 +87,7 @@ impl PeerConnHandle {
             peer_id: Mutex::new(peer_id),
             remote_ip,
             authenticated: AtomicBool::new(false),
+            drop_until_keyframe: AtomicBool::new(false),
             writer,
             media_tx: tx,
         })
@@ -88,6 +108,9 @@ impl PeerConnHandle {
         if annex_b.is_empty() || annex_b.len() > 8_000_000 {
             return true;
         }
+        if !is_keyframe && self.drop_until_keyframe.load(Ordering::Relaxed) {
+            return false;
+        }
         let mut pkt = Vec::with_capacity(12 + annex_b.len());
         pkt.push(0x01);
         pkt.push(0x4F);
@@ -96,7 +119,18 @@ impl PeerConnHandle {
         pkt.extend_from_slice(&session_hash.to_le_bytes());
         pkt.extend_from_slice(&(annex_b.len() as u32).to_le_bytes());
         pkt.extend_from_slice(annex_b);
-        self.media_tx.try_send(pkt).is_ok()
+        match self.media_tx.try_send(pkt) {
+            Ok(()) => {
+                if is_keyframe {
+                    self.drop_until_keyframe.store(false, Ordering::Relaxed);
+                }
+                true
+            }
+            Err(_) => {
+                self.drop_until_keyframe.store(true, Ordering::Relaxed);
+                false
+            }
+        }
     }
 
     pub fn send_audio_packet(
@@ -164,6 +198,8 @@ pub struct HubEngine {
     pub stage_latest_frame: Mutex<Option<DecodedRgbaFrame>>,
     pub stage_last_idr: Mutex<Option<Vec<u8>>>,
     pub stage_h264_sub: Mutex<Option<std::sync::mpsc::SyncSender<(bool, Vec<u8>)>>>,
+    pub stage_wait_idr: AtomicBool,
+    stage_last_idr_req_ms: AtomicU64,
     stage_decoder: Mutex<Option<MfH264Decoder>>,
 
     // Outbound Client Cast (Mirror to another Host)
@@ -197,6 +233,8 @@ pub struct HubEngine {
     pub remote_latest_frame: Mutex<Option<DecodedRgbaFrame>>,
     pub remote_last_idr: Mutex<Option<Vec<u8>>>,
     pub remote_h264_sub: Mutex<Option<std::sync::mpsc::SyncSender<(bool, Vec<u8>)>>>,
+    pub remote_wait_idr: AtomicBool,
+    remote_last_idr_req_ms: AtomicU64,
     remote_decoder: Mutex<Option<MfH264Decoder>>,
     pub audio_player: Mutex<WasapiPcmPlayer>,
 
@@ -239,6 +277,8 @@ impl HubEngine {
             stage_latest_frame: Mutex::new(None),
             stage_last_idr: Mutex::new(None),
             stage_h264_sub: Mutex::new(None),
+            stage_wait_idr: AtomicBool::new(true),
+            stage_last_idr_req_ms: AtomicU64::new(0),
             stage_decoder: Mutex::new(None),
             extend_status: RwLock::new("idle".into()),
             extend_host_id: RwLock::new(None),
@@ -266,6 +306,8 @@ impl HubEngine {
             remote_latest_frame: Mutex::new(None),
             remote_last_idr: Mutex::new(None),
             remote_h264_sub: Mutex::new(None),
+            remote_wait_idr: AtomicBool::new(true),
+            remote_last_idr_req_ms: AtomicU64::new(0),
             remote_decoder: Mutex::new(None),
             audio_player: Mutex::new(WasapiPcmPlayer::start()),
             rx_bytes_accum: AtomicU64::new(0),
@@ -423,6 +465,15 @@ impl HubEngine {
         })
     }
 
+    fn request_peer_idr_throttled(&self, peer_id: &str, slot: &AtomicU64) {
+        let now = now_ms();
+        let prev = slot.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) >= 350 {
+            slot.store(now, Ordering::Relaxed);
+            self.send_to_peer(peer_id, &json!({"type": "request_idr"}));
+        }
+    }
+
     fn on_media_event(&self, ev: MediaIncomingEvent) {
         match ev {
             MediaIncomingEvent::VideoFrame {
@@ -441,11 +492,31 @@ impl HubEngine {
                     }
                     let mut sub_guard = self.remote_h264_sub.lock().unwrap();
                     if let Some(ref tx) = *sub_guard {
+                        if !is_keyframe && self.remote_wait_idr.load(Ordering::Relaxed) {
+                            drop(sub_guard);
+                            if let Some(ref peer) = *self.remote_target.read().unwrap() {
+                                self.request_peer_idr_throttled(
+                                    &peer.device_id,
+                                    &self.remote_last_idr_req_ms,
+                                );
+                            }
+                            return;
+                        }
                         match tx.try_send((is_keyframe, annex_b)) {
-                            Ok(()) => return,
+                            Ok(()) => {
+                                if is_keyframe {
+                                    self.remote_wait_idr.store(false, Ordering::Relaxed);
+                                }
+                                return;
+                            }
                             Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                                self.remote_wait_idr.store(true, Ordering::Relaxed);
+                                drop(sub_guard);
                                 if let Some(ref peer) = *self.remote_target.read().unwrap() {
-                                    self.send_to_peer(&peer.device_id, &json!({"type": "request_idr"}));
+                                    self.request_peer_idr_throttled(
+                                        &peer.device_id,
+                                        &self.remote_last_idr_req_ms,
+                                    );
                                 }
                                 return;
                             }
@@ -471,11 +542,31 @@ impl HubEngine {
                     }
                     let mut sub_guard = self.stage_h264_sub.lock().unwrap();
                     if let Some(ref tx) = *sub_guard {
+                        if !is_keyframe && self.stage_wait_idr.load(Ordering::Relaxed) {
+                            drop(sub_guard);
+                            if let Some(ref owner) = *self.stage_owner_peer.read().unwrap() {
+                                self.request_peer_idr_throttled(
+                                    owner,
+                                    &self.stage_last_idr_req_ms,
+                                );
+                            }
+                            return;
+                        }
                         match tx.try_send((is_keyframe, annex_b)) {
-                            Ok(()) => return,
+                            Ok(()) => {
+                                if is_keyframe {
+                                    self.stage_wait_idr.store(false, Ordering::Relaxed);
+                                }
+                                return;
+                            }
                             Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                                self.stage_wait_idr.store(true, Ordering::Relaxed);
+                                drop(sub_guard);
                                 if let Some(ref owner) = *self.stage_owner_peer.read().unwrap() {
-                                    self.send_to_peer(owner, &json!({"type": "request_idr"}));
+                                    self.request_peer_idr_throttled(
+                                        owner,
+                                        &self.stage_last_idr_req_ms,
+                                    );
                                 }
                                 return;
                             }
@@ -1530,6 +1621,7 @@ impl HubEngine {
         *self.stage_monitor_id.write().unwrap() = Some(monitor_id.clone());
         *self.stage_latest_frame.lock().unwrap() = None;
         *self.stage_last_idr.lock().unwrap() = None;
+        self.stage_wait_idr.store(true, Ordering::Relaxed);
         if let Ok(mut d) = self.stage_decoder.lock() {
             if let Some(ref mut dec) = *d {
                 dec.flush();
@@ -1618,6 +1710,7 @@ impl HubEngine {
                     .unwrap_or(0);
                 self.stage_session_hash.store(h, Ordering::SeqCst);
                 *self.stage_owner_peer.write().unwrap() = Some(top.device_id.clone());
+                self.stage_wait_idr.store(true, Ordering::Relaxed);
                 if let Ok(mut d) = self.stage_decoder.lock() {
                     if let Some(ref mut dec) = *d {
                         dec.flush();
@@ -1706,6 +1799,7 @@ impl HubEngine {
         let mut cur_max_w = live_max_w.load(Ordering::Relaxed);
         let mut enc_opt: Option<MfH264Encoder> = None;
         let mut last_cursor: &'static str = "default";
+        let mut last_cong_idr = Instant::now() - Duration::from_secs(1);
         let conn_vid = ctrl_conn.clone();
 
         if let Ok(cap) = WgcMonitorCapturer::start(monitor_id.to_string(), fps, move |bgra, stride, w, h, cur| {
@@ -1731,7 +1825,10 @@ impl HubEngine {
                     enc.force_keyframe();
                 }
                 if let Some((annex_b, is_key)) = enc.encode_bgra(bgra, stride, w, h) {
-                    if !conn_vid.send_video_frame(s_hash, &annex_b, is_key) {
+                    if !conn_vid.send_video_frame(s_hash, &annex_b, is_key)
+                        && last_cong_idr.elapsed() >= Duration::from_millis(350)
+                    {
+                        last_cong_idr = Instant::now();
                         enc.force_keyframe();
                     }
                 }
@@ -1883,6 +1980,7 @@ impl HubEngine {
         let force_idr = self.outbound_force_idr.clone();
         force_idr.store(true, Ordering::Relaxed);
         let mut enc_opt: Option<MfH264Encoder> = None;
+        let mut last_cong_idr = Instant::now() - Duration::from_secs(1);
         let eng_tx = self.clone();
 
         if let Ok(cap) = WgcMonitorCapturer::start("1".into(), fps, move |bgra, stride, w, h, _| {
@@ -1899,16 +1997,24 @@ impl HubEngine {
                     enc.force_keyframe();
                 }
                 if let Some((annex_b, is_key)) = enc.encode_bgra(bgra, stride, w, h) {
-                    eng_tx.tx_frames_accum.fetch_add(1, Ordering::Relaxed);
-                    eng_tx
-                        .tx_bytes_accum
-                        .fetch_add(annex_b.len() as u64, Ordering::Relaxed);
-                    if let Some(ref c) = conn_opt {
-                        if !c.send_video_frame(s_hash, &annex_b, is_key) {
+                    let sent = if let Some(ref c) = conn_opt {
+                        let ok = c.send_video_frame(s_hash, &annex_b, is_key);
+                        if !ok && last_cong_idr.elapsed() >= Duration::from_millis(350) {
+                            last_cong_idr = Instant::now();
                             enc.force_keyframe();
                         }
+                        ok
                     } else if let (Some(dest), Some(ref udp)) = (dest_opt, &udp_opt) {
                         udp.send_video_annex_b(s_hash, &annex_b, is_key, dest);
+                        true
+                    } else {
+                        false
+                    };
+                    if sent {
+                        eng_tx.tx_frames_accum.fetch_add(1, Ordering::Relaxed);
+                        eng_tx
+                            .tx_bytes_accum
+                            .fetch_add(annex_b.len() as u64, Ordering::Relaxed);
                     }
                 }
             }
@@ -1957,6 +2063,7 @@ impl HubEngine {
         *self.remote_cursor_shape.write().unwrap() = "default".into();
         *self.remote_latest_frame.lock().unwrap() = None;
         *self.remote_last_idr.lock().unwrap() = None;
+        self.remote_wait_idr.store(true, Ordering::Relaxed);
         if let Ok(mut d) = self.remote_decoder.lock() {
             if let Some(ref mut dec) = *d {
                 dec.flush();

@@ -10,6 +10,7 @@ final class PeerControlConnection {
     private let mediaQueue = DispatchQueue(label: "com.oneglass.ctrl.media", qos: .userInteractive)
     private let qLock = NSLock()
     private var queuedVideoCount: Int = 0
+    private var dropUntilKeyframe: Bool = false
     private var closed = false
 
     init(fd: Int32, remoteIP: String) {
@@ -18,7 +19,8 @@ final class PeerControlConnection {
         var yes: Int32 = 1
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-        var sndBuf: Int32 = 1024 * 1024
+        // Keep TCP send buffer tight (384 KB) to prevent multi-hundred-ms Wi-Fi bufferbloat
+        var sndBuf: Int32 = 384 * 1024
         var rcvBuf: Int32 = 2 * 1024 * 1024
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndBuf, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvBuf, socklen_t(MemoryLayout<Int32>.size))
@@ -44,9 +46,22 @@ final class PeerControlConnection {
     func sendVideoFrame(sessionHash: UInt32, annexB: Data, isKeyframe: Bool) -> Bool {
         guard !annexB.isEmpty, annexB.count <= 8_000_000 else { return true }
         qLock.lock()
-        if closed || (queuedVideoCount >= 2 && !isKeyframe) || queuedVideoCount >= 4 {
+        if closed {
             qLock.unlock()
             return false
+        }
+        // Never transmit orphaned P-frames after a dropped P-frame; wait cleanly for the next IDR keyframe!
+        if dropUntilKeyframe && !isKeyframe {
+            qLock.unlock()
+            return false
+        }
+        if (queuedVideoCount >= 2 && !isKeyframe) || queuedVideoCount >= 4 {
+            dropUntilKeyframe = true
+            qLock.unlock()
+            return false
+        }
+        if isKeyframe {
+            dropUntilKeyframe = false
         }
         queuedVideoCount += 1
         qLock.unlock()

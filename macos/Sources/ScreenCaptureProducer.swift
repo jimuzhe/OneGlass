@@ -98,7 +98,7 @@ final class ScreenCaptureProducer: NSObject, SCStreamOutput, SCStreamDelegate {
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(15, min(120, fps))))
         cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         cfg.showsCursor = showsCursor
-        cfg.queueDepth = 3
+        cfg.queueDepth = 6
 
         let filter = SCContentFilter(display: scDisplay, excludingWindows: [])
 
@@ -178,7 +178,7 @@ final class ScreenCaptureProducer: NSObject, SCStreamOutput, SCStreamDelegate {
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(15, min(120, fps))))
         cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         cfg.showsCursor = self.captureCursor
-        cfg.queueDepth = 3
+        cfg.queueDepth = 6
         try? await s.updateConfiguration(cfg)
     }
 

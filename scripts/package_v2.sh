@@ -139,17 +139,21 @@ cp "$WIN_EXE" dist/OneGlass.exe
 rm -f dist/OneGlass-Windows-x64.zip
 (cd dist && zip -q -9 OneGlass-Windows-x64.zip OneGlass.exe)
 
-echo "==> [5/5] Syncing /Applications/OneGlass.app & refreshing LaunchServices..."
-pkill -x OneGlass || true
-sleep 0.4
-rm -rf "/Applications/OneGlass.app"
-ditto "$APP_DIR" "/Applications/OneGlass.app"
-xattr -cr "/Applications/OneGlass.app"
-codesign --verify --deep --strict "/Applications/OneGlass.app"
+if [ "${SKIP_INSTALL:-0}" = "1" ]; then
+  echo "==> [5/5] SKIP_INSTALL=1: leaving /Applications/OneGlass.app untouched."
+else
+  echo "==> [5/5] Syncing /Applications/OneGlass.app & refreshing LaunchServices..."
+  pkill -x OneGlass || true
+  sleep 0.4
+  rm -rf "/Applications/OneGlass.app"
+  ditto "$APP_DIR" "/Applications/OneGlass.app"
+  xattr -cr "/Applications/OneGlass.app"
+  codesign --verify --deep --strict "/Applications/OneGlass.app"
 
-LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [ -x "$LSREG" ]; then
-  "$LSREG" -f "/Applications/OneGlass.app"
+  LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [ -x "$LSREG" ]; then
+    "$LSREG" -f "/Applications/OneGlass.app"
+  fi
 fi
 
 echo "==> Deliverable sizes:"

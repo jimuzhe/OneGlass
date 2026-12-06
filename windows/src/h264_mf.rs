@@ -120,12 +120,7 @@ impl MfH264Encoder {
         };
         let (target_w, target_h) = fit_encoder_dims_capped(src_w, src_h, max_w_cap, cap_h);
         let safe_fps = fps.clamp(15, 60);
-        let eff_mbps = if target_w >= 3200 && bitrate_mbps > 15 {
-            bitrate_mbps.max(45)
-        } else {
-            bitrate_mbps
-        };
-        let safe_br = (eff_mbps.clamp(8, 100)) * 1_000_000;
+        let safe_br = cap_sensible_bitrate_bps(target_w, target_h, bitrate_mbps);
 
         #[cfg(windows)]
         let (mft, actual_w, actual_h, actual_fps, sps_pps) =
@@ -197,7 +192,7 @@ impl MfH264Encoder {
     }
 
     pub fn update_bitrate_mbps(&mut self, mbps: u32) {
-        let next_bps = mbps.clamp(8, 100) * 1_000_000;
+        let next_bps = cap_sensible_bitrate_bps(self.enc_w, self.enc_h, mbps);
         if next_bps == self.bitrate_bps {
             return;
         }
@@ -503,8 +498,21 @@ impl MfH264Decoder {
     }
 }
 
+fn cap_sensible_bitrate_bps(w: u32, h: u32, bitrate_mbps: u32) -> u32 {
+    let pixels = (w as u64) * (h as u64);
+    let max_mbps = if pixels >= 3840 * 2000 {
+        65
+    } else if pixels >= 2400 * 1300 {
+        32
+    } else {
+        22
+    };
+    bitrate_mbps.clamp(8, max_mbps) * 1_000_000
+}
+
 #[cfg(windows)]
 unsafe fn apply_low_latency_codec_props(mft: &IMFTransform, fps: u32, is_encoder: bool) {
+    let gop_frames = fps.max(15).saturating_mul(10);
     if let Ok(codec) = mft.cast::<ICodecAPI>() {
         let vt_true = VARIANT::from(true);
         if codec.SetValue(&CODECAPI_LOW_LATENCY, &vt_true).is_err() {
@@ -514,7 +522,7 @@ unsafe fn apply_low_latency_codec_props(mft: &IMFTransform, fps: u32, is_encoder
         if is_encoder {
             let vt_zero = VARIANT::from(0u32);
             let _ = codec.SetValue(&CODECAPI_BPICTURE_COUNT, &vt_zero);
-            let vt_gop = VARIANT::from(fps.max(15));
+            let vt_gop = VARIANT::from(gop_frames);
             let _ = codec.SetValue(&CODECAPI_GOP_SIZE, &vt_gop);
         }
     }
@@ -522,7 +530,7 @@ unsafe fn apply_low_latency_codec_props(mft: &IMFTransform, fps: u32, is_encoder
         let _ = attrs.SetUINT32(&CODECAPI_LOW_LATENCY, 1);
         if is_encoder {
             let _ = attrs.SetUINT32(&CODECAPI_BPICTURE_COUNT, 0);
-            let _ = attrs.SetUINT32(&CODECAPI_GOP_SIZE, fps.max(15));
+            let _ = attrs.SetUINT32(&CODECAPI_GOP_SIZE, gop_frames);
         }
     }
 }

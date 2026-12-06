@@ -280,12 +280,14 @@ extension AppController {
         outboundEncoder.configure(width: streamW, height: streamH, fps: safeFps, bitrateMbps: effectiveBr)
         outboundEncoder.onEncodedAnnexB = { [weak self] annexB, isKey in
             guard let self = self else { return }
-            self.recordOutboundVideoFrame(bytes: annexB.count)
             if let c = self.outboundExtendConn {
-                if !c.sendVideoFrame(sessionHash: sHash, annexB: annexB, isKeyframe: isKey) {
-                    self.outboundEncoder.requestKeyframe()
+                if c.sendVideoFrame(sessionHash: sHash, annexB: annexB, isKeyframe: isKey) {
+                    self.recordOutboundVideoFrame(bytes: annexB.count)
+                } else {
+                    self.outboundEncoder.requestKeyframe(congested: true)
                 }
             } else if let dst = self.outboundExtendDest {
+                self.recordOutboundVideoFrame(bytes: annexB.count)
                 self.mediaUDP.sendVideoAnnexB(sessionHash: sHash, annexB: annexB, isKeyframe: isKey, toIP: dst.ip, toPort: dst.port)
             }
         }
@@ -908,7 +910,7 @@ extension AppController {
             guard let self = self else { return }
             if let c = self.inboundRemoteConn {
                 if !c.sendVideoFrame(sessionHash: sHash, annexB: annexB, isKeyframe: isKey) {
-                    self.inboundRemoteEncoder.requestKeyframe()
+                    self.inboundRemoteEncoder.requestKeyframe(congested: true)
                 }
             } else if let dst = self.inboundRemoteDest {
                 self.mediaUDP.sendVideoAnnexB(sessionHash: sHash, annexB: annexB, isKeyframe: isKey, toIP: dst.ip, toPort: dst.port)
