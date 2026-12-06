@@ -93,8 +93,9 @@ BOOL OGCheckPermissions(BOOL *outAccessibility, BOOL *outScreenCapture) {
 
 void OGRequestPermission(NSString *kind) {
     if ([kind isEqualToString:@"accessibility"] || [kind isEqualToString:@"all"]) {
-        NSDictionary *opts = @{ (__bridge NSString *)kAXTrustedCheckOptionPrompt: @NO };
+        NSDictionary *opts = @{ (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES };
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
+        CGRequestPostEventAccess();
         NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
         if (url) [[NSWorkspace sharedWorkspace] openURL:url];
     }

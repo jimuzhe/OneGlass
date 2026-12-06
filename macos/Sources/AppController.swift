@@ -103,10 +103,12 @@ final class AppController: ObservableObject {
     @Published var showBuyoutSheet: Bool = false
     @Published var showWifiGuideSheet: Bool = false
     @Published var showPermissionsSheet: Bool = false
+    @Published var requireAxInSheet: Bool = false
     @Published var toastMessage: String? = nil
 
     private var liveScreenVerified: Bool = false
     var userDidOpenScreenSettings: Bool = false
+    var promptedAxForCurrentSession: Bool = false
     private var appActiveObserver: NSObjectProtocol? = nil
     var pendingPermissionAction: (() -> Void)? = nil
 
@@ -354,7 +356,7 @@ final class AppController: ObservableObject {
                         if await self.verifyScreenCaptureLive() {
                             self.completePendingPermissionIfReady()
                         }
-                    } else if self.showPermissionsSheet && self.screenGranted {
+                    } else if self.showPermissionsSheet && self.screenGranted && (!self.requireAxInSheet || self.axGranted) {
                         self.completePendingPermissionIfReady()
                     }
                 }
@@ -421,8 +423,9 @@ final class AppController: ObservableObject {
         OGRequestPermission("accessibility")
     }
 
-    func requestPermissionsSheet(then action: (() -> Void)? = nil) {
+    func requestPermissionsSheet(requireAx: Bool = false, then action: (() -> Void)? = nil) {
         pendingPermissionAction = action
+        requireAxInSheet = requireAx
         refreshPermissions()
         showPermissionsSheet = true
         onboardingTimer?.invalidate()
@@ -435,14 +438,18 @@ final class AppController: ObservableObject {
                     return
                 }
                 self.refreshPermissions()
+                if self.screenGranted && (!self.requireAxInSheet || self.axGranted) {
+                    self.completePendingPermissionIfReady()
+                }
             }
         }
     }
 
     func completePendingPermissionIfReady() {
-        guard screenGranted else { return }
+        guard screenGranted && (!requireAxInSheet || axGranted) else { return }
         onboardingTimer?.invalidate()
         onboardingTimer = nil
+        requireAxInSheet = false
         configStore.data.onboardingCompleted = true
         configStore.save()
         showPermissionsSheet = false
@@ -455,6 +462,7 @@ final class AppController: ObservableObject {
     func dismissPermissionsSheet() {
         onboardingTimer?.invalidate()
         onboardingTimer = nil
+        requireAxInSheet = false
         pendingPermissionAction = nil
         showPermissionsSheet = false
     }

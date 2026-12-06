@@ -47,7 +47,7 @@ struct MacPermissionsSheetView: View {
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
 
-            Text(app.t("permSheetTitle"))
+            Text((app.requireAxInSheet && app.screenGranted && !app.axGranted) ? app.t("permAxSheetTitle") : app.t("permSheetTitle"))
                 .font(.system(size: 16, weight: .semibold))
 
             Text(app.t("permSheetSub"))
@@ -91,9 +91,9 @@ struct MacPermissionsSheetView: View {
                         HStack(spacing: 6) {
                             Text(app.t("permAxTitle"))
                                 .font(.system(size: 12.5, weight: .medium))
-                            Text(app.t("permOptionalTag"))
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.tertiary)
+                            Text(app.requireAxInSheet ? app.t("permRequiredTag") : app.t("permOptionalTag"))
+                                .font(.system(size: 10.5, weight: app.requireAxInSheet ? .medium : .regular))
+                                .foregroundStyle(app.requireAxInSheet ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
                         }
                         Text(app.t("permAxSub"))
                             .font(.system(size: 11))
@@ -121,26 +121,33 @@ struct MacPermissionsSheetView: View {
 
             // Single Primary CTA
             Button(action: {
-                if app.screenGranted {
-                    app.completePendingPermissionIfReady()
-                } else {
+                if !app.screenGranted {
                     app.openScreenCaptureSystemSettings()
+                } else if app.requireAxInSheet && !app.axGranted {
+                    app.openAccessibilitySystemSettings()
+                } else {
+                    app.completePendingPermissionIfReady()
                 }
             }) {
-                Text(app.screenGranted ? app.t("permPrimaryContinue") : app.t("permPrimaryOpenScreen"))
+                Text(!app.screenGranted
+                     ? app.t("permPrimaryOpenScreen")
+                     : ((app.requireAxInSheet && !app.axGranted) ? app.t("permPrimaryOpenAx") : app.t("permPrimaryContinue")))
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
 
             HStack(spacing: 16) {
-                if !app.screenGranted {
+                if !app.screenGranted || (app.requireAxInSheet && !app.axGranted) {
                     Button(app.t("permRecheckBtn")) {
                         Task { @MainActor in
-                            if await app.verifyScreenCaptureLive() {
+                            app.refreshPermissions()
+                            if await app.verifyScreenCaptureLive(), (!app.requireAxInSheet || app.axGranted) {
                                 app.completePendingPermissionIfReady()
-                            } else {
+                            } else if !app.screenGranted {
                                 app.showToast(app.t("screenPermRequiredToast"))
+                            } else {
+                                app.showToast(app.t("axPermRequiredToast"))
                             }
                         }
                     }

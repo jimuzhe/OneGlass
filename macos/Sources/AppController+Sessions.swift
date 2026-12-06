@@ -318,6 +318,7 @@ extension AppController {
         outboundExtendSessionHash = 0
         outboundExtendDest = nil
         outboundExtendConn = nil
+        promptedAxForCurrentSession = false
 
         await outboundCapture.stop()
         outboundEncoder.stop()
@@ -794,6 +795,16 @@ extension AppController {
 
         case "input_event":
             let kind = (msg["kind"] as? String) ?? ""
+            if (kind == "mousedown" || kind == "keydown") && !axGranted {
+                refreshPermissions()
+                if !axGranted && !promptedAxForCurrentSession && NSApp != nil {
+                    promptedAxForCurrentSession = true
+                    requestPermissionsSheet(requireAx: true)
+                    openAccessibilitySystemSettings()
+                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    showToast(t("axPermRequiredToast"))
+                }
+            }
             let nx = (msg["nx"] as? Double) ?? 0.5
             let ny = (msg["ny"] as? Double) ?? 0.5
             let isVirt = (msg["target"] as? String) == "virtual"
@@ -884,6 +895,14 @@ extension AppController {
         do {
             try await inboundRemoteCapture.start(displayID: dispID, width: w, height: h, fps: safeFps)
             syncSystemAudioTap()
+            refreshPermissions()
+            if !axGranted && !promptedAxForCurrentSession && NSApp != nil {
+                promptedAxForCurrentSession = true
+                requestPermissionsSheet(requireAx: true)
+                openAccessibilitySystemSettings()
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                showToast(t("axPermRequiredToast"))
+            }
         } catch {
             conn.sendJSON(["type": "remote_error", "errorCode": "ERR_NO_CAPTURE_SOURCE"])
             refreshPermissions()
@@ -901,6 +920,7 @@ extension AppController {
         inboundRemoteDest = nil
         inboundRemoteConn = nil
         inboundAudioActive = false
+        promptedAxForCurrentSession = false
         await inboundRemoteCapture.stop()
         inboundRemoteEncoder.stop()
         OGResetInputModifiers()

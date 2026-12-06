@@ -273,7 +273,10 @@
       "settingsTabGeneral": "通用",
       "settingsTabDisplay": "画面与声音",
       "settingsTabSecurity": "连接与权限",
-      "wifiInlineFootnote": "提示：将路由器 5GHz 频宽调至 80MHz 可稳跑百兆原画"
+      "wifiInlineFootnote": "提示：将路由器 5GHz 频宽调至 80MHz 可稳跑百兆原画",
+      "permAxSheetTitle": "开启「辅助功能」以允许远程键鼠控制",
+      "permPrimaryOpenAx": "打开「辅助功能」设置",
+      "axPermRequiredToast": "请在系统设置「辅助功能」中勾选 OneGlass 以启用远控键鼠"
     },
     "zh-Hant": {
       "appName": "OneGlass",
@@ -541,7 +544,10 @@
       "settingsTabGeneral": "一般",
       "settingsTabDisplay": "畫面與聲音",
       "settingsTabSecurity": "連線與權限",
-      "wifiInlineFootnote": "提示：將路由器 5GHz 頻寬調至 80MHz 可穩跑百兆原畫"
+      "wifiInlineFootnote": "提示：將路由器 5GHz 頻寬調至 80MHz 可穩跑百兆原畫",
+      "permAxSheetTitle": "開啟「輔助使用」以允許遠端鍵鼠控制",
+      "permPrimaryOpenAx": "打開「輔助使用」設定",
+      "axPermRequiredToast": "請在系統設定「輔助使用」中勾選 OneGlass 以啟用遠端鍵鼠"
     },
     "en": {
       "appName": "OneGlass",
@@ -809,7 +815,10 @@
       "settingsTabGeneral": "General",
       "settingsTabDisplay": "Display & Audio",
       "settingsTabSecurity": "Connection",
-      "wifiInlineFootnote": "Tip: Set router 5GHz width to 80MHz for smooth 100Mbps streaming"
+      "wifiInlineFootnote": "Tip: Set router 5GHz width to 80MHz for smooth 100Mbps streaming",
+      "permAxSheetTitle": "Allow Accessibility for Remote Mouse & Keyboard",
+      "permPrimaryOpenAx": "Open Accessibility Settings",
+      "axPermRequiredToast": "Enable OneGlass in System Settings > Accessibility for remote input"
     },
     "ja": {
       "appName": "OneGlass",
@@ -1077,7 +1086,10 @@
       "settingsTabGeneral": "一般",
       "settingsTabDisplay": "画面と音声",
       "settingsTabSecurity": "接続と権限",
-      "wifiInlineFootnote": "ヒント：ルーターの 5GHz 帯域幅を 80MHz に設定すると 100Mbps が安定します"
+      "wifiInlineFootnote": "ヒント：ルーターの 5GHz 帯域幅を 80MHz に設定すると 100Mbps が安定します",
+      "permAxSheetTitle": "リモート操作には「アクセシビリティ」の許可が必要です",
+      "permPrimaryOpenAx": "「アクセシビリティ」設定を開く",
+      "axPermRequiredToast": "システム設定「アクセシビリティ」で OneGlass をオンにしてください"
     }
   }
 }

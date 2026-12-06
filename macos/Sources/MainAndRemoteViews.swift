@@ -1112,6 +1112,16 @@ final class OneGlassAppDelegate: NSObject, NSApplicationDelegate {
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         self.mainWindow = win
+        if CommandLine.arguments.contains("--prompt-ax") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self = self else { return }
+                self.appController.refreshPermissions()
+                if !self.appController.axGranted {
+                    self.appController.requestPermissionsSheet(requireAx: true)
+                    self.appController.openAccessibilitySystemSettings()
+                }
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
