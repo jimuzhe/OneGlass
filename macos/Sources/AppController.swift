@@ -72,8 +72,12 @@ final class AppController: ObservableObject {
     @Published var extendHostId: String? = nil
     @Published var extendMonitorId: String? = nil
     @Published var activeExtendMode: String = "extend"
-    @Published var extendLiveFps: Int = 60
+    @Published var extendLiveFps: Int = 0
     @Published var extendLiveMbps: Double = 0.0
+    @Published var extendStreamW: Int = 0
+    @Published var extendStreamH: Int = 0
+    var extendLaunchGeneration: UInt64 = 0
+    nonisolated let vdisplayQueue = DispatchQueue(label: "com.oneglass.vdisplay.ops", qos: .userInitiated)
 
     @Published var remoteTarget: PeerSnapshot? = nil
     @Published var remoteSessionId: String? = nil
@@ -130,6 +134,9 @@ final class AppController: ObservableObject {
 
     private var rxBytesAccum: Int = 0
     private var rxFramesAccum: Int = 0
+    nonisolated(unsafe) private var txBytesAccum: Int = 0
+    nonisolated(unsafe) private var txFramesAccum: Int = 0
+    nonisolated private let txStatsLock = NSLock()
     private var statsTimer: Timer?
     private var onboardingTimer: Timer?
 
@@ -619,6 +626,13 @@ final class AppController: ObservableObject {
         }
     }
 
+    nonisolated func recordOutboundVideoFrame(bytes: Int) {
+        txStatsLock.lock()
+        txFramesAccum += 1
+        txBytesAccum += bytes
+        txStatsLock.unlock()
+    }
+
     private func tickTelemetryAndPrunePeers() {
         if remoteSessionId != nil {
             remoteLiveFps = rxFramesAccum
@@ -626,6 +640,21 @@ final class AppController: ObservableObject {
         }
         rxFramesAccum = 0
         rxBytesAccum = 0
+
+        txStatsLock.lock()
+        let txF = txFramesAccum
+        let txB = txBytesAccum
+        txFramesAccum = 0
+        txBytesAccum = 0
+        txStatsLock.unlock()
+
+        if extendStatus == "active" {
+            extendLiveFps = txF
+            extendLiveMbps = (Double(txB * 8) / 1_000_000.0 * 10).rounded() / 10
+        } else if extendStatus != "parked" {
+            extendLiveFps = 0
+            extendLiveMbps = 0.0
+        }
 
         let cutoff = Date().addingTimeInterval(-9.0)
         peers.removeAll { $0.lastSeen < cutoff && $0.deviceId != extendHostId && $0.deviceId != remoteTarget?.deviceId }

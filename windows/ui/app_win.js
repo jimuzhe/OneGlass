@@ -671,22 +671,29 @@
         { deviceId: host.deviceId, deviceName: host.deviceName, role: 'host' }
       ];
     const topOwner = stack[stack.length - 1] || {};
-    const isOccupiedByMe =
+    const isThisHostMon =
       s.extendHostId === host.deviceId &&
-      s.extendStatus !== 'idle' &&
       (sel.ordered.length <= 1 || String(s.extendMonitorId) === String(sel.chosen.id));
+    const isConnectingByMe = isThisHostMon && s.extendStatus === 'connecting';
+    const isOccupiedByMe =
+      isThisHostMon && (s.extendStatus === 'active' || s.extendStatus === 'parked');
     const isOccupiedByAnyone = topOwner.role === 'extend';
 
-    monitorScreen.className = 'monitor-screen' + (isOccupiedByAnyone ? ' is-extending' : '');
+    monitorScreen.className =
+      'monitor-screen' + (isOccupiedByAnyone || isConnectingByMe ? ' is-extending' : '');
 
-    if (isOccupiedByMe) {
+    if (isConnectingByMe) {
+      screenEyebrow.textContent = t('connectingEyebrow');
+      screenHeadline.textContent = host.deviceName;
+      screenCaption.textContent = t('connectingCaption');
+    } else if (isOccupiedByMe) {
       screenEyebrow.textContent = s.extendStatus === 'parked' ? t('parkedEyebrow') : t('activeMirror');
       screenHeadline.textContent =
         s.extendStatus === 'parked' ? t('showingDevice', { name: topOwner.deviceName }) : host.deviceName;
       screenCaption.textContent = t('liveConnectedCaption', {
         w: sel.chosen.width,
         h: sel.chosen.height,
-        fps: s.config.fps || 60
+        fps: s.extendLiveFps > 0 ? s.extendLiveFps : s.config.fps || 60
       });
     } else if (isOccupiedByAnyone) {
       screenEyebrow.textContent = t('hostMonitorTitle', { name: host.deviceName });
@@ -706,15 +713,17 @@
       queueCapsule.classList.add('hidden');
     }
 
-    const joinBtn = isOccupiedByMe
-      ? '<button class="btn-destructive" data-stage-action="leave-extend">' + escapeHtml(t('leaveMirror')) + '</button>'
-      : '<button class="btn-primary" data-stage-action="join-extend" data-peer-id="' +
-        escapeHtml(host.deviceId) +
-        '" data-monitor-id="' +
-        escapeHtml(sel.chosen.id) +
-        '">' +
-        escapeHtml(t('joinMirror')) +
-        '</button>';
+    const joinBtn = isConnectingByMe
+      ? '<button class="btn-secondary" data-stage-action="leave-extend">' + escapeHtml(t('connectingBtn')) + '</button>'
+      : isOccupiedByMe
+        ? '<button class="btn-destructive" data-stage-action="leave-extend">' + escapeHtml(t('leaveMirror')) + '</button>'
+        : '<button class="btn-primary" data-stage-action="join-extend" data-peer-id="' +
+          escapeHtml(host.deviceId) +
+          '" data-monitor-id="' +
+          escapeHtml(sel.chosen.id) +
+          '">' +
+          escapeHtml(t('joinMirror')) +
+          '</button>';
 
     primaryActions.innerHTML =
       joinBtn +
@@ -729,12 +738,24 @@
     quickParams.classList.remove('hidden');
     const trustStr = host.trusted || !host.requirePin ? t('pairedReady') : t('pinNeeded');
     document.getElementById('stageTelemetryDot').classList.remove('hidden');
-    document.getElementById('stageNetStatusBar').innerHTML =
-      '<span class="net-dot excellent"></span><span>' +
-      escapeHtml(t('directReady')) +
-      ' \u00b7 ' +
-      escapeHtml(trustStr) +
-      '</span>';
+    if (isConnectingByMe) {
+      document.getElementById('stageNetStatusBar').innerHTML =
+        '<span class="net-dot excellent"></span><span>' + escapeHtml(t('connectingCaption')) + '</span>';
+    } else if (isOccupiedByMe) {
+      const efps = s.extendLiveFps > 0 ? s.extendLiveFps : s.config.fps || 60;
+      const embps = s.extendLiveMbps !== undefined ? Number(s.extendLiveMbps).toFixed(1) : '0.0';
+      document.getElementById('stageNetStatusBar').innerHTML =
+        '<span class="net-dot excellent"></span><span>' +
+        escapeHtml(t('extendTelemetrySummary', { fps: efps, mbps: embps, rtt: 'LAN' })) +
+        '</span>';
+    } else {
+      document.getElementById('stageNetStatusBar').innerHTML =
+        '<span class="net-dot excellent"></span><span>' +
+        escapeHtml(t('directReady')) +
+        ' \u00b7 ' +
+        escapeHtml(trustStr) +
+        '</span>';
+    }
   }
 
   function renderPeripheralFooter() {

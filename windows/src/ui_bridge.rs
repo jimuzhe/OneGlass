@@ -457,6 +457,8 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
         "remoteAudioMuted": rem_muted,
         "liveFps": hub.live_fps.load(Ordering::Relaxed),
         "liveMbps": ((hub.live_kbps.load(Ordering::Relaxed) as f64) / 100.0).round() / 10.0,
+        "extendLiveFps": hub.tx_live_fps.load(Ordering::Relaxed),
+        "extendLiveMbps": ((hub.tx_live_kbps.load(Ordering::Relaxed) as f64) / 100.0).round() / 10.0,
         "transferHud": hud_val,
         "toast": toast_val,
         "pendingPinPeer": pin_peer_val,

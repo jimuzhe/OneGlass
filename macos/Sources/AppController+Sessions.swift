@@ -81,6 +81,8 @@ extension AppController {
         extendStatus = "connecting"
         extendHostId = host.deviceId
         extendMonitorId = chosenMon
+        extendLiveFps = 0
+        extendLiveMbps = 0.0
 
         let sid = "extend:\(configStore.data.deviceId):\(Int64(Date().timeIntervalSince1970 * 1000))"
         outboundExtendSessionHash = fnv1aHash32(sid)
@@ -134,8 +136,15 @@ extension AppController {
     }
 
     func launchOutboundExtendCapture() async {
+        extendLaunchGeneration &+= 1
+        let myGen = extendLaunchGeneration
+        if extendStatus != "parked" {
+            extendStatus = "connecting"
+        }
+
         await outboundCapture.stop()
         outboundEncoder.stop()
+        guard extendLaunchGeneration == myGen, extendHostId != nil else { return }
 
         let ext = configStore.data.extendOptions
         let pro = licenseState.isProActive
@@ -228,25 +237,26 @@ extension AppController {
                 }
             }
 
-            var virtID: UInt32 = 0
-            var virtBounds = CGRect.zero
-            let created = OGCreateOrUpdateVirtualDisplay(
-                UInt32(virtW),
-                UInt32(virtH),
-                60.0,
-                virtHiDPI,
-                mode,
-                ext.placement,
-                &virtID,
-                &virtBounds
-            )
-            if !created || virtID == 0 {
+            let createdRes: (Bool, UInt32) = await withCheckedContinuation { cont in
+                let vw = UInt32(virtW)
+                let vh = UInt32(virtH)
+                let vhidpi = virtHiDPI
+                let vmode = mode
+                let vplace = ext.placement
+                vdisplayQueue.async {
+                    var vid: UInt32 = 0
+                    var vbounds = CGRect.zero
+                    let ok = OGCreateOrUpdateVirtualDisplay(vw, vh, 60.0, vhidpi, vmode, vplace, &vid, &vbounds)
+                    cont.resume(returning: (ok, vid))
+                }
+            }
+            guard extendLaunchGeneration == myGen, extendHostId != nil else { return }
+            if !createdRes.0 || createdRes.1 == 0 {
                 showToast(t("ERR_NO_CAPTURE_SOURCE"))
                 await stopExtendSession()
                 return
             }
-            targetDisplayID = virtID
-            try? await Task.sleep(nanoseconds: 160_000_000)
+            targetDisplayID = createdRes.1
         }
 
         // 1K runs up to 120fps anywhere; Mac-to-Mac 2K runs up to 120fps; Windows >1080p & 4K Level 5.2 run at 60fps
@@ -263,13 +273,14 @@ extension AppController {
         let effectiveBr = (streamW >= 3200 && br > 15) ? max(br, pro ? 55 : 45) : br
 
         activeExtendMode = mode
-        extendLiveFps = safeFps
-        extendStatus = "active"
+        extendStreamW = streamW
+        extendStreamH = streamH
 
         let sHash = outboundExtendSessionHash
         outboundEncoder.configure(width: streamW, height: streamH, fps: safeFps, bitrateMbps: effectiveBr)
         outboundEncoder.onEncodedAnnexB = { [weak self] annexB, isKey in
             guard let self = self else { return }
+            self.recordOutboundVideoFrame(bytes: annexB.count)
             if let c = self.outboundExtendConn {
                 if !c.sendVideoFrame(sessionHash: sHash, annexB: annexB, isKeyframe: isKey) {
                     self.outboundEncoder.requestKeyframe()
@@ -284,8 +295,15 @@ extension AppController {
 
         do {
             try await outboundCapture.start(displayID: targetDisplayID, width: streamW, height: streamH, fps: safeFps, showsCursor: true)
+            guard extendLaunchGeneration == myGen, extendHostId != nil else {
+                await outboundCapture.stop()
+                return
+            }
+            extendLiveFps = safeFps
+            extendStatus = "active"
             syncSystemAudioTap()
         } catch {
+            guard extendLaunchGeneration == myGen else { return }
             await stopExtendSession()
             if !(await verifyScreenCaptureLive()) {
                 requestPermissionsSheet()
@@ -310,11 +328,16 @@ extension AppController {
     }
 
     func stopExtendSession(notifyHost: Bool = true) async {
+        extendLaunchGeneration &+= 1
         let prevHost = extendHostId
         let prevMon = extendMonitorId
         extendStatus = "idle"
         extendHostId = nil
         extendMonitorId = nil
+        extendLiveFps = 0
+        extendLiveMbps = 0.0
+        extendStreamW = 0
+        extendStreamH = 0
         outboundExtendSessionHash = 0
         outboundExtendDest = nil
         outboundExtendConn = nil
@@ -322,7 +345,9 @@ extension AppController {
 
         await outboundCapture.stop()
         outboundEncoder.stop()
-        OGDestroyVirtualDisplay()
+        vdisplayQueue.async {
+            OGDestroyVirtualDisplay()
+        }
         syncSystemAudioTap()
 
         if notifyHost, let hid = prevHost {
@@ -949,6 +974,7 @@ extension AppController {
         hostStackSessionHashes[peerId] = sHash
         activeStageSessionHash = sHash
         activeStageOwnerPeerId = peerId
+        audioPlayer.muted = false
         stageRenderer.flush()
         if let mon = monitors.first(where: { $0.id == monitorId }) ?? monitors.first {
             onOpenStageWindow?(mon)
@@ -982,11 +1008,16 @@ extension AppController {
         if top.role == "extend" {
             activeStageOwnerPeerId = top.deviceId
             activeStageSessionHash = hostStackSessionHashes[top.deviceId] ?? 0
+            audioPlayer.muted = false
             stageRenderer.flush()
             controlServer.sendToPeer(top.deviceId, message: ["type": "extend_state", "status": "active", "monitorId": monitorId])
         } else {
             activeStageSessionHash = 0
             activeStageOwnerPeerId = nil
+            if remoteSessionId == nil || remoteAudioMuted {
+                audioPlayer.muted = true
+                audioPlayer.stop()
+            }
             onCloseStageWindow?()
         }
         discovery.broadcastNow()

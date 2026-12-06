@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -298,7 +298,7 @@ where
 
 pub struct WasapiPcmPlayer {
     muted: Arc<AtomicBool>,
-    // Stores normalized stereo (L, R) f32 frames
+    out_sample_rate: Arc<AtomicU32>,
     queue: Arc<Mutex<VecDeque<(f32, f32)>>>,
     running: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -307,10 +307,12 @@ pub struct WasapiPcmPlayer {
 impl WasapiPcmPlayer {
     pub fn start() -> Self {
         let muted = Arc::new(AtomicBool::new(true));
+        let out_sample_rate = Arc::new(AtomicU32::new(48_000));
         let queue = Arc::new(Mutex::new(VecDeque::with_capacity(9600)));
         let running = Arc::new(AtomicBool::new(true));
 
         let m_c = muted.clone();
+        let sr_c = out_sample_rate.clone();
         let q_c = queue.clone();
         let r_c = running.clone();
 
@@ -319,17 +321,18 @@ impl WasapiPcmPlayer {
             .spawn(move || {
                 #[cfg(windows)]
                 unsafe {
-                    let _ = render_worker(&r_c, &m_c, &q_c);
+                    let _ = render_worker(&r_c, &m_c, &sr_c, &q_c);
                 }
                 #[cfg(not(windows))]
                 {
-                    let _ = (&r_c, &m_c, &q_c);
+                    let _ = (&r_c, &m_c, &sr_c, &q_c);
                 }
             })
             .ok();
 
         Self {
             muted,
+            out_sample_rate,
             queue,
             running,
             worker,
@@ -349,22 +352,57 @@ impl WasapiPcmPlayer {
         self.muted.load(Ordering::Relaxed)
     }
 
-    pub fn enqueue_stereo_i16(&self, pcm_bytes: &[u8]) {
+    pub fn enqueue_stereo_i16(&self, pcm_bytes: &[u8], src_rate: u32) {
         if self.muted.load(Ordering::Relaxed) || pcm_bytes.len() < 4 {
             return;
         }
-        let frames = pcm_bytes.len() / 4;
+        let in_frames = pcm_bytes.len() / 4;
+        if in_frames == 0 {
+            return;
+        }
+        let dst_rate = self.out_sample_rate.load(Ordering::Relaxed).max(8000);
+        let eff_src = if src_rate >= 8000 { src_rate } else { 48_000 };
+
         if let Ok(mut q) = self.queue.lock() {
             if q.len() > 7200 {
                 let drop_n = q.len() - 2400;
                 q.drain(..drop_n);
             }
-            for i in 0..frames {
-                let off = i * 4;
-                let l = i16::from_le_bytes([pcm_bytes[off], pcm_bytes[off + 1]]) as f32 / 32768.0;
-                let r =
-                    i16::from_le_bytes([pcm_bytes[off + 2], pcm_bytes[off + 3]]) as f32 / 32768.0;
-                q.push_back((l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0)));
+            if eff_src == dst_rate {
+                for i in 0..in_frames {
+                    let off = i * 4;
+                    let l = i16::from_le_bytes([pcm_bytes[off], pcm_bytes[off + 1]]) as f32 / 32768.0;
+                    let r =
+                        i16::from_le_bytes([pcm_bytes[off + 2], pcm_bytes[off + 3]]) as f32 / 32768.0;
+                    q.push_back((l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0)));
+                }
+            } else {
+                let out_frames =
+                    (((in_frames as u64) * (dst_rate as u64)) / (eff_src as u64)).max(1) as usize;
+                let step = (eff_src as f64) / (dst_rate as f64);
+                for o in 0..out_frames {
+                    let pos = (o as f64) * step;
+                    let idx0 = (pos as usize).min(in_frames - 1);
+                    let idx1 = (idx0 + 1).min(in_frames - 1);
+                    let frac = (pos - (idx0 as f64)) as f32;
+
+                    let off0 = idx0 * 4;
+                    let l0 =
+                        i16::from_le_bytes([pcm_bytes[off0], pcm_bytes[off0 + 1]]) as f32 / 32768.0;
+                    let r0 = i16::from_le_bytes([pcm_bytes[off0 + 2], pcm_bytes[off0 + 3]]) as f32
+                        / 32768.0;
+
+                    let off1 = idx1 * 4;
+                    let l1 =
+                        i16::from_le_bytes([pcm_bytes[off1], pcm_bytes[off1 + 1]]) as f32 / 32768.0;
+                    let r1 = i16::from_le_bytes([pcm_bytes[off1 + 2], pcm_bytes[off1 + 3]]) as f32
+                        / 32768.0;
+
+                    q.push_back((
+                        (l0 + (l1 - l0) * frac).clamp(-1.0, 1.0),
+                        (r0 + (r1 - r0) * frac).clamp(-1.0, 1.0),
+                    ));
+                }
             }
         }
     }
@@ -387,6 +425,7 @@ impl Drop for WasapiPcmPlayer {
 unsafe fn render_worker(
     running: &AtomicBool,
     muted: &AtomicBool,
+    out_sample_rate: &AtomicU32,
     queue: &Mutex<VecDeque<(f32, f32)>>,
 ) -> windows::core::Result<()> {
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -400,6 +439,7 @@ unsafe fn render_worker(
         CoTaskMemFree(Some(mix_ptr as *const _));
         return Ok(());
     };
+    out_sample_rate.store(spec.sample_rate, Ordering::Relaxed);
     let init_res = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 500_000, 0, mix_ptr, None);
     CoTaskMemFree(Some(mix_ptr as *const _));
     init_res?;
@@ -452,20 +492,14 @@ unsafe fn render_worker(
                 }
 
                 if popped.is_empty() {
-                    // CRITICAL: explicitly mark buffer SILENT when queue runs dry so audiodg NEVER loops stale audio!
-                    if let Ok(dst) = render.GetBuffer(avail as u32) {
-                        std::ptr::write_bytes(dst, 0, avail * spec.block_align);
-                        let _ =
-                            render.ReleaseBuffer(avail as u32, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32);
-                    }
-                    if last_non_empty.elapsed() > Duration::from_millis(350) {
+                    if padding == 0 && last_non_empty.elapsed() > Duration::from_millis(350) {
                         let _ = client.Stop();
                         let _ = client.Reset();
                         is_started = false;
                     }
                 } else {
                     last_non_empty = Instant::now();
-                    let write_n = avail;
+                    let write_n = popped.len();
                     if let Ok(dst) = render.GetBuffer(write_n as u32) {
                         std::ptr::write_bytes(dst, 0, write_n * spec.block_align);
                         if spec.is_float && spec.bits_per_sample == 32 {

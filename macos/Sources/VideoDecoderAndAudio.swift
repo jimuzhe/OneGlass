@@ -256,22 +256,42 @@ final class PcmStreamPlayer {
             try? engine.start()
         }
 
+        let effSrc = sampleRate >= 8000 ? sampleRate : 48_000
         payload.withUnsafeBytes { raw in
             guard let samples = raw.baseAddress?.assumingMemoryBound(to: Int16.self) else { return }
             lock.lock()
             let cap = ringL.count
-            if count + frames > 9600 {
-                let dropN = max(0, (count + frames) - 3200)
+            let outFrames = (effSrc == 48_000) ? frames : max(1, (frames * 48_000) / effSrc)
+            if count + outFrames > 9600 {
+                let dropN = max(0, (count + outFrames) - 3200)
                 readPos = (readPos + dropN) % cap
                 count = max(0, count - dropN)
             }
-            for i in 0..<frames {
-                let l = max(-1.0, min(1.0, Float(Int16(littleEndian: samples[i * 2])) / 32768.0))
-                let r = max(-1.0, min(1.0, Float(Int16(littleEndian: samples[i * 2 + 1])) / 32768.0))
-                ringL[writePos] = l
-                ringR[writePos] = r
-                writePos = (writePos + 1) % cap
-                if count < cap { count += 1 }
+            if effSrc == 48_000 {
+                for i in 0..<frames {
+                    let l = max(-1.0, min(1.0, Float(Int16(littleEndian: samples[i * 2])) / 32768.0))
+                    let r = max(-1.0, min(1.0, Float(Int16(littleEndian: samples[i * 2 + 1])) / 32768.0))
+                    ringL[writePos] = l
+                    ringR[writePos] = r
+                    writePos = (writePos + 1) % cap
+                    if count < cap { count += 1 }
+                }
+            } else {
+                let step = Double(effSrc) / 48_000.0
+                for o in 0..<outFrames {
+                    let pos = Double(o) * step
+                    let idx0 = min(frames - 1, Int(pos))
+                    let idx1 = min(frames - 1, idx0 + 1)
+                    let frac = Float(pos - Double(idx0))
+                    let l0 = Float(Int16(littleEndian: samples[idx0 * 2])) / 32768.0
+                    let r0 = Float(Int16(littleEndian: samples[idx0 * 2 + 1])) / 32768.0
+                    let l1 = Float(Int16(littleEndian: samples[idx1 * 2])) / 32768.0
+                    let r1 = Float(Int16(littleEndian: samples[idx1 * 2 + 1])) / 32768.0
+                    ringL[writePos] = max(-1.0, min(1.0, l0 + (l1 - l0) * frac))
+                    ringR[writePos] = max(-1.0, min(1.0, r0 + (r1 - r0) * frac))
+                    writePos = (writePos + 1) % cap
+                    if count < cap { count += 1 }
+                }
             }
             lock.unlock()
         }

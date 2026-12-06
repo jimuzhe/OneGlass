@@ -292,23 +292,46 @@ struct HomeStageView: View {
             .fixedSize()
         }
 
-        let isMine = app.extendHostId == host.deviceId && app.extendStatus != "idle" && (ordered.count <= 1 || app.extendMonitorId == chosenId)
-        let mode = isMine ? app.activeExtendMode : app.configStore.data.extendOptions.displayMode
+        let isThisHostMon = app.extendHostId == host.deviceId && (ordered.count <= 1 || app.extendMonitorId == chosenId)
+        let isConnecting = isThisHostMon && app.extendStatus == "connecting"
+        let isConnected = isThisHostMon && (app.extendStatus == "active" || app.extendStatus == "parked")
+        let mode = (isConnecting || isConnected) ? app.activeExtendMode : app.configStore.data.extendOptions.displayMode
+        let dispW = (isConnected && app.extendStreamW > 0) ? app.extendStreamW : w
+        let dispH = (isConnected && app.extendStreamH > 0) ? app.extendStreamH : h
 
         MonitorSculptureCard(
-            eyebrow: isMine ? app.t(activeModeKey(mode)) : app.t("availableDisplay"),
+            eyebrow: isConnecting
+                ? app.t("connectingEyebrow")
+                : (isConnected
+                    ? (app.extendStatus == "parked" ? app.t("parkedEyebrow") : app.t(activeModeKey(mode)))
+                    : app.t("availableDisplay")),
             headline: host.deviceName,
             pinCode: nil,
             pinLabel: "",
-            caption: isMine
-                ? app.t("liveConnectedCaption", ["w": String(w), "h": String(h), "fps": String(app.extendLiveFps)])
-                : app.t("showingDesktop", ["w": String(w), "h": String(h)]),
-            isActive: isMine,
+            caption: isConnecting
+                ? app.t("connectingCaption")
+                : (isConnected
+                    ? app.t("liveConnectedCaption", ["w": String(dispW), "h": String(dispH), "fps": String(max(app.extendLiveFps, 1))])
+                    : app.t("showingDesktop", ["w": String(w), "h": String(h)])),
+            isActive: isConnecting || isConnected,
             onCopyPin: nil
         )
 
         HStack(spacing: 10) {
-            if isMine {
+            if isConnecting {
+                Button(action: {
+                    Task { await app.stopExtendSession(notifyHost: true) }
+                }) {
+                    HStack(spacing: 7) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(app.t("connectingBtn"))
+                    }
+                    .padding(.horizontal, 8)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+            } else if isConnected {
                 Button(role: .destructive, action: {
                     Task { await app.stopExtendSession(notifyHost: true) }
                 }) {
@@ -326,7 +349,11 @@ struct HomeStageView: View {
                     app.showToast(app.configStore.data.extendOptions.playAudioOnDisplay ? app.t("audioToDisplayToast") : app.t("audioToLocalToast"))
                     app.objectWillChange.send()
                 }) {
-                    Text(app.configStore.data.extendOptions.playAudioOnDisplay ? app.t("audioDisplay") : app.t("audioLocal"))
+                    HStack(spacing: 5) {
+                        Image(systemName: app.configStore.data.extendOptions.playAudioOnDisplay ? "tv.and.hifispeaker.fill" : "laptopcomputer")
+                            .font(.system(size: 11.5))
+                        Text(app.configStore.data.extendOptions.playAudioOnDisplay ? app.t("audioDisplay") : app.t("audioLocal"))
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
@@ -350,7 +377,7 @@ struct HomeStageView: View {
             .controlSize(.large)
         }
 
-        // Quiet single-line inline mode & latency bar (no heavy stacked capsules)
+        // Inline mode/placement controls + live connection & bitrate/FPS telemetry bar
         HStack(spacing: 8) {
             Picker("", selection: Binding(
                 get: { app.configStore.data.extendOptions.displayMode },
@@ -399,10 +426,34 @@ struct HomeStageView: View {
             }
 
             Text("·").foregroundStyle(.tertiary)
-            Circle().fill(Color.green).frame(width: 6, height: 6)
-            Text(host.latencyMs != nil ? app.t("latencyVal", ["ms": String(host.latencyMs!)]) : app.t("directReady"))
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
+
+            if isConnecting {
+                ProgressView()
+                    .controlSize(.mini)
+                Text(app.t("connectingCaption"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+            } else if isConnected {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.green).frame(width: 7, height: 7)
+                    let rttStr = host.latencyMs != nil ? "\(host.latencyMs!)ms" : "LAN"
+                    Text(app.t("extendTelemetrySummary", [
+                        "fps": String(app.extendLiveFps),
+                        "mbps": String(format: "%.1f", app.extendLiveMbps),
+                        "rtt": rttStr
+                    ]))
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.primary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(Color.green.opacity(0.11), in: Capsule())
+            } else {
+                Circle().fill(Color.green.opacity(0.75)).frame(width: 6, height: 6)
+                Text(host.latencyMs != nil ? app.t("latencyVal", ["ms": String(host.latencyMs!)]) : app.t("directReady"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

@@ -653,6 +653,11 @@ unsafe fn toggle_main_fullscreen(hwnd: HWND) {
 
 #[cfg(windows)]
 unsafe fn show_or_move_stage_window(mon_id_num: usize) {
+    ensure_stage_window(true, mon_id_num);
+}
+
+#[cfg(windows)]
+unsafe fn ensure_stage_window(show_now: bool, mon_id_num: usize) {
     let mon_id = mon_id_num.max(1).to_string();
     let (_, rect) = crate::capture_wgc::resolve_monitor_handle(&mon_id).unwrap_or((
         windows::Win32::Graphics::Gdi::HMONITOR::default(),
@@ -668,23 +673,25 @@ unsafe fn show_or_move_stage_window(mon_id_num: usize) {
 
     let existing = STAGE_HWND_RAW.load(Ordering::SeqCst);
     if existing != 0 {
-        let shwnd = HWND(existing as *mut c_void);
-        let _ = SetWindowPos(
-            shwnd,
-            HWND_TOPMOST,
-            rect.left,
-            rect.top,
-            w,
-            h,
-            SWP_SHOWWINDOW,
-        );
-        let ctrl = STAGE_WV_CTRL.load(Ordering::SeqCst) as *mut c_void;
-        if !ctrl.is_null() {
-            let mut rc = RECT::default();
-            let _ = GetClientRect(shwnd, &mut rc);
-            controller_set_bounds(ctrl, rc);
+        if show_now {
+            let shwnd = HWND(existing as *mut c_void);
+            let _ = SetWindowPos(
+                shwnd,
+                HWND_TOPMOST,
+                rect.left,
+                rect.top,
+                w,
+                h,
+                SWP_SHOWWINDOW,
+            );
+            let ctrl = STAGE_WV_CTRL.load(Ordering::SeqCst) as *mut c_void;
+            if !ctrl.is_null() {
+                let mut rc = RECT::default();
+                let _ = GetClientRect(shwnd, &mut rc);
+                controller_set_bounds(ctrl, rc);
+            }
+            let _ = SetForegroundWindow(shwnd);
         }
-        let _ = SetForegroundWindow(shwnd);
         return;
     }
 
@@ -720,7 +727,7 @@ unsafe fn show_or_move_stage_window(mon_id_num: usize) {
     };
 
     STAGE_HWND_RAW.store(shwnd.0 as isize, Ordering::SeqCst);
-    let _ = ShowWindow(shwnd, SW_SHOW);
+    let _ = ShowWindow(shwnd, if show_now { SW_SHOW } else { SW_HIDE });
     let port = LOCAL_UI_PORT.load(Ordering::SeqCst);
     attach_webview_to_window(
         shwnd,
@@ -810,6 +817,7 @@ pub fn run_native_webview_app(ui_port: u16) -> Result<(), String> {
                 WV_ENV_PTR.store(env_ptr as isize, Ordering::SeqCst);
                 let target_hwnd = HWND(hwnd_raw as *mut c_void);
                 attach_webview_to_window(target_hwnd, main_url.clone(), false);
+                ensure_stage_window(false, 1);
             }
         });
 

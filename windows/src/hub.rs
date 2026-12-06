@@ -205,6 +205,10 @@ pub struct HubEngine {
     pub rx_frames_accum: AtomicU32,
     pub live_fps: AtomicU32,
     pub live_kbps: AtomicU32,
+    pub tx_bytes_accum: AtomicU64,
+    pub tx_frames_accum: AtomicU32,
+    pub tx_live_fps: AtomicU32,
+    pub tx_live_kbps: AtomicU32,
     pub remote_dir_entries: RwLock<Vec<RemoteFileEntry>>,
     pub remote_dir_loading: AtomicBool,
     pub transfer_hud: RwLock<Option<TransferProgress>>,
@@ -268,6 +272,10 @@ impl HubEngine {
             rx_frames_accum: AtomicU32::new(0),
             live_fps: AtomicU32::new(0),
             live_kbps: AtomicU32::new(0),
+            tx_bytes_accum: AtomicU64::new(0),
+            tx_frames_accum: AtomicU32::new(0),
+            tx_live_fps: AtomicU32::new(0),
+            tx_live_kbps: AtomicU32::new(0),
             remote_dir_entries: RwLock::new(Vec::new()),
             remote_dir_loading: AtomicBool::new(false),
             transfer_hud: RwLock::new(None),
@@ -330,6 +338,12 @@ impl HubEngine {
                     eng_tick
                         .live_kbps
                         .store(((bytes * 8) / 1000) as u32, Ordering::Relaxed);
+                    let tx_f = eng_tick.tx_frames_accum.swap(0, Ordering::Relaxed);
+                    let tx_b = eng_tick.tx_bytes_accum.swap(0, Ordering::Relaxed);
+                    eng_tick.tx_live_fps.store(tx_f, Ordering::Relaxed);
+                    eng_tick
+                        .tx_live_kbps
+                        .store(((tx_b * 8) / 1000) as u32, Ordering::Relaxed);
                     let cutoff = now_ms().saturating_sub(8_500);
                     eng_tick
                         .peers
@@ -499,13 +513,14 @@ impl HubEngine {
             MediaIncomingEvent::AudioPcm {
                 session_hash,
                 pcm_bytes,
+                sample_rate,
                 ..
             } => {
                 let rem_h = self.remote_session_hash.load(Ordering::Relaxed);
                 let stg_h = self.stage_session_hash.load(Ordering::Relaxed);
                 if session_hash != 0 && (session_hash == rem_h || session_hash == stg_h) {
                     if let Ok(player) = self.audio_player.lock() {
-                        player.enqueue_stereo_i16(&pcm_bytes);
+                        player.enqueue_stereo_i16(&pcm_bytes, sample_rate);
                     }
                 }
             }
@@ -1515,11 +1530,13 @@ impl HubEngine {
         *self.stage_monitor_id.write().unwrap() = Some(monitor_id.clone());
         *self.stage_latest_frame.lock().unwrap() = None;
         *self.stage_last_idr.lock().unwrap() = None;
-        *self.stage_h264_sub.lock().unwrap() = None;
         if let Ok(mut d) = self.stage_decoder.lock() {
             if let Some(ref mut dec) = *d {
                 dec.flush();
             }
+        }
+        if let Ok(player) = self.audio_player.lock() {
+            player.set_muted(false);
         }
         input_win32::set_prevent_display_sleep(true);
         let mon_num = monitor_id.parse::<usize>().unwrap_or(1);
@@ -1531,7 +1548,7 @@ impl HubEngine {
         if let Some(conn) = self.connections.read().unwrap().get(&peer_id).cloned() {
             let pid_chk = peer_id.clone();
             let _ = thread::spawn(move || {
-                for delay_ms in [450u64, 1000u64] {
+                for delay_ms in [120u64, 420u64] {
                     thread::sleep(Duration::from_millis(delay_ms));
                     if conn.peer_id.lock().unwrap().as_str() == pid_chk {
                         conn.send_json(&json!({"type": "request_idr"}));
@@ -1606,6 +1623,9 @@ impl HubEngine {
                         dec.flush();
                     }
                 }
+                if let Ok(player) = self.audio_player.lock() {
+                    player.set_muted(false);
+                }
                 self.send_to_peer(
                     &top.device_id,
                     &json!({"type": "extend_state", "status": "active", "monitorId": monitor_id}),
@@ -1623,6 +1643,11 @@ impl HubEngine {
         *self.stage_monitor_id.write().unwrap() = None;
         *self.stage_latest_frame.lock().unwrap() = None;
         *self.stage_last_idr.lock().unwrap() = None;
+        if self.remote_session_hash.load(Ordering::Relaxed) == 0 {
+            if let Ok(player) = self.audio_player.lock() {
+                player.set_muted(true);
+            }
+        }
         crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_STAGE_HIDE, 0);
         input_win32::set_prevent_display_sleep(false);
     }
@@ -1817,7 +1842,7 @@ impl HubEngine {
         }));
     }
 
-    fn start_outbound_extend_sender(&self) {
+    fn start_outbound_extend_sender(self: &Arc<Self>) {
         let conn_opt = self.outbound_extend_conn.read().unwrap().clone();
         let dest_opt = *self.outbound_extend_dest.read().unwrap();
         let udp_opt = self.media_udp.read().unwrap().clone();
@@ -1858,6 +1883,7 @@ impl HubEngine {
         let force_idr = self.outbound_force_idr.clone();
         force_idr.store(true, Ordering::Relaxed);
         let mut enc_opt: Option<MfH264Encoder> = None;
+        let eng_tx = self.clone();
 
         if let Ok(cap) = WgcMonitorCapturer::start("1".into(), fps, move |bgra, stride, w, h, _| {
             if enc_opt.is_none() {
@@ -1873,6 +1899,10 @@ impl HubEngine {
                     enc.force_keyframe();
                 }
                 if let Some((annex_b, is_key)) = enc.encode_bgra(bgra, stride, w, h) {
+                    eng_tx.tx_frames_accum.fetch_add(1, Ordering::Relaxed);
+                    eng_tx
+                        .tx_bytes_accum
+                        .fetch_add(annex_b.len() as u64, Ordering::Relaxed);
                     if let Some(ref c) = conn_opt {
                         if !c.send_video_frame(s_hash, &annex_b, is_key) {
                             enc.force_keyframe();

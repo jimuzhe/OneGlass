@@ -47,12 +47,9 @@ static CGDirectDisplayID gVirtualDisplayID = kCGNullDirectDisplay;
 static dispatch_queue_t gVirtDispQueue = NULL;
 static BOOL gBuiltinDimmed = NO;
 
-static void waitDisplaySettle(NSTimeInterval seconds) {
-    if (seconds <= 0) return;
-    if ([NSThread isMainThread]) {
-        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
-    } else {
-        [NSThread sleepForTimeInterval:seconds];
+static void pauseMicros(useconds_t usec) {
+    if (usec > 0) {
+        usleep(usec);
     }
 }
 
@@ -124,10 +121,17 @@ static CGDirectDisplayID findPhysicalBaseDisplay(CGDirectDisplayID excludeID) {
     return CGMainDisplayID();
 }
 
-static void selectPreferredMode(CGDirectDisplayID dID, uint32_t w, uint32_t h, BOOL hiDPI) {
+static CGDisplayModeRef copyMatchingDisplayModeIfNeeded(CGDirectDisplayID dID, uint32_t w, uint32_t h, BOOL hiDPI) {
+    CGRect curB = CGDisplayBounds(dID);
+    size_t curPW = CGDisplayPixelsWide(dID);
+    size_t wantPW = hiDPI ? ((size_t)w * 2) : (size_t)w;
+    if ((uint32_t)curB.size.width == w && (uint32_t)curB.size.height == h && curPW == wantPW) {
+        return NULL;
+    }
+
     NSDictionary *opts = @{ (__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes: @YES };
     CFArrayRef modes = CGDisplayCopyAllDisplayModes(dID, (__bridge CFDictionaryRef)opts);
-    if (!modes) return;
+    if (!modes) return NULL;
     CGDisplayModeRef best = NULL;
     CGDisplayModeRef fallback = NULL;
     CFIndex n = CFArrayGetCount(modes);
@@ -144,16 +148,21 @@ static void selectPreferredMode(CGDirectDisplayID dID, uint32_t w, uint32_t h, B
     }
     CGDisplayModeRef chosen = best ? best : fallback;
     if (chosen) {
-        CGDisplayConfigRef cfg = NULL;
-        if (CGBeginDisplayConfiguration(&cfg) == kCGErrorSuccess && cfg) {
-            CGConfigureDisplayWithDisplayMode(cfg, dID, chosen, NULL);
-            CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
-        }
+        CGDisplayModeRetain(chosen);
     }
     CFRelease(modes);
+    return chosen;
 }
 
-static void applyTopology(CGDirectDisplayID virtID, NSString *displayMode, NSString *placement) {
+static void applyModeAndTopology(
+    CGDirectDisplayID virtID,
+    uint32_t targetW,
+    uint32_t targetH,
+    BOOL hiDPI,
+    BOOL checkMode,
+    NSString *displayMode,
+    NSString *placement
+) {
     if (virtID == kCGNullDirectDisplay) return;
     if (![displayMode isEqualToString:@"second_only"]) {
         restoreGammaIfNeeded();
@@ -161,16 +170,24 @@ static void applyTopology(CGDirectDisplayID virtID, NSString *displayMode, NSStr
     CGDirectDisplayID physID = findPhysicalBaseDisplay(virtID);
     if (physID == kCGNullDirectDisplay || physID == virtID) return;
 
+    CGDisplayModeRef modeToSet = checkMode ? copyMatchingDisplayModeIfNeeded(virtID, targetW, targetH, hiDPI) : NULL;
+
     CGRect physB = CGDisplayBounds(physID);
     CGRect virtB = CGDisplayBounds(virtID);
     int32_t physW = MAX(1, (int32_t)physB.size.width);
     int32_t physH = MAX(1, (int32_t)physB.size.height);
-    int32_t virtW = MAX(1, (int32_t)virtB.size.width);
-    int32_t virtH = MAX(1, (int32_t)virtB.size.height);
+    int32_t virtW = targetW > 0 ? (int32_t)targetW : MAX(1, (int32_t)virtB.size.width);
+    int32_t virtH = targetH > 0 ? (int32_t)targetH : MAX(1, (int32_t)virtB.size.height);
 
     CGDisplayConfigRef cfg = NULL;
-    if (CGBeginDisplayConfiguration(&cfg) != kCGErrorSuccess || !cfg) return;
+    if (CGBeginDisplayConfiguration(&cfg) != kCGErrorSuccess || !cfg) {
+        if (modeToSet) CGDisplayModeRelease(modeToSet);
+        return;
+    }
 
+    if (modeToSet) {
+        CGConfigureDisplayWithDisplayMode(cfg, virtID, modeToSet, NULL);
+    }
     CGConfigureDisplayMirrorOfDisplay(cfg, virtID, kCGNullDirectDisplay);
     CGConfigureDisplayMirrorOfDisplay(cfg, physID, kCGNullDirectDisplay);
 
@@ -196,6 +213,7 @@ static void applyTopology(CGDirectDisplayID virtID, NSString *displayMode, NSStr
     }
 
     CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
+    if (modeToSet) CGDisplayModeRelease(modeToSet);
 
     if ([displayMode isEqualToString:@"second_only"]) {
         CGSetDisplayTransferByFormula(physID, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
@@ -216,7 +234,7 @@ BOOL OGCreateOrUpdateVirtualDisplay(
     if (gVirtualDisplay != nil && gVirtualDisplayID != kCGNullDirectDisplay) {
         CGRect cur = CGDisplayBounds(gVirtualDisplayID);
         if ((uint32_t)cur.size.width == width && (uint32_t)cur.size.height == height) {
-            applyTopology(gVirtualDisplayID, displayMode, placement);
+            applyModeAndTopology(gVirtualDisplayID, width, height, hiDPI, NO, displayMode, placement);
             if (outDisplayID) *outDisplayID = gVirtualDisplayID;
             if (outBounds) *outBounds = CGDisplayBounds(gVirtualDisplayID);
             return YES;
@@ -224,7 +242,7 @@ BOOL OGCreateOrUpdateVirtualDisplay(
         restoreGammaIfNeeded();
         gVirtualDisplay = nil;
         gVirtualDisplayID = kCGNullDirectDisplay;
-        waitDisplaySettle(0.14);
+        pauseMicros(50000);
     }
 
     uint32_t maxW = hiDPI ? MAX(width * 2, 7680) : MAX(width, 3840);
@@ -269,11 +287,11 @@ BOOL OGCreateOrUpdateVirtualDisplay(
     gVirtualDisplay = vd;
     gVirtualDisplayID = vd.displayID;
 
-    waitDisplaySettle(0.24);
-    selectPreferredMode(gVirtualDisplayID, width, height, hiDPI);
-    waitDisplaySettle(0.10);
-    applyTopology(gVirtualDisplayID, displayMode, placement);
-    waitDisplaySettle(0.10);
+    for (int i = 0; i < 20; i++) {
+        if (CGDisplayBounds(gVirtualDisplayID).size.width >= 320) break;
+        pauseMicros(12000);
+    }
+    applyModeAndTopology(gVirtualDisplayID, width, height, hiDPI, YES, displayMode, placement);
 
     if (outDisplayID) *outDisplayID = gVirtualDisplayID;
     if (outBounds) *outBounds = CGDisplayBounds(gVirtualDisplayID);
@@ -282,7 +300,7 @@ BOOL OGCreateOrUpdateVirtualDisplay(
 
 BOOL OGConfigureVirtualTopology(NSString *displayMode, NSString *placement, CGRect *outBounds) {
     if (gVirtualDisplay == nil || gVirtualDisplayID == kCGNullDirectDisplay) return NO;
-    applyTopology(gVirtualDisplayID, displayMode, placement);
+    applyModeAndTopology(gVirtualDisplayID, 0, 0, YES, NO, displayMode, placement);
     if (outBounds) *outBounds = CGDisplayBounds(gVirtualDisplayID);
     return YES;
 }
