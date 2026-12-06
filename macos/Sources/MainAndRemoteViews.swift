@@ -53,6 +53,9 @@ struct RootContainerView: View {
         .sheet(isPresented: $app.showBuyoutSheet) {
             BuyoutProSheetView(app: app)
         }
+        .sheet(isPresented: $app.showWifiGuideSheet) {
+            WifiBandwidthGuideSheetView(app: app)
+        }
     }
 }
 
@@ -813,6 +816,17 @@ struct RemoteQualityPopover: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
+
+            Divider()
+
+            Button(action: {
+                app.showWifiGuideSheet = true
+            }) {
+                Text(app.t("wifiBoostQuickLink"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plain)
         }
         .padding(12)
         .frame(width: 264)

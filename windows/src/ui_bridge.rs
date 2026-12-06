@@ -489,6 +489,21 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             };
             open_external_target(url);
         }
+        "open_gateway" => {
+            let ips = hub.lan_ips.read().unwrap().clone();
+            let gw = ips
+                .first()
+                .and_then(|ip| {
+                    let segs: Vec<&str> = ip.split('.').collect();
+                    if segs.len() == 4 {
+                        Some(format!("{}.{}.{}.1", segs[0], segs[1], segs[2]))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| "192.168.1.1".into());
+            open_external_target(&format!("http://{}/", gw));
+        }
         "regen_pin" => {
             let new_pin = hub.config.regenerate_pin();
             return json!({"ok": true, "pinCode": new_pin});

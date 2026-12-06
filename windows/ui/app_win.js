@@ -103,6 +103,32 @@
     if (modal) modal.classList.add('hidden');
   }
 
+  function likelyGatewayIp() {
+    const ips = (ui.server && ui.server.lanIps) || [];
+    if (ips.length > 0) {
+      const segs = String(ips[0]).split('.');
+      if (segs.length === 4) {
+        return segs[0] + '.' + segs[1] + '.' + segs[2] + '.1';
+      }
+    }
+    return '192.168.1.1';
+  }
+
+  function openWifiGuideSheet() {
+    closeAllRemoteMenus();
+    const gwBtn = document.getElementById('openGatewayUrlBtn');
+    if (gwBtn) {
+      gwBtn.textContent = t('wifiOpenGatewayBtn', { ip: likelyGatewayIp() });
+    }
+    const modal = document.getElementById('wifiGuideModal');
+    if (modal) modal.classList.remove('hidden');
+  }
+
+  function closeWifiGuideSheet() {
+    const modal = document.getElementById('wifiGuideModal');
+    if (modal) modal.classList.add('hidden');
+  }
+
   function switchPageView(page) {
     ui.activePage = page;
     const isSettings = page === 'settings';
@@ -1258,6 +1284,14 @@
     // Buyout Modal
     document.getElementById('openBuyoutBtn').addEventListener('click', openBuyoutSheet);
     document.getElementById('closeBuyoutBtn').addEventListener('click', closeBuyoutSheet);
+
+    // Wi-Fi 80MHz Bandwidth & Router Login Guide Modal
+    document.getElementById('openWifiGuideBtn').addEventListener('click', openWifiGuideSheet);
+    document.getElementById('remoteWifiGuideBtn').addEventListener('click', openWifiGuideSheet);
+    document.getElementById('closeWifiGuideBtn').addEventListener('click', closeWifiGuideSheet);
+    document.getElementById('openGatewayUrlBtn').addEventListener('click', () => {
+      rpc('open_gateway');
+    });
     document.getElementById('confirmBuyoutBtn').addEventListener('click', () => {
       rpc('update_config', { buyoutPro: true }).then(() => {
         closeBuyoutSheet();

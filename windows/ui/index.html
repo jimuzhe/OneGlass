@@ -249,6 +249,13 @@
             </div>
             <div class="group-row">
               <div class="row-label-stack">
+                <div class="row-title" data-i18n="wifiBoostRowTitle">High-Bitrate Wi-Fi Guide</div>
+                <div class="row-sub" data-i18n="wifiBoostRowSub">Set router 5GHz width to 80MHz for ultra-crisp 60M / 100M streaming</div>
+              </div>
+              <button class="row-action-link" id="openWifiGuideBtn" data-i18n="wifiBoostOpenBtn">View Guide</button>
+            </div>
+            <div class="group-row">
+              <div class="row-label-stack">
                 <div class="row-title" data-i18n="swapCtrlCmd">Swap Windows Ctrl &amp; Mac ⌘</div>
                 <div class="row-sub" data-i18n="swapCtrlCmdSub">Keep familiar shortcuts across platforms</div>
               </div>
@@ -530,6 +537,7 @@
             </div>
 
             <div class="toolbar-menu-sep"></div>
+            <button class="toolbar-menu-item" id="remoteWifiGuideBtn" data-i18n="wifiBoostQuickLink">Router 80MHz Clarity Guide&#8230;</button>
             <button class="toolbar-menu-item" data-remote-open-settings="1" data-i18n="openFullSettings">Open Full Settings…</button>
           </div>
         </div>
@@ -614,6 +622,38 @@
         <button class="text-quiet-link" data-open-link="support" data-i18n="feedbackTitle">Support</button>
       </div>
       <button class="text-quiet-link" id="closeBuyoutBtn" data-i18n="proLaterBtn">Continue with Free Basic Features</button>
+    </div>
+  </div>
+
+  <!-- 5GHz 80MHz Router Bandwidth & Login Guide Sheet (Single Surface, Single Primary CTA) -->
+  <div class="sheet-backdrop hidden" id="wifiGuideModal">
+    <div class="sheet-card wifi-sheet-card">
+      <div class="wifi-mock-diagram">
+        <div class="wifi-mock-head">
+          <span data-i18n="wifiMockHeader">5GHz Advanced Wireless</span>
+          <span class="mono">5GHz &middot; Ch 149</span>
+        </div>
+        <div class="wifi-mock-row">
+          <span class="wifi-mock-muted" data-i18n="wifiMockBandSteer">Band Steering</span>
+          <span class="wifi-mock-muted" data-i18n="wifiMockOff">Unchecked</span>
+        </div>
+        <div class="wifi-mock-row">
+          <strong data-i18n="wifiMockWidthLabel">Channel Width</strong>
+          <span class="wifi-mock-pill mono">80MHz &#9662;</span>
+        </div>
+      </div>
+
+      <div class="sheet-title" data-i18n="wifiSheetTitle">Unlock Full 5GHz 80MHz Clarity</div>
+      <div class="row-sub buyout-sub" data-i18n="wifiSheetSub">Widening 5GHz channel width from 40MHz to 80MHz doubles LAN throughput.</div>
+
+      <ul class="wifi-note-list">
+        <li data-i18n="wifiNote1">Set 5GHz Channel Width to 80MHz.</li>
+        <li data-i18n="wifiNote2">Sign in using the admin password on the router label.</li>
+        <li data-i18n="wifiNote3">ISP optical gateway standard accounts note.</li>
+      </ul>
+
+      <button class="btn-primary buyout-primary-btn" id="openGatewayUrlBtn">Open Router Admin</button>
+      <button class="text-quiet-link" id="closeWifiGuideBtn" data-i18n="wifiDoneBtn">Got It</button>
     </div>
   </div>
 

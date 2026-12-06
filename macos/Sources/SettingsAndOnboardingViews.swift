@@ -294,6 +294,20 @@ struct SettingsAndAboutView: View {
                     .fixedSize()
                 }
 
+                LabeledContent {
+                    Button(app.t("wifiBoostOpenBtn")) {
+                        app.showWifiGuideSheet = true
+                    }
+                    .buttonStyle(.link)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.t("wifiBoostRowTitle"))
+                        Text(app.t("wifiBoostRowSub"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Toggle(isOn: Binding(
                     get: { app.configStore.data.extendOptions.swapCtrlCmd },
                     set: { v in
@@ -664,5 +678,98 @@ struct BuyoutProSheetView: View {
         }
         .padding(26)
         .frame(width: 372)
+    }
+}
+
+struct WifiBandwidthGuideSheetView: View {
+    @ObservedObject var app: AppController
+
+    var body: some View {
+        VStack(spacing: 14) {
+            // Single Miniature Router 5GHz UI Diagram (Zero box-in-box nesting)
+            VStack(spacing: 0) {
+                HStack {
+                    Image(systemName: "wifi.router")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(app.t("wifiMockHeader"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("5GHz · Ch 149")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .overlay(Divider(), alignment: .bottom)
+
+                VStack(spacing: 8) {
+                    HStack {
+                        Text(app.t("wifiMockBandSteer"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(app.t("wifiMockOff"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text(app.t("wifiMockWidthLabel"))
+                            .font(.system(size: 12.5, weight: .medium))
+                        Spacer()
+                        Text("80MHz ▾")
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
+
+            Text(app.t("wifiSheetTitle"))
+                .font(.system(size: 16, weight: .semibold))
+
+            Text(app.t("wifiSheetSub"))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Label(app.t("wifiNote1"), systemImage: "bolt.horizontal.circle")
+                Label(app.t("wifiNote2"), systemImage: "key")
+                Label(app.t("wifiNote3"), systemImage: "info.circle")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 2)
+
+            Button(action: {
+                let gw = app.likelyGatewayIP
+                if let u = URL(string: "http://\(gw)/") {
+                    NSWorkspace.shared.open(u)
+                }
+            }) {
+                Text(app.t("wifiOpenGatewayBtn", ["ip": app.likelyGatewayIP]))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+
+            Button(app.t("wifiDoneBtn")) {
+                app.showWifiGuideSheet = false
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 12.5))
+            .foregroundStyle(.secondary)
+        }
+        .padding(24)
+        .frame(width: 420)
     }
 }

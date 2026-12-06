@@ -98,6 +98,7 @@ final class AppController: ObservableObject {
     var pendingExtendJoinContinuation: CheckedContinuation<(Bool, Bool, String?), Never>? = nil
 
     @Published var showBuyoutSheet: Bool = false
+    @Published var showWifiGuideSheet: Bool = false
     @Published var toastMessage: String? = nil
 
     var outboundExtendSessionHash: UInt32 = 0
@@ -148,6 +149,16 @@ final class AppController: ObservableObject {
 
     var licenseState: EffectiveLicense {
         configStore.effectiveLicense(isDebug: isDebugBuild)
+    }
+
+    var likelyGatewayIP: String {
+        if let first = lanIPs.first {
+            let parts = first.split(separator: ".")
+            if parts.count == 4 {
+                return "\(parts[0]).\(parts[1]).\(parts[2]).1"
+            }
+        }
+        return "192.168.1.1"
     }
 
     func showToast(_ msg: String) {
