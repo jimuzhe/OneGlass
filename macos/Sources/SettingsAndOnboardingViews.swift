@@ -162,6 +162,57 @@ struct MacPermissionsSheetView: View {
     }
 }
 
+struct InsetSettingsSection<Content: View>: View {
+    let title: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title = title, !title.isEmpty {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+
+            VStack(spacing: 0) {
+                content
+            }
+            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+        }
+    }
+}
+
+struct InsetSettingsRow<Trailing: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                if let subtitle = subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: 16)
+
+            trailing
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 42)
+    }
+}
+
 struct SettingsAndAboutView: View {
     @ObservedObject var app: AppController
     @State private var nameDraft: String = ""
@@ -172,33 +223,70 @@ struct SettingsAndAboutView: View {
     private static let jaLabel = "\u{65E5}\u{672C}\u{8A9E}"
 
     var body: some View {
-        Form {
-            Section(app.t("secDeviceShare")) {
-                LabeledContent(app.t("deviceName")) {
-                    TextField("", text: $nameDraft)
-                        .multilineTextAlignment(.trailing)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 168)
-                        .onSubmit { commitDeviceName() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                switch app.settingsSubTab {
+                case "display":
+                    displayAndAudioTab
+                case "security":
+                    securityAndPermissionsTab
+                case "about":
+                    aboutAndSupportTab
+                default:
+                    generalTab
                 }
+            }
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 28)
+            .padding(.top, 14)
+            .padding(.bottom, 28)
+        }
+        .onAppear {
+            nameDraft = app.configStore.data.deviceName
+            app.refreshPermissions()
+        }
+        .onDisappear {
+            commitDeviceName()
+        }
+    }
 
-                LabeledContent(app.t("language")) {
-                    Picker("", selection: Binding(
-                        get: { app.configStore.data.language },
-                        set: { app.updateLanguage($0) }
-                    )) {
-                        Text(app.t("langSystem")).tag("system")
-                        Text(Self.zhHansLabel).tag("zh-Hans")
-                        Text(Self.zhHantLabel).tag("zh-Hant")
-                        Text("English").tag("en")
-                        Text(Self.jaLabel).tag("ja")
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
+    // MARK: - Sub-Tab 1: General
+
+    @ViewBuilder
+    private var generalTab: some View {
+        InsetSettingsSection(title: app.t("secDeviceShare")) {
+            InsetSettingsRow(title: app.t("deviceName")) {
+                TextField("", text: $nameDraft)
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.trailing)
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .frame(width: 164)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .onSubmit { commitDeviceName() }
+            }
+
+            Divider()
+
+            InsetSettingsRow(title: app.t("language")) {
+                Menu {
+                    Button(app.t("langSystem")) { app.updateLanguage("system") }
+                    Button(Self.zhHansLabel) { app.updateLanguage("zh-Hans") }
+                    Button(Self.zhHantLabel) { app.updateLanguage("zh-Hant") }
+                    Button("English") { app.updateLanguage("en") }
+                    Button(Self.jaLabel) { app.updateLanguage("ja") }
+                } label: {
+                    trailingMenuLabel(currentLanguageLabel)
                 }
+                .buttonStyle(.plain)
+            }
 
-                Toggle(isOn: Binding(
+            Divider()
+
+            InsetSettingsRow(title: app.t("shareConnectedDisplay"), subtitle: app.t("shareConnectedSub")) {
+                Toggle("", isOn: Binding(
                     get: { app.configStore.data.isDisplayHost },
                     set: { val in
                         app.configStore.data.isDisplayHost = val
@@ -206,164 +294,16 @@ struct SettingsAndAboutView: View {
                         app.discovery.broadcastNow()
                         app.objectWillChange.send()
                     }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("shareConnectedDisplay"))
-                        Text(app.t("shareConnectedSub"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                LabeledContent(app.t("lanAddress")) {
-                    Text(app.lanIPs.isEmpty ? app.t("noLan") : app.lanIPs.joined(separator: ", "))
-                        .font(.system(.callout, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
             }
+        }
 
-            Section(app.t("secDisplayInput")) {
-                LabeledContent(app.t("defaultDisplayMode")) {
-                    Picker("", selection: Binding(
-                        get: { app.configStore.data.extendOptions.displayMode },
-                        set: { nextMode in
-                            if !app.licenseState.isProActive && (nextMode == "main" || nextMode == "second_only") {
-                                app.showBuyoutSheet = true
-                                return
-                            }
-                            app.configStore.data.extendOptions.displayMode = nextMode
-                            app.configStore.save()
-                            app.objectWillChange.send()
-                            Task { await app.applyLiveExtendTopologyChange() }
-                        }
-                    )) {
-                        let proSuffix = app.licenseState.isProActive ? "" : " · Pro"
-                        Text(app.t("modeExtend")).tag("extend")
-                        Text(app.t("modeMain") + proSuffix).tag("main")
-                        Text(app.t("modeSecondOnly") + proSuffix).tag("second_only")
-                        Text(app.t("modeMirror")).tag("mirror")
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                }
-
-                if app.configStore.data.extendOptions.displayMode == "extend" || app.configStore.data.extendOptions.displayMode == "main" {
-                    LabeledContent(app.t("displayPlacement")) {
-                        Picker("", selection: Binding(
-                            get: { app.configStore.data.extendOptions.placement },
-                            set: { pos in
-                                app.configStore.data.extendOptions.placement = pos
-                                app.configStore.save()
-                                app.objectWillChange.send()
-                                Task { await app.applyLiveExtendTopologyChange() }
-                            }
-                        )) {
-                            Text(app.t("posRight")).tag("right")
-                            Text(app.t("posLeft")).tag("left")
-                            Text(app.t("posTop")).tag("top")
-                            Text(app.t("posBottom")).tag("bottom")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                    }
-                }
-
-                Toggle(isOn: Binding(
-                    get: { app.configStore.data.extendOptions.adaptiveAspectFill },
-                    set: { v in
-                        app.setAdaptiveAspectFill(v, showFeedback: true)
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("adaptiveFillTitle"))
-                        Text(app.t("adaptiveFillSub")).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-
-                if app.configStore.data.extendOptions.displayMode != "mirror" {
-                    LabeledContent(app.t("displayResolution")) {
-                        Picker("", selection: Binding(
-                            get: { resTag(app.configStore.data.extendOptions) },
-                            set: { applyResTag($0) }
-                        )) {
-                            Text(app.t("res2kHidpi")).tag("2560x1440_hidpi")
-                            Text(app.t("res2kComfort")).tag("2048x1152_hidpi")
-                            Text(app.t("res1080Hidpi")).tag("1920x1080_hidpi")
-                            Text(app.t("res2k1x")).tag("2560x1440_1x")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                    }
-                }
-
-                LabeledContent(app.t("refreshRate")) {
-                    Picker("", selection: Binding(
-                        get: { (!app.licenseState.isProActive && app.configStore.data.extendOptions.fps > 60) ? 60 : app.configStore.data.extendOptions.fps },
-                        set: { fps in
-                            if !app.licenseState.isProActive && fps > 60 {
-                                app.showBuyoutSheet = true
-                                return
-                            }
-                            app.configStore.data.extendOptions.fps = fps
-                            app.configStore.data.remoteOptions.fps = fps
-                            app.configStore.save()
-                            app.objectWillChange.send()
-                        }
-                    )) {
-                        let proSuffix = app.licenseState.isProActive ? "" : " · Pro"
-                        Text(app.t("fps120") + proSuffix).tag(120)
-                        Text(app.t("fps90") + proSuffix).tag(90)
-                        Text(app.t("fps60")).tag(60)
-                        Text(app.t("fps30")).tag(30)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                }
-
-                LabeledContent(app.t("streamBitrate")) {
-                    Picker("", selection: Binding(
-                        get: { (!app.licenseState.isProActive && app.configStore.data.extendOptions.bitrateMbps > 60) ? 60 : app.configStore.data.extendOptions.bitrateMbps },
-                        set: { br in
-                            if !app.licenseState.isProActive && br > 60 {
-                                app.showBuyoutSheet = true
-                                return
-                            }
-                            app.configStore.data.extendOptions.bitrateMbps = br
-                            app.configStore.data.remoteOptions.bitrateMbps = br
-                            app.configStore.save()
-                            app.objectWillChange.send()
-                        }
-                    )) {
-                        let proSuffix = app.licenseState.isProActive ? "" : " · Pro"
-                        Text(app.t("br35")).tag(35)
-                        Text(app.t("br60")).tag(60)
-                        Text(app.t("br100") + proSuffix).tag(100)
-                        Text(app.t("br15")).tag(15)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                }
-
-                LabeledContent {
-                    Button(app.t("wifiBoostOpenBtn")) {
-                        app.showWifiGuideSheet = true
-                    }
-                    .buttonStyle(.link)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("wifiBoostRowTitle"))
-                        Text(app.t("wifiBoostRowSub"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Toggle(isOn: Binding(
+        InsetSettingsSection(title: nil) {
+            InsetSettingsRow(title: app.t("swapCtrlCmd"), subtitle: app.t("swapCtrlCmdSub")) {
+                Toggle("", isOn: Binding(
                     get: { app.configStore.data.extendOptions.swapCtrlCmd },
                     set: { v in
                         app.configStore.data.extendOptions.swapCtrlCmd = v
@@ -372,16 +312,97 @@ struct SettingsAndAboutView: View {
                         app.configStore.save()
                         app.objectWillChange.send()
                     }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("swapCtrlCmd"))
-                        Text(app.t("swapCtrlCmdSub")).font(.caption).foregroundStyle(.secondary)
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+        }
+    }
+
+    // MARK: - Sub-Tab 2: Display & Audio
+
+    @ViewBuilder
+    private var displayAndAudioTab: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            InsetSettingsSection(title: app.t("secDisplayInput")) {
+                InsetSettingsRow(title: app.t("adaptiveFillTitle"), subtitle: app.t("adaptiveFillSub")) {
+                    Toggle("", isOn: Binding(
+                        get: { app.configStore.data.extendOptions.adaptiveAspectFill },
+                        set: { v in
+                            app.setAdaptiveAspectFill(v, showFeedback: true)
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+
+                if app.configStore.data.extendOptions.displayMode != "mirror" {
+                    Divider()
+
+                    InsetSettingsRow(title: app.t("displayResolution")) {
+                        Menu {
+                            Button(app.t("res2kHidpi")) { applyResTag("2560x1440_hidpi") }
+                            Button(app.t("res2kComfort")) { applyResTag("2048x1152_hidpi") }
+                            Button(app.t("res1080Hidpi")) { applyResTag("1920x1080_hidpi") }
+                            Button(app.t("res2k1x")) { applyResTag("2560x1440_1x") }
+                        } label: {
+                            trailingMenuLabel(currentResLabel)
+                        }
+                        .buttonStyle(.plain)
                     }
+                }
+
+                Divider()
+
+                InsetSettingsRow(title: app.t("refreshRate")) {
+                    let proSuffix = app.licenseState.isProActive ? "" : " · Pro"
+                    Menu {
+                        Button(app.t("fps120") + proSuffix) { setFps(120) }
+                        Button(app.t("fps90") + proSuffix) { setFps(90) }
+                        Button(app.t("fps60")) { setFps(60) }
+                        Button(app.t("fps30")) { setFps(30) }
+                    } label: {
+                        trailingMenuLabel(currentFpsLabel)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider()
+
+                InsetSettingsRow(title: app.t("streamBitrate")) {
+                    let proSuffix = app.licenseState.isProActive ? "" : " · Pro"
+                    Menu {
+                        Button(app.t("br100") + proSuffix) { setBitrate(100) }
+                        Button(app.t("br60")) { setBitrate(60) }
+                        Button(app.t("br35")) { setBitrate(35) }
+                        Button(app.t("br15")) { setBitrate(15) }
+                    } label: {
+                        trailingMenuLabel(currentBitrateLabel)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 
-            Section(app.t("secAudio")) {
-                Toggle(isOn: Binding(
+            // Quiet inline footnote link beneath Display card (no bulky row inside the card)
+            HStack(spacing: 6) {
+                Text(app.t("wifiInlineFootnote"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(app.t("wifiBoostOpenBtn")) {
+                    app.showWifiGuideSheet = true
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11.5, weight: .medium))
+            }
+            .padding(.horizontal, 4)
+        }
+
+        InsetSettingsSection(title: app.t("secAudio")) {
+            InsetSettingsRow(title: app.t("audioOnDisplay")) {
+                Toggle("", isOn: Binding(
                     get: { app.configStore.data.extendOptions.playAudioOnDisplay },
                     set: { v in
                         app.configStore.data.extendOptions.playAudioOnDisplay = v
@@ -389,28 +410,16 @@ struct SettingsAndAboutView: View {
                         app.syncSystemAudioTap()
                         app.objectWillChange.send()
                     }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("audioOnDisplay"))
-                        Text(app.t("audioOnDisplaySub")).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
 
-                Toggle(isOn: Binding(
-                    get: { app.configStore.data.remoteOptions.streamTargetAudio },
-                    set: { v in
-                        app.configStore.data.remoteOptions.streamTargetAudio = v
-                        app.configStore.save()
-                        app.objectWillChange.send()
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("streamRemoteAudio"))
-                        Text(app.t("streamRemoteAudioSub")).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+            Divider()
 
-                Toggle(isOn: Binding(
+            InsetSettingsRow(title: app.t("muteRemoteSpeaker")) {
+                Toggle("", isOn: Binding(
                     get: { app.configStore.data.remoteOptions.muteTargetSpeakers },
                     set: { v in
                         app.configStore.data.remoteOptions.muteTargetSpeakers = v
@@ -418,33 +427,36 @@ struct SettingsAndAboutView: View {
                         app.syncSystemAudioTap()
                         app.objectWillChange.send()
                     }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("muteRemoteSpeaker"))
-                        Text(app.t("muteRemoteSpeakerSub")).font(.caption).foregroundStyle(.secondary)
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+        }
+    }
+
+    // MARK: - Sub-Tab 3: Security & Permissions
+
+    @ViewBuilder
+    private var securityAndPermissionsTab: some View {
+        InsetSettingsSection(title: app.t("secSecurity")) {
+            InsetSettingsRow(title: app.t("selfPinTitle"), subtitle: app.t("selfPinSub")) {
+                HStack(spacing: 10) {
+                    Text(app.configStore.data.pinCode)
+                        .font(.system(size: 14.5, weight: .semibold, design: .monospaced))
+                    Button(app.t("changePin")) {
+                        _ = app.configStore.regeneratePin()
+                        app.objectWillChange.send()
                     }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12.5, weight: .medium))
                 }
             }
 
-            Section(app.t("secSecurity")) {
-                LabeledContent {
-                    HStack(spacing: 10) {
-                        Text(app.configStore.data.pinCode)
-                            .font(.system(.body, design: .monospaced).weight(.semibold))
-                        Button(app.t("changePin")) {
-                            _ = app.configStore.regeneratePin()
-                            app.objectWillChange.send()
-                        }
-                        .buttonStyle(.link)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("selfPinTitle"))
-                        Text(app.t("selfPinSub")).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+            Divider()
 
-                Toggle(app.t("requirePinNew"), isOn: Binding(
+            InsetSettingsRow(title: app.t("requirePinNew")) {
+                Toggle("", isOn: Binding(
                     get: { app.configStore.data.requirePinPairing },
                     set: { v in
                         app.configStore.data.requirePinPairing = v
@@ -453,141 +465,239 @@ struct SettingsAndAboutView: View {
                         app.objectWillChange.send()
                     }
                 ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
 
-                LabeledContent {
-                    HStack(spacing: 8) {
-                        TextField("192.168.x.x", text: $manualIpDraft)
-                            .font(.system(.callout, design: .monospaced))
-                            .multilineTextAlignment(.trailing)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 142)
-                            .onSubmit { submitManualIP() }
-                        Button(app.t("connectBtn")) { submitManualIP() }
-                            .buttonStyle(.link)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("manualIpTitle"))
-                        Text(app.t("manualIpSub")).font(.caption).foregroundStyle(.secondary)
-                    }
+            Divider()
+
+            InsetSettingsRow(title: app.t("manualIpTitle")) {
+                HStack(spacing: 8) {
+                    TextField("192.168.x.x", text: $manualIpDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .multilineTextAlignment(.trailing)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .frame(width: 132)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                        .onSubmit { submitManualIP() }
+                    Button(app.t("connectBtn")) { submitManualIP() }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12.5, weight: .medium))
                 }
             }
 
-            Section(app.t("secPermissions")) {
-                LabeledContent {
-                    if app.screenGranted {
-                        Label(app.t("permGrantedBadge"), systemImage: "checkmark.circle.fill")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.green)
-                    } else {
-                        Button(app.t("permOpenAction")) {
-                            app.openScreenCaptureSystemSettings()
-                        }
-                        .buttonStyle(.link)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("permScreenTitle"))
-                        Text(app.t("permScreenSub"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+            Divider()
 
-                LabeledContent {
-                    if app.axGranted {
-                        Label(app.t("permGrantedBadge"), systemImage: "checkmark.circle.fill")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.green)
-                    } else {
-                        Button(app.t("permOpenAction")) {
-                            app.openAccessibilitySystemSettings()
-                        }
-                        .buttonStyle(.link)
+            InsetSettingsRow(title: app.t("lanAddress")) {
+                Text(app.lanIPs.isEmpty ? app.t("noLan") : app.lanIPs.joined(separator: ", "))
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        InsetSettingsSection(title: app.t("secPermissions")) {
+            InsetSettingsRow(title: app.t("permScreenTitle"), subtitle: app.t("permScreenSub")) {
+                if app.screenGranted {
+                    Label(app.t("permGrantedBadge"), systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.green)
+                } else {
+                    Button(app.t("permOpenAction")) {
+                        app.openScreenCaptureSystemSettings()
                     }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("permAxTitle"))
-                        Text(app.t("permAxSub"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12.5, weight: .medium))
                 }
             }
 
-            Section(app.t("secAbout")) {
-                LabeledContent(app.t("versionLabel")) {
-                    Text("2.0.0")
-                        .font(.system(.callout, design: .monospaced))
+            Divider()
+
+            InsetSettingsRow(title: app.t("permAxTitle"), subtitle: app.t("permAxSub")) {
+                if app.axGranted {
+                    Label(app.t("permGrantedBadge"), systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.green)
+                } else {
+                    Button(app.t("permOpenAction")) {
+                        app.openAccessibilitySystemSettings()
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12.5, weight: .medium))
+                }
+            }
+        }
+    }
+
+    // MARK: - Sub-Tab 4: About & Support
+
+    @ViewBuilder
+    private var aboutAndSupportTab: some View {
+        HStack(spacing: 12) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("OneGlass")
+                    .font(.system(size: 15, weight: .semibold))
+                Text("\(app.t("versionLabel")) 2.0.0")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+
+        InsetSettingsSection(title: app.t("secAbout")) {
+            InsetSettingsRow(title: app.t("licenseStatusLabel")) {
+                let lic = app.licenseState
+                HStack(spacing: 10) {
+                    Text(licenseLabel(lic))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
-                }
-
-                LabeledContent(app.t("licenseStatusLabel")) {
-                    let lic = app.licenseState
-                    HStack(spacing: 10) {
-                        Text(licenseLabel(lic))
-                            .foregroundStyle(.secondary)
-                        if lic.status != "pro" {
-                            Button(app.t("unlockProLink")) {
-                                app.showBuyoutSheet = true
-                            }
-                            .buttonStyle(.link)
+                    if lic.status != "pro" {
+                        Button(app.t("unlockProLink")) {
+                            app.showBuyoutSheet = true
                         }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12.5, weight: .medium))
                     }
-                }
-
-                LabeledContent(app.t("rateApp")) {
-                    Button(app.t("rateAction")) {
-                        openExternal(AppLinks.appStoreReview)
-                    }
-                    .buttonStyle(.link)
-                }
-
-                LabeledContent(app.t("feedbackTitle")) {
-                    Button(app.t("feedbackAction")) {
-                        openExternal(AppLinks.support)
-                    }
-                    .buttonStyle(.link)
-                }
-
-                LabeledContent(app.t("privacyTitle")) {
-                    Button(app.t("privacyAction")) {
-                        openExternal(AppLinks.privacy)
-                    }
-                    .buttonStyle(.link)
                 }
             }
 
-            #if DEBUG
-            Section(app.t("debugSectionTitle")) {
-                LabeledContent("DEBUG") {
-                    Picker("", selection: Binding(
-                        get: { app.licenseState.status },
-                        set: { tier in
-                            app.configStore.data.license.debugOverride = tier
-                            app.configStore.save()
-                            app.objectWillChange.send()
-                        }
-                    )) {
-                        Text(app.t("debugStatePro")).tag("pro")
-                        Text(app.t("debugStateTrial")).tag("trial")
-                        Text(app.t("debugStateExpired")).tag("expired")
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .fixedSize()
+            Divider()
+
+            InsetSettingsRow(title: app.t("rateApp")) {
+                Button(app.t("rateAction")) {
+                    openExternal(AppLinks.appStoreReview)
                 }
+                .buttonStyle(.link)
+                .font(.system(size: 12.5, weight: .medium))
             }
-            #endif
+
+            Divider()
+
+            InsetSettingsRow(title: app.t("feedbackTitle")) {
+                Button(app.t("feedbackAction")) {
+                    openExternal(AppLinks.support)
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 12.5, weight: .medium))
+            }
+
+            Divider()
+
+            InsetSettingsRow(title: app.t("privacyTitle")) {
+                Button(app.t("privacyAction")) {
+                    openExternal(AppLinks.privacy)
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 12.5, weight: .medium))
+            }
         }
-        .formStyle(.grouped)
-        .onAppear {
-            nameDraft = app.configStore.data.deviceName
-            app.refreshPermissions()
+
+        #if DEBUG
+        InsetSettingsSection(title: app.t("debugSectionTitle")) {
+            InsetSettingsRow(title: "DEBUG") {
+                Picker("", selection: Binding(
+                    get: { app.licenseState.status },
+                    set: { tier in
+                        app.configStore.data.license.debugOverride = tier
+                        app.configStore.save()
+                        app.objectWillChange.send()
+                    }
+                )) {
+                    Text(app.t("debugStatePro")).tag("pro")
+                    Text(app.t("debugStateTrial")).tag("trial")
+                    Text(app.t("debugStateExpired")).tag("expired")
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .controlSize(.small)
+            }
         }
-        .onDisappear {
-            commitDeviceName()
+        #endif
+    }
+
+    // MARK: - Helpers
+
+    @ViewBuilder
+    private func trailingMenuLabel(_ text: String) -> some View {
+        HStack(spacing: 5) {
+            Text(text)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.tertiary)
         }
+        .contentShape(Rectangle())
+    }
+
+    private var currentLanguageLabel: String {
+        switch app.configStore.data.language {
+        case "zh-Hans": return Self.zhHansLabel
+        case "zh-Hant": return Self.zhHantLabel
+        case "en": return "English"
+        case "ja": return Self.jaLabel
+        default: return app.t("langSystem")
+        }
+    }
+
+    private var currentResLabel: String {
+        switch resTag(app.configStore.data.extendOptions) {
+        case "2048x1152_hidpi": return app.t("res2kComfort")
+        case "1920x1080_hidpi": return app.t("res1080Hidpi")
+        case "2560x1440_1x": return app.t("res2k1x")
+        default: return app.t("res2kHidpi")
+        }
+    }
+
+    private var currentFpsLabel: String {
+        let f = (!app.licenseState.isProActive && app.configStore.data.extendOptions.fps > 60) ? 60 : app.configStore.data.extendOptions.fps
+        switch f {
+        case 120: return app.t("fps120")
+        case 90: return app.t("fps90")
+        case 30: return app.t("fps30")
+        default: return app.t("fps60")
+        }
+    }
+
+    private var currentBitrateLabel: String {
+        let b = (!app.licenseState.isProActive && app.configStore.data.extendOptions.bitrateMbps > 60) ? 60 : app.configStore.data.extendOptions.bitrateMbps
+        switch b {
+        case 100: return app.t("br100")
+        case 60: return app.t("br60")
+        case 15: return app.t("br15")
+        default: return app.t("br35")
+        }
+    }
+
+    private func setFps(_ fps: Int) {
+        if !app.licenseState.isProActive && fps > 60 {
+            app.showBuyoutSheet = true
+            return
+        }
+        app.configStore.data.extendOptions.fps = fps
+        app.configStore.data.remoteOptions.fps = fps
+        app.configStore.save()
+        app.objectWillChange.send()
+    }
+
+    private func setBitrate(_ br: Int) {
+        if !app.licenseState.isProActive && br > 60 {
+            app.showBuyoutSheet = true
+            return
+        }
+        app.configStore.data.extendOptions.bitrateMbps = br
+        app.configStore.data.remoteOptions.bitrateMbps = br
+        app.configStore.save()
+        app.objectWillChange.send()
     }
 
     private func commitDeviceName() {

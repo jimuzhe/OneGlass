@@ -13,6 +13,7 @@
 
   const ui = {
     activePage: 'stage',
+    settingsSubTab: 'general',
     selectedHostId: null,
     selectedMonitorByHost: {},
     remoteFitActual: true,
@@ -130,7 +131,17 @@
     if (modal) modal.classList.add('hidden');
   }
 
-  function switchPageView(page) {
+  function switchSettingsSubTab(sub) {
+    ui.settingsSubTab = sub || 'general';
+    document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-settings-tab') === ui.settingsSubTab);
+    });
+    document.querySelectorAll('[data-settings-pane]').forEach((pane) => {
+      pane.classList.toggle('hidden', pane.getAttribute('data-settings-pane') !== ui.settingsSubTab);
+    });
+  }
+
+  function switchPageView(page, subTab) {
     ui.activePage = page;
     const isSettings = page === 'settings';
     document.getElementById('stagePageView').classList.toggle('hidden', isSettings);
@@ -140,6 +151,12 @@
     document.getElementById('backFromSettingsBtn').classList.toggle('hidden', !isSettings);
     document.getElementById('topbarPageTitle').classList.toggle('hidden', !isSettings);
     document.getElementById('openSettingsBtn').classList.toggle('hidden', isSettings);
+    document.getElementById('selfIdentityPill').classList.toggle('hidden', isSettings);
+    if (isSettings && subTab) {
+      switchSettingsSubTab(subTab);
+    } else if (isSettings) {
+      switchSettingsSubTab(ui.settingsSubTab);
+    }
     renderAll();
   }
 
@@ -753,7 +770,6 @@
 
     document.getElementById('adaptiveFillToggle').checked = Boolean(s.config.adaptiveAspectFill !== false);
     document.getElementById('swapCtrlCmdToggle').checked = Boolean(s.config.swapCmdCtrl);
-    document.getElementById('streamTargetAudioToggle').checked = Boolean(s.config.streamTargetAudio);
     document.getElementById('muteTargetSpeakersToggle').checked = Boolean(s.config.muteTargetSpeakers);
     document.getElementById('settingsPinValue').textContent = s.config.pinCode || '0000';
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
@@ -1178,6 +1194,12 @@
 
     document.getElementById('openSettingsBtn').addEventListener('click', () => switchPageView('settings'));
     document.getElementById('backFromSettingsBtn').addEventListener('click', () => switchPageView('stage'));
+    document.getElementById('topbarPageTitle').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-settings-tab]');
+      if (btn) {
+        switchSettingsSubTab(btn.getAttribute('data-settings-tab'));
+      }
+    });
 
     document.getElementById('pinHeaderBadge').addEventListener('click', () => {
       if (ui.server && ui.server.config) {
@@ -1216,7 +1238,7 @@
         if (act === 'refresh') {
           rpc('rescan');
         } else if (act === 'manual-ip') {
-          switchPageView('settings');
+          switchPageView('settings', 'security');
           setTimeout(() => document.getElementById('manualIpInput').focus(), 50);
         } else if (act === 'host-pop') {
           rpc('pop_host_top', { monitorId: mid });
@@ -1277,9 +1299,6 @@
     });
     document.getElementById('swapCtrlCmdToggle').addEventListener('change', (e) => {
       rpc('update_config', { swapCmdCtrl: e.target.checked }).then(pollState);
-    });
-    document.getElementById('streamTargetAudioToggle').addEventListener('change', (e) => {
-      rpc('update_config', { streamTargetAudio: e.target.checked }).then(pollState);
     });
     document.getElementById('muteTargetSpeakersToggle').addEventListener('change', (e) => {
       rpc('update_config', { muteTargetSpeakers: e.target.checked }).then(pollState);

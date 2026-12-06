@@ -51,6 +51,7 @@ final class AppController: ObservableObject {
 
     @Published var locale: String = "zh-Hans"
     @Published var activeTab: String = "stage" // "onboarding" | "stage" | "settings"
+    @Published var settingsSubTab: String = "general" // "general" | "display" | "security" | "about"
     @Published var onboardingStep: Int = 0
     @Published var axGranted: Bool = true
     @Published var screenGranted: Bool = true

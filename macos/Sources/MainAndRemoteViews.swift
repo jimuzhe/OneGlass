@@ -83,8 +83,17 @@ struct TopChromeBar: View {
             Spacer()
 
             if app.activeTab == "settings" {
-                Text(app.t("settings"))
-                    .font(.system(size: 13.5, weight: .semibold))
+                Picker("", selection: $app.settingsSubTab) {
+                    Text(app.t("settingsTabGeneral")).tag("general")
+                    Text(app.t("settingsTabDisplay")).tag("display")
+                    Text(app.t("settingsTabSecurity")).tag("security")
+                    Text(app.t("about")).tag("about")
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .controlSize(.regular)
+
                 Spacer()
             }
 
@@ -109,15 +118,17 @@ struct TopChromeBar: View {
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 6) {
-                Circle().fill(Color.green).frame(width: 7, height: 7)
-                Text(app.configStore.data.deviceName)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
+            if app.activeTab == "stage" {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.green).frame(width: 7, height: 7)
+                    Text(app.configStore.data.deviceName)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.05), in: Capsule())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Color.primary.opacity(0.05), in: Capsule())
 
             Button(action: {
                 app.activeTab = (app.activeTab == "settings") ? "stage" : "settings"

@@ -34,7 +34,12 @@
 
       <div class="topbar-drag-spacer"></div>
 
-      <div class="topbar-center hidden" id="topbarPageTitle" data-i18n="settings">Settings</div>
+      <div class="settings-seg-bar hidden" id="topbarPageTitle" role="tablist">
+        <button class="settings-seg-btn active" data-settings-tab="general" data-i18n="settingsTabGeneral">General</button>
+        <button class="settings-seg-btn" data-settings-tab="display" data-i18n="settingsTabDisplay">Display &amp; Audio</button>
+        <button class="settings-seg-btn" data-settings-tab="security" data-i18n="settingsTabSecurity">Connection</button>
+        <button class="settings-seg-btn" data-settings-tab="about" data-i18n="about">About</button>
+      </div>
 
       <div class="topbar-right">
         <div class="pin-header-badge" id="pinHeaderBadge" data-i18n-title="pinTip">
@@ -156,244 +161,208 @@
     </div>
 
     <!-- =====================================================================
-         VIEW 2: Settings & About View
+         VIEW 2: Focused 4-Tab Settings View
          Strict Right-Edge Vertical Baseline Alignment on Every Control
          ===================================================================== -->
     <div class="settings-page-view hidden" id="settingsPageView">
       <div class="settings-page-inner">
-        <section class="group-section">
-          <div class="group-caption" data-i18n="secDeviceShare">Device &amp; Display Sharing</div>
-          <div class="inset-group">
-            <div class="group-row">
-              <span class="row-title" data-i18n="deviceName">Device Name</span>
-              <input type="text" id="deviceNameInput" class="clean-input" data-i18n-placeholder="deviceName" />
-            </div>
-            <div class="group-row">
-              <span class="row-title" data-i18n="language">Language</span>
-              <select id="languageSelect" class="clean-select">
-                <option value="system" data-i18n="langSystem">Follow System</option>
-                <option value="zh-Hans">&#31616;&#20307;&#20013;&#25991;</option>
-                <option value="zh-Hant">&#32321;&#39636;&#20013;&#25991;</option>
-                <option value="en">English</option>
-                <option value="ja">&#26085;&#26412;&#35486;</option>
-              </select>
-            </div>
-            <div class="group-row">
-              <div class="row-label-stack">
-                <div class="row-title" data-i18n="shareConnectedDisplay">Share Connected Monitors</div>
-                <div class="row-sub" data-i18n="shareConnectedSub">Keep enabled on the computer wired to your monitor</div>
+        <!-- SUB-TAB 1: General -->
+        <div class="settings-tab-pane" data-settings-pane="general">
+          <section class="group-section">
+            <div class="group-caption" data-i18n="secDeviceShare">Device &amp; Display Sharing</div>
+            <div class="inset-group">
+              <div class="group-row">
+                <span class="row-title" data-i18n="deviceName">Device Name</span>
+                <input type="text" id="deviceNameInput" class="clean-input" data-i18n-placeholder="deviceName" />
               </div>
-              <label class="apple-switch">
-                <input type="checkbox" id="isDisplayHostToggle" />
-                <span class="apple-slider"></span>
-              </label>
+              <div class="group-row">
+                <span class="row-title" data-i18n="language">Language</span>
+                <select id="languageSelect" class="clean-select">
+                  <option value="system" data-i18n="langSystem">Follow System</option>
+                  <option value="zh-Hans">&#31616;&#20307;&#20013;&#25991;</option>
+                  <option value="zh-Hant">&#32321;&#39636;&#20013;&#25991;</option>
+                  <option value="en">English</option>
+                  <option value="ja">&#26085;&#26412;&#35486;</option>
+                </select>
+              </div>
+              <div class="group-row">
+                <div class="row-label-stack">
+                  <div class="row-title" data-i18n="shareConnectedDisplay">Share Connected Monitors</div>
+                  <div class="row-sub" data-i18n="shareConnectedSub">Keep enabled on the computer wired to your monitor</div>
+                </div>
+                <label class="apple-switch">
+                  <input type="checkbox" id="isDisplayHostToggle" />
+                  <span class="apple-slider"></span>
+                </label>
+              </div>
+              <div class="group-row hidden" id="hostMonitorRow">
+                <span class="row-title" data-i18n="sharedScreen">Default Monitor</span>
+                <select id="hostMonitorSelect" class="clean-select"></select>
+              </div>
             </div>
-            <div class="group-row hidden" id="hostMonitorRow">
-              <span class="row-title" data-i18n="sharedScreen">Default Monitor</span>
-              <select id="hostMonitorSelect" class="clean-select"></select>
-            </div>
-            <div class="group-row">
-              <span class="row-title" data-i18n="lanAddress">Local Network IP</span>
-              <span class="row-trailing-value mono" id="localIpSummary">-</span>
-            </div>
-          </div>
-        </section>
+          </section>
 
-        <section class="group-section">
-          <div class="group-caption" data-i18n="secDisplayInput">Display &amp; Stream</div>
-          <div class="inset-group">
-            <div class="group-row">
-              <span class="row-title" data-i18n="defaultDisplayMode">Display Mode</span>
-              <select id="extendModeSelect" class="clean-select">
-                <option value="extend" data-i18n="modeExtend">Extend Display</option>
-                <option value="main" data-i18n="modeMain">Main Display</option>
-                <option value="second_only" data-i18n="modeSecondOnly">Second Screen Only</option>
-                <option value="mirror" data-i18n="modeMirror">Mirror Display</option>
-              </select>
-            </div>
-            <div class="group-row" id="extendPlacementRow">
-              <span class="row-title" data-i18n="displayPlacement">Monitor Arrangement</span>
-              <select id="extendPlacementSelect" class="clean-select">
-                <option value="right" data-i18n="posRight">Right</option>
-                <option value="left" data-i18n="posLeft">Left</option>
-                <option value="top" data-i18n="posTop">Above</option>
-                <option value="bottom" data-i18n="posBottom">Below</option>
-              </select>
-            </div>
-            <div class="group-row">
-              <div class="row-label-stack">
-                <div class="row-title" data-i18n="adaptiveFillTitle">Adaptive Aspect-Ratio Fill</div>
-                <div class="row-sub" data-i18n="adaptiveFillSub">Match target display aspect ratio and fill the screen without black bars</div>
+          <section class="group-section">
+            <div class="inset-group">
+              <div class="group-row">
+                <div class="row-label-stack">
+                  <div class="row-title" data-i18n="swapCtrlCmd">Swap Windows Ctrl &amp; Mac ⌘</div>
+                  <div class="row-sub" data-i18n="swapCtrlCmdSub">Keep familiar shortcuts across platforms</div>
+                </div>
+                <label class="apple-switch">
+                  <input type="checkbox" id="swapCtrlCmdToggle" checked />
+                  <span class="apple-slider"></span>
+                </label>
               </div>
-              <label class="apple-switch">
-                <input type="checkbox" id="adaptiveFillToggle" checked />
-                <span class="apple-slider"></span>
-              </label>
             </div>
-            <div class="group-row" id="extendResRow">
-              <span class="row-title" data-i18n="displayResolution">Resolution</span>
-              <select id="extendResSelect" class="clean-select">
-                <option value="2560x1440_hidpi" data-i18n="res2kHidpi">2560 × 1440 HiDPI</option>
-                <option value="2048x1152_hidpi" data-i18n="res2kComfort">2048 × 1152 HiDPI</option>
-                <option value="1920x1080_hidpi" data-i18n="res1080Hidpi">1920 × 1080 HiDPI</option>
-                <option value="2560x1440_1x" data-i18n="res2k1x">2560 × 1440 Standard</option>
-              </select>
-            </div>
-            <div class="group-row">
-              <span class="row-title" data-i18n="refreshRate">Refresh Rate</span>
-              <select id="fpsSelect" class="clean-select">
-                <option value="120" data-i18n="fps120">120 Hz</option>
-                <option value="90" data-i18n="fps90">90 Hz</option>
-                <option value="60" data-i18n="fps60">60 Hz</option>
-                <option value="30" data-i18n="fps30">30 Hz</option>
-              </select>
-            </div>
-            <div class="group-row">
-              <span class="row-title" data-i18n="streamBitrate">Stream Bitrate</span>
-              <select id="bitrateSelect" class="clean-select">
-                <option value="35" data-i18n="br35">35 Mbps</option>
-                <option value="60" data-i18n="br60">60 Mbps</option>
-                <option value="100" data-i18n="br100">100 Mbps</option>
-                <option value="15" data-i18n="br15">15 Mbps</option>
-              </select>
-            </div>
-            <div class="group-row">
-              <div class="row-label-stack">
-                <div class="row-title" data-i18n="wifiBoostRowTitle">High-Bitrate Wi-Fi Guide</div>
-                <div class="row-sub" data-i18n="wifiBoostRowSub">Set router 5GHz width to 80MHz for ultra-crisp 60M / 100M streaming</div>
+          </section>
+        </div>
+
+        <!-- SUB-TAB 2: Display & Audio -->
+        <div class="settings-tab-pane hidden" data-settings-pane="display">
+          <section class="group-section">
+            <div class="group-caption" data-i18n="secDisplayInput">Display &amp; Stream</div>
+            <div class="inset-group">
+              <div class="group-row">
+                <div class="row-label-stack">
+                  <div class="row-title" data-i18n="adaptiveFillTitle">Adaptive Aspect-Ratio Fill</div>
+                  <div class="row-sub" data-i18n="adaptiveFillSub">Match target display aspect ratio and fill the screen without black bars</div>
+                </div>
+                <label class="apple-switch">
+                  <input type="checkbox" id="adaptiveFillToggle" checked />
+                  <span class="apple-slider"></span>
+                </label>
               </div>
+              <div class="group-row">
+                <span class="row-title" data-i18n="refreshRate">Refresh Rate</span>
+                <select id="fpsSelect" class="clean-select">
+                  <option value="120" data-i18n="fps120">120 Hz</option>
+                  <option value="90" data-i18n="fps90">90 Hz</option>
+                  <option value="60" data-i18n="fps60">60 Hz</option>
+                  <option value="30" data-i18n="fps30">30 Hz</option>
+                </select>
+              </div>
+              <div class="group-row">
+                <span class="row-title" data-i18n="streamBitrate">Stream Bitrate</span>
+                <select id="bitrateSelect" class="clean-select">
+                  <option value="35" data-i18n="br35">35 Mbps</option>
+                  <option value="60" data-i18n="br60">60 Mbps</option>
+                  <option value="100" data-i18n="br100">100 Mbps</option>
+                  <option value="15" data-i18n="br15">15 Mbps</option>
+                </select>
+              </div>
+            </div>
+            <div class="group-footnote-row">
+              <span class="group-footnote-text" data-i18n="wifiInlineFootnote">Tip: Set router 5GHz width to 80MHz for smooth 100Mbps streaming</span>
               <button class="row-action-link" id="openWifiGuideBtn" data-i18n="wifiBoostOpenBtn">View Guide</button>
             </div>
-            <div class="group-row">
-              <div class="row-label-stack">
-                <div class="row-title" data-i18n="swapCtrlCmd">Swap Windows Ctrl &amp; Mac ⌘</div>
-                <div class="row-sub" data-i18n="swapCtrlCmdSub">Keep familiar shortcuts across platforms</div>
-              </div>
-              <label class="apple-switch">
-                <input type="checkbox" id="swapCtrlCmdToggle" checked />
-                <span class="apple-slider"></span>
-              </label>
-            </div>
-          </div>
-        </section>
+          </section>
 
-        <section class="group-section">
-          <div class="group-caption" data-i18n="secAudio">Audio Routing</div>
-          <div class="inset-group">
-            <div class="group-row">
-              <div class="row-label-stack">
-                <div class="row-title" data-i18n="audioOnDisplay">Play Audio Through Shared Monitor</div>
-                <div class="row-sub" data-i18n="audioOnDisplaySub">Route audio to the monitor and mute built-in speakers</div>
+          <section class="group-section">
+            <div class="group-caption" data-i18n="secAudio">Audio Routing</div>
+            <div class="inset-group">
+              <div class="group-row">
+                <span class="row-title" data-i18n="muteRemoteSpeaker">Mute Remote Speakers While Streaming</span>
+                <label class="apple-switch">
+                  <input type="checkbox" id="muteTargetSpeakersToggle" checked />
+                  <span class="apple-slider"></span>
+                </label>
               </div>
-              <label class="apple-switch">
-                <input type="checkbox" id="playAudioOnDisplayToggle" checked />
-                <span class="apple-slider"></span>
-              </label>
             </div>
-            <div class="group-row">
-              <div class="row-label-stack">
-                <div class="row-title" data-i18n="streamRemoteAudio">Play Remote Computer Audio</div>
-                <div class="row-sub" data-i18n="streamRemoteAudioSub">Listen to system audio from the controlled computer</div>
-              </div>
-              <label class="apple-switch">
-                <input type="checkbox" id="streamTargetAudioToggle" checked />
-                <span class="apple-slider"></span>
-              </label>
-            </div>
-            <div class="group-row">
-              <div class="row-label-stack">
-                <div class="row-title" data-i18n="muteRemoteSpeaker">Mute Remote Speakers While Streaming</div>
-                <div class="row-sub" data-i18n="muteRemoteSpeakerSub">Prevent echo on the same desk</div>
-              </div>
-              <label class="apple-switch">
-                <input type="checkbox" id="muteTargetSpeakersToggle" checked />
-                <span class="apple-slider"></span>
-              </label>
-            </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <section class="group-section">
-          <div class="group-caption" data-i18n="secSecurity">Connection &amp; Security</div>
-          <div class="inset-group">
-            <div class="group-row">
-              <div class="row-label-stack">
-                <div class="row-title" data-i18n="selfPinTitle">Connection Code</div>
-                <div class="row-sub" data-i18n="selfPinSub">New devices verify once and stay trusted</div>
+        <!-- SUB-TAB 3: Connection & Security -->
+        <div class="settings-tab-pane hidden" data-settings-pane="security">
+          <section class="group-section">
+            <div class="group-caption" data-i18n="secSecurity">Connection &amp; Security</div>
+            <div class="inset-group">
+              <div class="group-row">
+                <div class="row-label-stack">
+                  <div class="row-title" data-i18n="selfPinTitle">Connection Code</div>
+                  <div class="row-sub" data-i18n="selfPinSub">New devices verify once and stay trusted</div>
+                </div>
+                <div class="row-trailing-group">
+                  <strong id="settingsPinValue" class="pin-inline-digits">0000</strong>
+                  <button class="row-action-link" id="regenPinBtn" data-i18n="changePin">Reset</button>
+                </div>
               </div>
-              <div class="row-trailing-group">
-                <strong id="settingsPinValue" class="pin-inline-digits">0000</strong>
-                <button class="row-action-link" id="regenPinBtn" data-i18n="changePin">Reset</button>
+              <div class="group-row">
+                <span class="row-title" data-i18n="requirePinNew">Require Code for New Devices</span>
+                <label class="apple-switch">
+                  <input type="checkbox" id="requirePinToggle" checked />
+                  <span class="apple-slider"></span>
+                </label>
+              </div>
+              <div class="group-row">
+                <span class="row-title" data-i18n="manualIpTitle">Connect via IP Address</span>
+                <div class="row-trailing-group">
+                  <input type="text" id="manualIpInput" class="clean-input mono" placeholder="192.168.x.x" />
+                  <button class="row-action-link" id="addManualIpBtn" data-i18n="connectBtn">Connect</button>
+                </div>
+              </div>
+              <div class="group-row">
+                <span class="row-title" data-i18n="lanAddress">Local Network IP</span>
+                <span class="row-trailing-value mono" id="localIpSummary">-</span>
               </div>
             </div>
-            <div class="group-row">
-              <span class="row-title" data-i18n="requirePinNew">Require Code for New Devices</span>
-              <label class="apple-switch">
-                <input type="checkbox" id="requirePinToggle" checked />
-                <span class="apple-slider"></span>
-              </label>
-            </div>
-            <div class="group-row">
-              <div class="row-label-stack">
-                <div class="row-title" data-i18n="manualIpTitle">Connect via IP Address</div>
-                <div class="row-sub" data-i18n="manualIpSub">For networks with multicast isolation</div>
-              </div>
-              <div class="row-trailing-group">
-                <input type="text" id="manualIpInput" class="clean-input mono" placeholder="192.168.x.x" />
-                <button class="row-action-link" id="addManualIpBtn" data-i18n="connectBtn">Connect</button>
-              </div>
-            </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <!-- About, Compliance Links & Gentle Buyout Status -->
-        <section class="group-section">
-          <div class="group-caption" data-i18n="secAbout">About &amp; Support</div>
-          <div class="inset-group">
-            <div class="group-row">
-              <span class="row-title" data-i18n="versionLabel">Version</span>
-              <span class="row-trailing-value mono" id="aboutVersionValue">1.1.0</span>
-            </div>
-            <div class="group-row">
-              <span class="row-title" data-i18n="licenseStatusLabel">Edition</span>
-              <div class="row-trailing-group">
-                <span class="row-trailing-value" id="aboutLicenseValue">Lifetime Pro</span>
-                <button class="row-action-link hidden" id="openBuyoutBtn" data-i18n="unlockProLink">Unlock…</button>
-              </div>
-            </div>
-            <div class="group-row hidden" id="reopenOnboardingRow">
-              <span class="row-title" data-i18n="reopenOnboarding">Permissions Setup Guide</span>
-              <button class="row-action-link" id="reopenOnboardingBtn" data-i18n="reopenAction">Open Guide</button>
-            </div>
-            <div class="group-row">
-              <span class="row-title" data-i18n="rateApp">Rate OneGlass</span>
-              <button class="row-action-link" data-open-link="appStoreReview" data-i18n="rateAction">Rate</button>
-            </div>
-            <div class="group-row">
-              <span class="row-title" data-i18n="feedbackTitle">Support &amp; Feedback</span>
-              <button class="row-action-link" data-open-link="support" data-i18n="feedbackAction">Open Support</button>
-            </div>
-            <div class="group-row">
-              <span class="row-title" data-i18n="privacyTitle">Privacy Policy</span>
-              <button class="row-action-link" data-open-link="privacy" data-i18n="privacyAction">View</button>
+        <!-- SUB-TAB 4: About & Support -->
+        <div class="settings-tab-pane hidden" data-settings-pane="about">
+          <div class="about-brand-head">
+            <img src="/assets/icon.png" alt="OneGlass" class="about-brand-icon" />
+            <div class="about-brand-meta">
+              <div class="about-brand-name">OneGlass</div>
+              <div class="about-brand-ver mono"><span data-i18n="versionLabel">Version</span> <span id="aboutVersionValue">2.0.0</span></div>
             </div>
           </div>
-        </section>
 
-        <!-- DEBUG-ONLY License State Switcher (Automatically hidden in packaged Release builds) -->
-        <section class="group-section hidden" id="debugLicenseSection">
-          <div class="group-caption" data-i18n="debugSectionTitle">DEBUG License State</div>
-          <div class="inset-group">
-            <div class="group-row">
-              <span class="row-title">DEBUG</span>
-              <div class="debug-seg-bar" id="debugLicenseSeg">
-                <button class="debug-seg-btn" data-debug-tier="pro" data-i18n="debugStatePro">Lifetime Pro</button>
-                <button class="debug-seg-btn" data-debug-tier="trial" data-i18n="debugStateTrial">In Trial</button>
-                <button class="debug-seg-btn" data-debug-tier="expired" data-i18n="debugStateExpired">Expired</button>
+          <section class="group-section">
+            <div class="group-caption" data-i18n="secAbout">About &amp; Support</div>
+            <div class="inset-group">
+              <div class="group-row">
+                <span class="row-title" data-i18n="licenseStatusLabel">Edition</span>
+                <div class="row-trailing-group">
+                  <span class="row-trailing-value" id="aboutLicenseValue">Lifetime Pro</span>
+                  <button class="row-action-link hidden" id="openBuyoutBtn" data-i18n="unlockProLink">Unlock…</button>
+                </div>
+              </div>
+              <div class="group-row hidden" id="reopenOnboardingRow">
+                <span class="row-title" data-i18n="reopenOnboarding">Permissions Setup Guide</span>
+                <button class="row-action-link" id="reopenOnboardingBtn" data-i18n="reopenAction">Open Guide</button>
+              </div>
+              <div class="group-row">
+                <span class="row-title" data-i18n="rateApp">Rate OneGlass</span>
+                <button class="row-action-link" data-open-link="appStoreReview" data-i18n="rateAction">Rate</button>
+              </div>
+              <div class="group-row">
+                <span class="row-title" data-i18n="feedbackTitle">Support &amp; Feedback</span>
+                <button class="row-action-link" data-open-link="support" data-i18n="feedbackAction">Open Support</button>
+              </div>
+              <div class="group-row">
+                <span class="row-title" data-i18n="privacyTitle">Privacy Policy</span>
+                <button class="row-action-link" data-open-link="privacy" data-i18n="privacyAction">View</button>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+
+          <!-- DEBUG-ONLY License State Switcher (Automatically hidden in packaged Release builds) -->
+          <section class="group-section hidden" id="debugLicenseSection">
+            <div class="group-caption" data-i18n="debugSectionTitle">DEBUG License State</div>
+            <div class="inset-group">
+              <div class="group-row">
+                <span class="row-title">DEBUG</span>
+                <div class="debug-seg-bar" id="debugLicenseSeg">
+                  <button class="debug-seg-btn" data-debug-tier="pro" data-i18n="debugStatePro">Lifetime Pro</button>
+                  <button class="debug-seg-btn" data-debug-tier="trial" data-i18n="debugStateTrial">In Trial</button>
+                  <button class="debug-seg-btn" data-debug-tier="expired" data-i18n="debugStateExpired">Expired</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
   </div>

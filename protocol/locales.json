@@ -267,7 +267,11 @@
       "fillModeOnTip": "当前：铺满全屏（点击切换原始比例）",
       "fillModeOffTip": "当前：原始比例（点击切换铺满全屏）",
       "fillModeOnToast": "已开启屏幕比例自适应铺满",
-      "fillModeOffToast": "已切换为原始比例显示"
+      "fillModeOffToast": "已切换为原始比例显示",
+      "settingsTabGeneral": "通用",
+      "settingsTabDisplay": "画面与声音",
+      "settingsTabSecurity": "连接与权限",
+      "wifiInlineFootnote": "提示：将路由器 5GHz 频宽调至 80MHz 可稳跑百兆原画"
     },
     "zh-Hant": {
       "appName": "OneGlass",
@@ -529,7 +533,11 @@
       "fillModeOnTip": "目前：鋪滿全螢幕（點擊切換原始比例）",
       "fillModeOffTip": "目前：原始比例（點擊切換鋪滿全螢幕）",
       "fillModeOnToast": "已開啟螢幕比例自適應鋪滿",
-      "fillModeOffToast": "已切換為原始比例顯示"
+      "fillModeOffToast": "已切換為原始比例顯示",
+      "settingsTabGeneral": "一般",
+      "settingsTabDisplay": "畫面與聲音",
+      "settingsTabSecurity": "連線與權限",
+      "wifiInlineFootnote": "提示：將路由器 5GHz 頻寬調至 80MHz 可穩跑百兆原畫"
     },
     "en": {
       "appName": "OneGlass",
@@ -791,7 +799,11 @@
       "fillModeOnTip": "Fill Screen: On (Click for Original Aspect)",
       "fillModeOffTip": "Original Aspect (Click to Fill Screen)",
       "fillModeOnToast": "Adaptive Full-Screen Fill Enabled",
-      "fillModeOffToast": "Switched to Original Aspect Ratio"
+      "fillModeOffToast": "Switched to Original Aspect Ratio",
+      "settingsTabGeneral": "General",
+      "settingsTabDisplay": "Display & Audio",
+      "settingsTabSecurity": "Connection",
+      "wifiInlineFootnote": "Tip: Set router 5GHz width to 80MHz for smooth 100Mbps streaming"
     },
     "ja": {
       "appName": "OneGlass",
@@ -1053,7 +1065,11 @@
       "fillModeOnTip": "現在：全画面フィット（クリックで元の比率）",
       "fillModeOffTip": "現在：元の比率（クリックで全画面フィット）",
       "fillModeOnToast": "全画面フィットを有効にしました",
-      "fillModeOffToast": "元の画面比率に切り替えました"
+      "fillModeOffToast": "元の画面比率に切り替えました",
+      "settingsTabGeneral": "一般",
+      "settingsTabDisplay": "画面と音声",
+      "settingsTabSecurity": "接続と権限",
+      "wifiInlineFootnote": "ヒント：ルーターの 5GHz 帯域幅を 80MHz に設定すると 100Mbps が安定します"
     }
   }
 }
