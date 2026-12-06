@@ -15,7 +15,8 @@
     activePage: 'stage',
     selectedHostId: null,
     selectedMonitorByHost: {},
-    remoteFitActual: false,
+    remoteFitActual: true,
+    autoEnteredFullscreen: false,
     remoteHideLocalCursor: false,
     remoteFileRoot: 'downloads',
     remoteFileSubPath: '',
@@ -401,15 +402,18 @@
     }
   }
 
-  function computeCanvasNormalizedCoords(ev, canvas, fitActual) {
+  function computeCanvasNormalizedCoords(ev, canvas, fillScreen) {
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 1 || rect.height <= 1) return { nx: 0.5, ny: 0.5 };
+    if (fillScreen) {
+      return {
+        nx: Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)),
+        ny: Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height))
+      };
+    }
     const vw = canvas.width || 1920;
     const vh = canvas.height || 1080;
-    let scale = Math.min(rect.width / vw, rect.height / vh);
-    if (fitActual) {
-      scale = Math.min(1, scale);
-    }
+    const scale = Math.min(rect.width / vw, rect.height / vh);
     const drawW = Math.max(1, vw * scale);
     const drawH = Math.max(1, vh * scale);
     const offX = rect.left + (rect.width - drawW) * 0.5;
@@ -747,6 +751,7 @@
     document.getElementById('localIpSummary').textContent =
       s.lanIps && s.lanIps.length > 0 ? s.lanIps.join(', ') : t('noLan');
 
+    document.getElementById('adaptiveFillToggle').checked = Boolean(s.config.adaptiveAspectFill !== false);
     document.getElementById('swapCtrlCmdToggle').checked = Boolean(s.config.swapCmdCtrl);
     document.getElementById('streamTargetAudioToggle').checked = Boolean(s.config.streamTargetAudio);
     document.getElementById('muteTargetSpeakersToggle').checked = Boolean(s.config.muteTargetSpeakers);
@@ -783,11 +788,14 @@
     const rem = s && s.remoteTarget;
 
     if (!rem) {
+      document.body.classList.remove('in-remote');
       if (!overlay.classList.contains('hidden')) {
         overlay.classList.add('hidden');
+        document.getElementById('remoteTitlebar').classList.remove('fs-visible');
         stopRemoteVideoStream();
         closeAllRemoteMenus();
-        if (s && s.isFullscreen) {
+        if (ui.autoEnteredFullscreen && s && s.isFullscreen) {
+          ui.autoEnteredFullscreen = false;
           rpc('win_fullscreen');
         }
       }
@@ -795,8 +803,17 @@
     }
 
     const wasHidden = overlay.classList.contains('hidden');
+    document.body.classList.add('in-remote');
     overlay.classList.remove('hidden');
+    ui.remoteFitActual = Boolean(s.config.adaptiveAspectFill !== false);
     if (wasHidden) {
+      document.getElementById('remoteTitlebar').classList.remove('fs-visible');
+      if (!s.isFullscreen) {
+        ui.autoEnteredFullscreen = true;
+        rpc('win_fullscreen');
+      } else {
+        ui.autoEnteredFullscreen = false;
+      }
       startRemoteVideoStream();
       setTimeout(() => canvas.focus(), 40);
     }
@@ -845,6 +862,7 @@
 
     const fitBtn = document.getElementById('remoteFitToggleBtn');
     fitBtn.classList.toggle('is-active', ui.remoteFitActual);
+    fitBtn.setAttribute('title', ui.remoteFitActual ? t('fillModeOnTip') : t('fillModeOffTip'));
     canvas.classList.toggle('fit-actual', ui.remoteFitActual);
     canvas.classList.toggle('cursor-hidden', ui.remoteHideLocalCursor);
     if (!ui.remoteHideLocalCursor) {
@@ -1253,6 +1271,10 @@
       }
       rpc('update_config', { bitrateMbps: val }).then(pollState);
     });
+    document.getElementById('adaptiveFillToggle').addEventListener('change', (e) => {
+      ui.remoteFitActual = e.target.checked;
+      rpc('update_config', { adaptiveAspectFill: e.target.checked }).then(pollState);
+    });
     document.getElementById('swapCtrlCmdToggle').addEventListener('change', (e) => {
       rpc('update_config', { swapCmdCtrl: e.target.checked }).then(pollState);
     });
@@ -1375,10 +1397,13 @@
       rpc('toggle_remote_audio').then(pollState);
     });
     document.getElementById('remoteFitToggleBtn').addEventListener('click', () => {
-      ui.remoteFitActual = !ui.remoteFitActual;
+      const next = !ui.remoteFitActual;
+      ui.remoteFitActual = next;
+      rpc('update_config', { adaptiveAspectFill: next }).then(pollState);
       renderRemoteOverlay();
     });
     document.getElementById('remoteFullscreenBtn').addEventListener('click', () => {
+      ui.autoEnteredFullscreen = false;
       rpc('win_fullscreen').then(() => setTimeout(pollState, 60));
     });
     document.getElementById('closeRemoteBtn').addEventListener('click', () => {
@@ -1486,14 +1511,20 @@
     const dropOverlay = document.getElementById('remoteDropOverlay');
 
     remoteOverlay.addEventListener('mousemove', (e) => {
-      if (document.body.classList.contains('is-fullscreen')) {
-        if (e.clientY <= 18) {
-          titlebar.classList.add('fs-visible');
-          clearTimeout(fsHoverTimer);
-        } else if (e.clientY > 68 && document.getElementById('remoteMenuBackdrop').classList.contains('hidden')) {
-          clearTimeout(fsHoverTimer);
-          fsHoverTimer = setTimeout(() => titlebar.classList.remove('fs-visible'), 420);
-        }
+      if (e.clientY <= 18) {
+        titlebar.classList.add('fs-visible');
+        clearTimeout(fsHoverTimer);
+      } else if (
+        e.clientY > 68 &&
+        !titlebar.matches(':hover') &&
+        document.getElementById('remoteMenuBackdrop').classList.contains('hidden')
+      ) {
+        clearTimeout(fsHoverTimer);
+        fsHoverTimer = setTimeout(() => {
+          if (!titlebar.matches(':hover') && document.getElementById('remoteMenuBackdrop').classList.contains('hidden')) {
+            titlebar.classList.remove('fs-visible');
+          }
+        }, 420);
       }
     });
 

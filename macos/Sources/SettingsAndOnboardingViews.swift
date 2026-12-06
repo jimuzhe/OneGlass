@@ -270,6 +270,18 @@ struct SettingsAndAboutView: View {
                     }
                 }
 
+                Toggle(isOn: Binding(
+                    get: { app.configStore.data.extendOptions.adaptiveAspectFill },
+                    set: { v in
+                        app.setAdaptiveAspectFill(v, showFeedback: true)
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.t("adaptiveFillTitle"))
+                        Text(app.t("adaptiveFillSub")).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
                 if app.configStore.data.extendOptions.displayMode != "mirror" {
                     LabeledContent(app.t("displayResolution")) {
                         Picker("", selection: Binding(

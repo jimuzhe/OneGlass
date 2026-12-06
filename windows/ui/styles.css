@@ -1147,62 +1147,106 @@ body.platform-win32 .topbar {
   flex-direction: column;
 }
 
+body.in-remote #winCaptionControls {
+  display: none !important;
+}
+
 .remote-titlebar {
-  position: relative;
-  z-index: 100;
-  height: 44px;
-  background: var(--remote-titlebar-bg);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border-bottom: 1px solid var(--border-hairline);
-  padding: 0 14px 0 82px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-}
-
-.remote-titlebar-drag {
-  flex: 1;
-  height: 100%;
-  min-width: 24px;
-  -webkit-app-region: drag;
-}
-
-body.platform-win32 .remote-titlebar {
-  padding: 0 146px 0 16px;
-}
-
-body.is-fullscreen .remote-titlebar,
-body.platform-win32.is-fullscreen .remote-titlebar {
   position: fixed;
-  top: 14px;
+  top: 12px;
   left: 50%;
   width: auto;
   min-width: 440px;
-  max-width: calc(100vw - 40px);
+  max-width: calc(100vw - 36px);
   height: 42px;
   padding: 0 10px 0 14px;
-  gap: 18px;
+  gap: 16px;
   border-radius: 12px;
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-sheet);
+  background: rgba(20, 20, 24, 0.88);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.52);
+  color: #f5f5f7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   z-index: 105;
   -webkit-app-region: no-drag;
-  transform: translate(-50%, -155%);
+  transform: translate(-50%, -160%);
   opacity: 0;
   pointer-events: none;
-  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.18s ease;
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.16s ease;
 }
 
-body.is-fullscreen .remote-titlebar-drag {
+.remote-titlebar-drag {
   display: none;
 }
 
+.remote-titlebar.fs-visible,
 body.is-fullscreen .remote-titlebar.fs-visible {
   transform: translate(-50%, 0);
   opacity: 1;
   pointer-events: auto;
+}
+
+.remote-titlebar .remote-window-title {
+  color: #f5f5f7;
+}
+
+.remote-titlebar .toolbar-icon-btn {
+  color: rgba(245, 245, 247, 0.86);
+}
+
+.remote-titlebar .toolbar-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.remote-titlebar .toolbar-icon-btn.is-active {
+  background: rgba(56, 152, 255, 0.24);
+  color: #64b5ff;
+}
+
+.remote-titlebar .toolbar-icon-btn.is-muted {
+  color: rgba(245, 245, 247, 0.45);
+}
+
+.remote-titlebar .remote-net-pill {
+  background: rgba(255, 255, 255, 0.10);
+  color: rgba(245, 245, 247, 0.92);
+}
+
+.remote-titlebar .remote-net-pill:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.remote-titlebar .toolbar-end-btn {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.remote-titlebar .toolbar-end-btn:hover {
+  background: var(--accent-red);
+  color: #ffffff;
+}
+
+.remote-titlebar .toolbar-v-sep {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.remote-titlebar .remote-screen-seg {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+.remote-titlebar .remote-seg-item {
+  color: rgba(245, 245, 247, 0.72);
+}
+
+.remote-titlebar .remote-seg-item.active {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
 }
 
 .remote-titlebar-left {
@@ -1363,7 +1407,8 @@ body.is-fullscreen .remote-titlebar.fs-visible {
   flex: 1;
   min-height: 0;
   width: 100%;
-  background: var(--remote-mat-bg);
+  height: 100%;
+  background: #000000;
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -1386,7 +1431,7 @@ body.is-fullscreen .remote-viewport-area {
 }
 
 .remote-video-stage.fit-actual {
-  object-fit: scale-down;
+  object-fit: fill !important;
 }
 
 /* Network Pill & Flat Single-Surface Popovers */

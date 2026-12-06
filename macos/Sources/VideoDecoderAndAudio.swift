@@ -10,17 +10,19 @@ final class AnnexBSampleLayerRenderer {
     private var lastPPS: Data?
     private(set) var decodedWidth: Int = 0
     private(set) var decodedHeight: Int = 0
+    private(set) var fillScreen: Bool = true
 
     init() {
         let layer = AVSampleBufferDisplayLayer()
-        layer.videoGravity = .resizeAspect
+        layer.videoGravity = .resize
         layer.backgroundColor = CGColor(gray: 0, alpha: 1)
         self.displayLayer = layer
     }
 
-    func setScaleFitActual(_ actual: Bool) {
+    func setScaleFitActual(_ fill: Bool) {
+        fillScreen = fill
         DispatchQueue.main.async { [weak self] in
-            self?.displayLayer.videoGravity = actual ? .resize : .resizeAspect
+            self?.displayLayer.videoGravity = fill ? .resize : .resizeAspect
         }
     }
 

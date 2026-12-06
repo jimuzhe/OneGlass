@@ -261,7 +261,13 @@
       "permPrimaryContinue": "已开启，立即连接",
       "permRecheckBtn": "我已开启，刷新状态",
       "permOptionalTag": "按需可选",
-      "permRequiredTag": "投屏必需"
+      "permRequiredTag": "投屏必需",
+      "adaptiveFillTitle": "自适应屏幕比例铺满",
+      "adaptiveFillSub": "自动匹配目标屏幕比例并铺满全屏，消除上下或左右黑边",
+      "fillModeOnTip": "当前：铺满全屏（点击切换原始比例）",
+      "fillModeOffTip": "当前：原始比例（点击切换铺满全屏）",
+      "fillModeOnToast": "已开启屏幕比例自适应铺满",
+      "fillModeOffToast": "已切换为原始比例显示"
     },
     "zh-Hant": {
       "appName": "OneGlass",
@@ -517,7 +523,13 @@
       "permPrimaryContinue": "已開啟，立即連線",
       "permRecheckBtn": "我已開啟，重新檢測",
       "permOptionalTag": "按需可選",
-      "permRequiredTag": "投影必需"
+      "permRequiredTag": "投影必需",
+      "adaptiveFillTitle": "自適應螢幕比例鋪滿",
+      "adaptiveFillSub": "自動匹配目標螢幕比例並鋪滿全螢幕，消除上下或左右黑邊",
+      "fillModeOnTip": "目前：鋪滿全螢幕（點擊切換原始比例）",
+      "fillModeOffTip": "目前：原始比例（點擊切換鋪滿全螢幕）",
+      "fillModeOnToast": "已開啟螢幕比例自適應鋪滿",
+      "fillModeOffToast": "已切換為原始比例顯示"
     },
     "en": {
       "appName": "OneGlass",
@@ -773,7 +785,13 @@
       "permPrimaryContinue": "Enabled, Connect Now",
       "permRecheckBtn": "I Enabled It — Check Again",
       "permOptionalTag": "Optional",
-      "permRequiredTag": "Required"
+      "permRequiredTag": "Required",
+      "adaptiveFillTitle": "Adaptive Aspect-Ratio Fill",
+      "adaptiveFillSub": "Match target display aspect ratio and fill the screen without black bars",
+      "fillModeOnTip": "Fill Screen: On (Click for Original Aspect)",
+      "fillModeOffTip": "Original Aspect (Click to Fill Screen)",
+      "fillModeOnToast": "Adaptive Full-Screen Fill Enabled",
+      "fillModeOffToast": "Switched to Original Aspect Ratio"
     },
     "ja": {
       "appName": "OneGlass",
@@ -1029,7 +1047,13 @@
       "permPrimaryContinue": "許可済み・今すぐ接続",
       "permRecheckBtn": "オンにしました（再確認）",
       "permOptionalTag": "任意",
-      "permRequiredTag": "必須"
+      "permRequiredTag": "必須",
+      "adaptiveFillTitle": "画面比率に合わせて全画面表示",
+      "adaptiveFillSub": "接続先ディスプレイの比率に合わせて黒帯なしで全画面表示します",
+      "fillModeOnTip": "現在：全画面フィット（クリックで元の比率）",
+      "fillModeOffTip": "現在：元の比率（クリックで全画面フィット）",
+      "fillModeOnToast": "全画面フィットを有効にしました",
+      "fillModeOffToast": "元の画面比率に切り替えました"
     }
   }
 }

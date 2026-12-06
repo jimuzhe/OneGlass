@@ -78,12 +78,13 @@ final class AppController: ObservableObject {
     @Published var remoteSessionId: String? = nil
     @Published var remoteMonitorId: String? = nil
     @Published var remoteCursorShape: String = "default"
-    @Published var remoteFitActual: Bool = false
+    @Published var remoteFitActual: Bool = true
     @Published var remoteAudioMuted: Bool = false
     @Published var remoteSwapCmdCtrl: Bool = true
     @Published var remoteLiveFps: Int = 0
     @Published var remoteLiveMbps: Double = 0.0
     @Published var remoteIsFullscreen: Bool = false
+    var remoteAutoEnteredFullscreen: Bool = false
 
     @Published var remoteFileRoot: String = "downloads"
     @Published var remoteFileSubPath: String = ""
@@ -148,6 +149,30 @@ final class AppController: ObservableObject {
         self.controlServer = ControlServer(configStore: store, fileManager: ft)
         self.locale = I18nCatalog.resolveLocale(store.data.language)
         self.remoteSwapCmdCtrl = store.data.remoteOptions.swapCmdCtrl
+        let fill = store.data.remoteOptions.adaptiveAspectFill
+        self.remoteFitActual = fill
+        self.remoteRenderer.setScaleFitActual(fill)
+        self.stageRenderer.setScaleFitActual(store.data.extendOptions.adaptiveAspectFill)
+    }
+
+    func setAdaptiveAspectFill(_ enabled: Bool, showFeedback: Bool = false) {
+        configStore.data.extendOptions.adaptiveAspectFill = enabled
+        configStore.data.remoteOptions.adaptiveAspectFill = enabled
+        configStore.save()
+        remoteFitActual = enabled
+        remoteRenderer.setScaleFitActual(enabled)
+        stageRenderer.setScaleFitActual(enabled)
+        if let hid = extendHostId, extendStatus == "active" {
+            controlServer.sendToPeer(hid, message: [
+                "type": "extend_fill",
+                "fillScreen": enabled
+            ])
+            Task { await launchOutboundExtendCapture() }
+        }
+        if showFeedback {
+            showToast(t(enabled ? "fillModeOnToast" : "fillModeOffToast"))
+        }
+        objectWillChange.send()
     }
 
     func t(_ key: String, _ vars: [String: String] = [:]) -> String {

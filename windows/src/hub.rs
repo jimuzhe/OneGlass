@@ -158,6 +158,7 @@ pub struct HubEngine {
     pub local_stacks: RwLock<HashMap<String, Vec<StackMember>>>,
     pub stack_session_hashes: RwLock<HashMap<String, u32>>,
     pub stage_session_hash: AtomicU32,
+    pub stage_fill_screen: AtomicBool,
     pub stage_owner_peer: RwLock<Option<String>>,
     pub stage_monitor_id: RwLock<Option<String>>,
     pub stage_latest_frame: Mutex<Option<DecodedRgbaFrame>>,
@@ -226,6 +227,7 @@ impl HubEngine {
             local_stacks: RwLock::new(HashMap::new()),
             stack_session_hashes: RwLock::new(HashMap::new()),
             stage_session_hash: AtomicU32::new(0),
+            stage_fill_screen: AtomicBool::new(true),
             stage_owner_peer: RwLock::new(None),
             stage_monitor_id: RwLock::new(None),
             stage_latest_frame: Mutex::new(None),
@@ -1248,12 +1250,22 @@ impl HubEngine {
                     .to_string();
                 let sid = msg.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
                 let m_port = msg.get("mediaPort").and_then(|v| v.as_u64()).unwrap_or(42891) as u16;
+                let fill_scr = msg
+                    .get("fillScreen")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(cfg.display.adaptive_aspect_fill);
+                self.stage_fill_screen.store(fill_scr, Ordering::Relaxed);
                 if let Ok(dest) = format!("{}:{}", conn.remote_ip, m_port).parse::<SocketAddr>() {
                     if let Some(ref udp) = *self.media_udp.read().unwrap() {
                         udp.send_punch(dest);
                     }
                 }
                 self.push_host_stack(pid, pname, pplat, mon_id, sid);
+            }
+            "extend_fill" => {
+                if let Some(fs) = msg.get("fillScreen").and_then(|v| v.as_bool()) {
+                    self.stage_fill_screen.store(fs, Ordering::Relaxed);
+                }
             }
             "extend_leave" => {
                 let pid = conn.peer_id.lock().unwrap().clone();
@@ -1775,6 +1787,7 @@ impl HubEngine {
             "deviceName": cfg.device_name,
             "platform": "win32",
             "monitorId": monitor_id,
+            "fillScreen": cfg.display.adaptive_aspect_fill,
             "sessionId": sid,
             "ts": ts,
             "sig": sig,

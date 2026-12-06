@@ -533,14 +533,103 @@ struct RemoteWorkspaceView: View {
     @State private var showFilePopover = false
     @State private var showTuningPopover = false
     @State private var isDropTargeted = false
+    @State private var nearTopEdge = false
+    @State private var hoveringBar = false
 
     private var peer: PeerSnapshot? { app.remoteTarget }
 
+    private var isBarShown: Bool {
+        nearTopEdge || hoveringBar || showFilePopover || showTuningPopover
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+
+            InteractiveVideoSurface(
+                renderer: app.remoteRenderer,
+                isActiveInput: !showFilePopover && !showTuningPopover,
+                onPointerMove: { nx, ny in
+                    app.sendRemotePointerMove(nx: nx, ny: ny)
+                },
+                onPointerButton: { nx, ny, btn, isDown, clicks in
+                    app.sendRemoteInputEvent([
+                        "kind": isDown ? "mousedown" : "mouseup",
+                        "nx": nx,
+                        "ny": ny,
+                        "button": btn,
+                        "clickCount": clicks
+                    ])
+                },
+                onScroll: { dx, dy in
+                    app.sendRemoteInputEvent([
+                        "kind": "wheel",
+                        "dx": dx,
+                        "dy": dy
+                    ])
+                },
+                onKeyEvent: { code, isDown in
+                    app.sendRemoteInputEvent([
+                        "kind": isDown ? "keydown" : "keyup",
+                        "code": code,
+                        "swapCmdCtrl": app.remoteSwapCmdCtrl,
+                        "swapCtrlCmd": app.remoteSwapCmdCtrl
+                    ])
+                },
+                onTopEdgeHover: { isTop in
+                    if isTop != nearTopEdge {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            nearTopEdge = isTop
+                        }
+                    }
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea()
+
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
+                    .foregroundStyle(Color.accentColor)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                    .overlay {
+                        VStack(spacing: 6) {
+                            Image(systemName: "arrow.up.doc")
+                                .font(.system(size: 26))
+                                .foregroundStyle(Color.accentColor)
+                            Text(app.t("dropOverlayTitle", ["name": peer?.deviceName ?? ""]))
+                                .font(.system(size: 14, weight: .semibold))
+                            Text(app.t("dropOverlaySub"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(22)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .padding(10)
+            }
+
+            // Invisible top-edge dwell sensor so hovering top edge always reveals the floating bar
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 8)
+                .contentShape(Rectangle())
+                .allowsHitTesting(!isBarShown)
+                .onHover { inside in
+                    if inside {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            nearTopEdge = true
+                        }
+                    }
+                }
+                .ignoresSafeArea(edges: .top)
+
+            // Floating Auto-Hiding Dark Frosted Glass Top Bar (Zero permanent white strip)
             HStack(spacing: 8) {
                 Text(peer?.deviceName ?? "")
                     .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
 
                 if let mons = peer?.monitors, mons.count > 1 {
                     let ordered = mons.sorted { ($0.internalScreen ? 1 : 0) < ($1.internalScreen ? 1 : 0) }
@@ -563,7 +652,9 @@ struct RemoteWorkspaceView: View {
                     .controlSize(.small)
                 }
 
-                Spacer()
+                Divider()
+                    .frame(height: 14)
+                    .overlay(Color.white.opacity(0.18))
 
                 Button(action: { showTuningPopover.toggle() }) {
                     HStack(spacing: 6) {
@@ -575,10 +666,11 @@ struct RemoteWorkspaceView: View {
                             "mbps": String(app.remoteLiveMbps)
                         ]))
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.92))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
+                    .background(Color.white.opacity(0.10), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showTuningPopover, arrowEdge: .bottom) {
@@ -596,20 +688,21 @@ struct RemoteWorkspaceView: View {
                     }
                 }) {
                     Image(systemName: app.remoteAudioMuted ? "speaker.slash" : "speaker.wave.2")
+                        .foregroundStyle(app.remoteAudioMuted ? Color.white.opacity(0.55) : Color.white)
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
                 .help(app.remoteAudioMuted ? app.t("audioOffTip") : app.t("audioOnTip"))
 
                 Button(action: {
-                    app.remoteFitActual.toggle()
-                    app.remoteRenderer.setScaleFitActual(app.remoteFitActual)
+                    app.setAdaptiveAspectFill(!app.remoteFitActual, showFeedback: true)
                 }) {
-                    Image(systemName: "aspectratio")
+                    Image(systemName: app.remoteFitActual ? "arrow.up.left.and.arrow.down.right.rectangle.fill" : "aspectratio")
+                        .foregroundStyle(app.remoteFitActual ? Color(red: 0.35, green: 0.68, blue: 1.0) : Color.white.opacity(0.85))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
-                .help(app.remoteFitActual ? app.t("fitActualTip") : app.t("fitWindowTip"))
+                .help(app.remoteFitActual ? app.t("fillModeOnTip") : app.t("fillModeOffTip"))
 
                 Button(action: {
                     if !app.licenseState.isProActive {
@@ -620,6 +713,7 @@ struct RemoteWorkspaceView: View {
                     if showFilePopover { reloadRemoteFiles() }
                 }) {
                     Image(systemName: "folder.badge.plus")
+                        .foregroundStyle(.white.opacity(0.9))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
@@ -639,91 +733,60 @@ struct RemoteWorkspaceView: View {
                     Button(app.t("sendTaskMgr")) { app.sendRemoteInputEvent(["kind": "combo", "combo": "task_mgr"]) }
                 } label: {
                     Image(systemName: "keyboard")
+                        .foregroundStyle(.white.opacity(0.9))
                         .frame(width: 28, height: 28)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
 
                 Button(action: {
+                    app.remoteAutoEnteredFullscreen = false
                     NSApp.keyWindow?.toggleFullScreen(nil)
                 }) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .foregroundStyle(.white.opacity(0.9))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
 
-                Divider().frame(height: 14)
+                Divider()
+                    .frame(height: 14)
+                    .overlay(Color.white.opacity(0.18))
 
-                Button(app.t("endSession")) {
+                Button(action: {
                     app.stopRemoteControlSession()
+                }) {
+                    Text(app.t("endSession"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.14), in: Capsule())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
             }
-            .padding(.leading, 82)
-            .padding(.trailing, 14)
-            .frame(height: 44)
-            .background(.bar)
-            .overlay(Divider(), alignment: .bottom)
-
-            ZStack {
-                InteractiveVideoSurface(
-                    renderer: app.remoteRenderer,
-                    isActiveInput: !showFilePopover && !showTuningPopover,
-                    onPointerMove: { nx, ny in
-                        app.sendRemotePointerMove(nx: nx, ny: ny)
-                    },
-                    onPointerButton: { nx, ny, btn, isDown, clicks in
-                        app.sendRemoteInputEvent([
-                            "kind": isDown ? "mousedown" : "mouseup",
-                            "nx": nx,
-                            "ny": ny,
-                            "button": btn,
-                            "clickCount": clicks
-                        ])
-                    },
-                    onScroll: { dx, dy in
-                        app.sendRemoteInputEvent([
-                            "kind": "wheel",
-                            "dx": dx,
-                            "dy": dy
-                        ])
-                    },
-                    onKeyEvent: { code, isDown in
-                        app.sendRemoteInputEvent([
-                            "kind": isDown ? "keydown" : "keyup",
-                            "code": code,
-                            "swapCmdCtrl": app.remoteSwapCmdCtrl,
-                            "swapCtrlCmd": app.remoteSwapCmdCtrl
-                        ])
+            .environment(\.colorScheme, .dark)
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .background(Color(red: 0.10, green: 0.10, blue: 0.12).opacity(0.88), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
+            .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+            .padding(.top, 30)
+            .offset(y: isBarShown ? 0 : -86)
+            .opacity(isBarShown ? 1.0 : 0.0)
+            .allowsHitTesting(isBarShown)
+            .onHover { inside in
+                withAnimation(.easeOut(duration: 0.18)) {
+                    hoveringBar = inside
+                    if !inside {
+                        nearTopEdge = false
                     }
-                )
-
-                if isDropTargeted {
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
-                        .foregroundStyle(Color.accentColor)
-                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-                        .overlay {
-                            VStack(spacing: 6) {
-                                Image(systemName: "arrow.up.doc")
-                                    .font(.system(size: 26))
-                                    .foregroundStyle(Color.accentColor)
-                                Text(app.t("dropOverlayTitle", ["name": peer?.deviceName ?? ""]))
-                                    .font(.system(size: 14, weight: .semibold))
-                                Text(app.t("dropOverlaySub"))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(22)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                        }
-                        .padding(10)
                 }
             }
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                handleDroppedProviders(providers)
-            }
+        }
+        .ignoresSafeArea()
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleDroppedProviders(providers)
         }
     }
 

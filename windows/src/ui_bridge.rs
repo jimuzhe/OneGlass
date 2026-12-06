@@ -424,10 +424,12 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
             "onboardingCompleted": cfg.onboarding_completed,
             "fps": cfg.display.fps,
             "bitrateMbps": cfg.display.bitrate_mbps,
+            "adaptiveAspectFill": cfg.display.adaptive_aspect_fill,
             "swapCmdCtrl": cfg.remote_options.swap_cmd_ctrl,
             "streamTargetAudio": cfg.remote_options.stream_target_audio,
             "muteTargetSpeakers": cfg.remote_options.mute_target_speakers,
         },
+        "stageFillScreen": hub.stage_fill_screen.load(Ordering::Relaxed),
         "license": {
             "status": lic.status,
             "daysLeft": lic.days_left,
@@ -560,6 +562,10 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                 if let Some(br) = req.get("bitrateMbps").and_then(|v| v.as_u64()) {
                     c.display.bitrate_mbps = br as u32;
                 }
+                if let Some(af) = req.get("adaptiveAspectFill").and_then(|v| v.as_bool()) {
+                    c.display.adaptive_aspect_fill = af;
+                    c.remote_options.adaptive_aspect_fill = af;
+                }
                 if let Some(swap) = req.get("swapCmdCtrl").and_then(|v| v.as_bool()) {
                     c.remote_options.swap_cmd_ctrl = swap;
                 }
@@ -594,6 +600,15 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             }
             if let Some(ms) = mute_spk_change {
                 hub.set_inbound_speaker_mute(ms);
+            }
+            if let Some(af) = req.get("adaptiveAspectFill").and_then(|v| v.as_bool()) {
+                hub.stage_fill_screen.store(af, Ordering::Relaxed);
+                if let Some(ref hid) = *hub.extend_host_id.read().unwrap() {
+                    hub.send_to_peer(hid, &json!({"type": "extend_fill", "fillScreen": af}));
+                }
+                hub.show_toast(
+                    tr(locale, if af { "fillModeOnToast" } else { "fillModeOffToast" }).to_string(),
+                );
             }
             if req.get("buyoutPro").and_then(|v| v.as_bool()) == Some(true) {
                 hub.show_toast(tr(locale, "proUnlockedToast").to_string());

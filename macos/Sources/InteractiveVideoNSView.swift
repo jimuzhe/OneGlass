@@ -10,6 +10,7 @@ final class InteractiveVideoHostView: NSView {
     var onPointerButton: ((Double, Double, Int, Bool, Int) -> Void)?
     var onScroll: ((Int, Int) -> Void)?
     var onKeyEvent: ((String, Bool) -> Void)?
+    var onTopEdgeHover: ((Bool) -> Void)?
     var cursorShape: String = "default"
 
     private var trackingAreaRef: NSTrackingArea?
@@ -54,6 +55,16 @@ final class InteractiveVideoHostView: NSView {
         let bh = bounds.height
         guard bw > 1, bh > 1 else { return (false, 0.5, 0.5) }
 
+        // NSView default Y origin is bottom-left; flip Y to top-down [0..1]
+        let topDownY = Double(bh - loc.y)
+
+        if renderer.fillScreen {
+            let rx = Double(loc.x) / Double(bw)
+            let ry = topDownY / Double(bh)
+            let inside = rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0
+            return (inside, min(1.0, max(0.0, rx)), min(1.0, max(0.0, ry)))
+        }
+
         let vw = Double(max(1, renderer.decodedWidth > 0 ? renderer.decodedWidth : 2560))
         let vh = Double(max(1, renderer.decodedHeight > 0 ? renderer.decodedHeight : 1440))
 
@@ -72,8 +83,6 @@ final class InteractiveVideoHostView: NSView {
             offX = (Double(bw) - drawW) * 0.5
         }
 
-        // NSView default Y origin is bottom-left; flip Y to top-down [0..1]
-        let topDownY = Double(bh - loc.y)
         let rx = (Double(loc.x) - offX) / max(1.0, drawW)
         let ry = (topDownY - offY) / max(1.0, drawH)
         let inside = rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0
@@ -81,6 +90,13 @@ final class InteractiveVideoHostView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        let localPt = convert(event.locationInWindow, from: nil)
+        let distFromTop = bounds.height - localPt.y
+        if distFromTop <= 22.0 {
+            onTopEdgeHover?(true)
+        } else if distFromTop > 96.0 {
+            onTopEdgeHover?(false)
+        }
         guard isActiveInput else { return }
         let loc = event.locationInWindow
         if hypot(loc.x - lastPt.x, loc.y - lastPt.y) < 0.5 { return }
@@ -288,6 +304,7 @@ struct InteractiveVideoSurface: NSViewRepresentable {
     var onPointerButton: ((Double, Double, Int, Bool, Int) -> Void)?
     var onScroll: ((Int, Int) -> Void)?
     var onKeyEvent: ((String, Bool) -> Void)?
+    var onTopEdgeHover: ((Bool) -> Void)? = nil
 
     func makeNSView(context: Context) -> InteractiveVideoHostView {
         let v = InteractiveVideoHostView(renderer: renderer)
@@ -296,6 +313,7 @@ struct InteractiveVideoSurface: NSViewRepresentable {
         v.onPointerButton = onPointerButton
         v.onScroll = onScroll
         v.onKeyEvent = onKeyEvent
+        v.onTopEdgeHover = onTopEdgeHover
         DispatchQueue.main.async {
             v.window?.makeFirstResponder(v)
         }
@@ -308,6 +326,7 @@ struct InteractiveVideoSurface: NSViewRepresentable {
         nsView.onPointerButton = onPointerButton
         nsView.onScroll = onScroll
         nsView.onKeyEvent = onKeyEvent
+        nsView.onTopEdgeHover = onTopEdgeHover
     }
 }
 

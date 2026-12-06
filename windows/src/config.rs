@@ -120,6 +120,8 @@ pub struct DisplaySettings {
     pub bitrate_mbps: u32,
     #[serde(rename = "audioToDisplay", default)]
     pub audio_to_display: bool,
+    #[serde(rename = "adaptiveAspectFill", default = "default_true")]
+    pub adaptive_aspect_fill: bool,
 }
 
 fn default_mode() -> String {
@@ -147,6 +149,7 @@ impl Default for DisplaySettings {
             fps: default_fps(),
             bitrate_mbps: default_bitrate(),
             audio_to_display: false,
+            adaptive_aspect_fill: true,
         }
     }
 }
@@ -161,6 +164,8 @@ pub struct RemoteOptions {
     pub stream_target_audio: bool,
     #[serde(rename = "muteTargetSpeakers", default)]
     pub mute_target_speakers: bool,
+    #[serde(rename = "adaptiveAspectFill", default = "default_true")]
+    pub adaptive_aspect_fill: bool,
 }
 
 fn default_true() -> bool {
@@ -174,6 +179,7 @@ impl Default for RemoteOptions {
             sync_clipboard: true,
             stream_target_audio: false,
             mute_target_speakers: false,
+            adaptive_aspect_fill: true,
         }
     }
 }

@@ -95,6 +95,7 @@ extension AppController {
             "sessionId": sid,
             "monitorId": chosenMon,
             "mediaPort": Int(mediaUDP.boundPort),
+            "fillScreen": configStore.data.extendOptions.adaptiveAspectFill,
             "deviceId": configStore.data.deviceId,
             "deviceName": configStore.data.deviceName,
             "platform": "darwin",
@@ -146,21 +147,39 @@ extension AppController {
         var capW = ext.width
         var capH = ext.height
 
+        if ext.adaptiveAspectFill,
+           mode != "mirror",
+           let hostPeer = peers.first(where: { $0.deviceId == extendHostId }),
+           let targetMon = hostPeer.monitors.first(where: { $0.id == extendMonitorId }) ?? hostPeer.monitors.first,
+           targetMon.width >= 640,
+           targetMon.height >= 360 {
+            let aspect = Double(targetMon.width) / Double(targetMon.height)
+            let baseW = Double(max(1280, min(2560, ext.width)))
+            var w = Int(baseW) & ~1
+            var h = Int((Double(w) / aspect).rounded()) & ~1
+            if h > 1600 {
+                h = 1600
+                w = Int((Double(h) * aspect).rounded()) & ~1
+            }
+            capW = max(1280, w)
+            capH = max(720, h)
+        }
+
         if mode == "mirror" {
             OGDestroyVirtualDisplay()
             targetDisplayID = CGMainDisplayID()
             let b = CGDisplayBounds(targetDisplayID)
             let rawW = Double(b.width) * 2.0
             let rawH = Double(b.height) * 2.0
-            let scale = min(1.0, min(2560.0 / max(1.0, rawW), 1440.0 / max(1.0, rawH)))
+            let scale = min(1.0, min(2560.0 / max(1.0, rawW), 1600.0 / max(1.0, rawH)))
             capW = Int(rawW * scale) & ~1
             capH = Int(rawH * scale) & ~1
         } else {
             var virtID: UInt32 = 0
             var virtBounds = CGRect.zero
             let created = OGCreateOrUpdateVirtualDisplay(
-                UInt32(ext.width),
-                UInt32(ext.height),
+                UInt32(capW),
+                UInt32(capH),
                 60.0,
                 ext.hiDPI,
                 mode,
@@ -283,7 +302,10 @@ extension AppController {
         remoteSessionId = sid
         remoteMonitorId = chosenMon
         remoteCursorShape = "default"
+        remoteFitActual = configStore.data.remoteOptions.adaptiveAspectFill
+        remoteRenderer.setScaleFitActual(remoteFitActual)
         remoteRenderer.flush()
+        enterImmersiveRemoteWindow()
 
         let rem = configStore.data.remoteOptions
         let pro = licenseState.isProActive
@@ -328,6 +350,31 @@ extension AppController {
         remoteRenderer.flush()
         audioPlayer.stop()
         NSCursor.arrow.set()
+        exitImmersiveRemoteWindow()
+    }
+
+    func enterImmersiveRemoteWindow() {
+        guard NSApp != nil, let win = NSApplication.shared.windows.first(where: { $0.canBecomeMain && $0.level == .normal }) else { return }
+        win.standardWindowButton(.closeButton)?.isHidden = true
+        win.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        win.standardWindowButton(.zoomButton)?.isHidden = true
+        if !win.styleMask.contains(.fullScreen) {
+            remoteAutoEnteredFullscreen = true
+            win.toggleFullScreen(nil)
+        }
+    }
+
+    func exitImmersiveRemoteWindow() {
+        guard NSApp != nil, let win = NSApplication.shared.windows.first(where: { $0.canBecomeMain && $0.level == .normal }) else { return }
+        win.standardWindowButton(.closeButton)?.isHidden = false
+        win.standardWindowButton(.miniaturizeButton)?.isHidden = false
+        win.standardWindowButton(.zoomButton)?.isHidden = false
+        if remoteAutoEnteredFullscreen {
+            remoteAutoEnteredFullscreen = false
+            if win.styleMask.contains(.fullScreen) {
+                win.toggleFullScreen(nil)
+            }
+        }
     }
 
     func sendRemotePointerMove(nx: Double, ny: Double) {
@@ -567,7 +614,17 @@ extension AppController {
             let pplat = (msg["platform"] as? String) ?? "win32"
             let monId = (msg["monitorId"] as? String) ?? monitors.first?.id ?? "1"
             let sid = (msg["sessionId"] as? String) ?? ""
+            if let fs = msg["fillScreen"] as? Bool {
+                stageRenderer.setScaleFitActual(fs)
+            } else {
+                stageRenderer.setScaleFitActual(configStore.data.extendOptions.adaptiveAspectFill)
+            }
             handleHostStackPush(peerId: pid, peerName: pname, platform: pplat, monitorId: monId, sessionId: sid)
+
+        case "extend_fill":
+            if let fs = msg["fillScreen"] as? Bool {
+                stageRenderer.setScaleFitActual(fs)
+            }
 
         case "extend_leave":
             let pid = conn.peerId ?? (msg["deviceId"] as? String) ?? ""

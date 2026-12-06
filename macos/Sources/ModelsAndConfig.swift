@@ -137,6 +137,7 @@ struct ExtendOptionsConfig: Codable {
     var width: Int = 2560
     var height: Int = 1440
     var hiDPI: Bool = true
+    var adaptiveAspectFill: Bool = true
     var fps: Int = 120
     var bitrateMbps: Int = 35
     var swapCtrlCmd: Bool = true
@@ -146,6 +147,7 @@ struct ExtendOptionsConfig: Codable {
 struct RemoteOptionsConfig: Codable {
     var fps: Int = 60
     var bitrateMbps: Int = 35
+    var adaptiveAspectFill: Bool = true
     var swapCmdCtrl: Bool = true
     var streamTargetAudio: Bool = false
     var muteTargetSpeakers: Bool = true
@@ -248,6 +250,7 @@ final class ConfigStore {
                 if let w = ext["width"] as? Int { cfg.extendOptions.width = w }
                 if let h = ext["height"] as? Int { cfg.extendOptions.height = h }
                 if let hd = ext["hiDPI"] as? Bool { cfg.extendOptions.hiDPI = hd }
+                if let af = ext["adaptiveAspectFill"] as? Bool { cfg.extendOptions.adaptiveAspectFill = af }
                 if let f = ext["fps"] as? Int { cfg.extendOptions.fps = f }
                 if let b = ext["bitrateMbps"] as? Int { cfg.extendOptions.bitrateMbps = b }
                 if let s = ext["swapCtrlCmd"] as? Bool { cfg.extendOptions.swapCtrlCmd = s }
@@ -256,6 +259,7 @@ final class ConfigStore {
             if let rem = json["remoteOptions"] as? [String: Any] {
                 if let f = rem["fps"] as? Int { cfg.remoteOptions.fps = f }
                 if let b = rem["bitrateMbps"] as? Int { cfg.remoteOptions.bitrateMbps = b }
+                if let af = rem["adaptiveAspectFill"] as? Bool { cfg.remoteOptions.adaptiveAspectFill = af }
                 if let s = rem["swapCmdCtrl"] as? Bool { cfg.remoteOptions.swapCmdCtrl = s }
                 if let a = rem["streamTargetAudio"] as? Bool { cfg.remoteOptions.streamTargetAudio = a }
                 if let m = rem["muteTargetSpeakers"] as? Bool { cfg.remoteOptions.muteTargetSpeakers = m }

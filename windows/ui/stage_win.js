@@ -11,6 +11,7 @@
   let pendingMove = null;
   let moveRaf = false;
   let swapCmdCtrl = true;
+  let stageFillScreen = true;
 
   function rpc(action, extra) {
     return fetch('/ui-api', {
@@ -72,6 +73,12 @@
   function computeNormalizedCoords(ev) {
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 1 || rect.height <= 1) return { nx: 0.5, ny: 0.5 };
+    if (stageFillScreen) {
+      return {
+        nx: Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)),
+        ny: Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height))
+      };
+    }
     const vw = canvas.width || 1920;
     const vh = canvas.height || 1080;
     const scale = Math.min(rect.width / vw, rect.height / vh);
@@ -95,6 +102,11 @@
         const bundle = await locRes.json();
         const st = await stRes.json();
         swapCmdCtrl = Boolean(st.config && st.config.swapCmdCtrl);
+        stageFillScreen =
+          st.stageFillScreen !== undefined
+            ? Boolean(st.stageFillScreen)
+            : Boolean(!st.config || st.config.adaptiveAspectFill !== false);
+        canvas.classList.toggle('fill-screen', stageFillScreen);
         const loc = st.locale || 'en';
         const catalogs = bundle.locales || bundle.strings || {};
         const tbl = catalogs[loc] || catalogs.en || {};
@@ -371,6 +383,6 @@
   });
 
   syncStageI18n();
-  setInterval(syncStageI18n, 2500);
+  setInterval(syncStageI18n, 1200);
   startStageStream();
 })();
