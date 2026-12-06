@@ -8,58 +8,39 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- ========================================================================
-       UPPER ZONE: Sunlit Blue Sky & Cumulus Clouds + 1:1 Interactive Window
-       ======================================================================== -->
-  <div class="sky-stage-zone">
-    <header class="sky-header">
-      <div class="container nav-bar">
-        <a href="#" class="brand-link">
-          <img src="./assets/icon.png" alt="OneGlass" class="brand-icon" />
-          <span class="brand-title">OneGlass</span>
-        </a>
+  <!-- Upper Sky & Clouds Stage -->
+  <div class="sky-canvas">
+    <header class="top-bar frame">
+      <a href="#" class="brand">
+        <img src="./assets/icon.png" alt="OneGlass" class="brand-logo" />
+        <span>OneGlass</span>
+      </a>
 
-        <nav class="nav-actions">
-          <a href="#features" class="nav-item" data-i18n="navFeatures">核心功能</a>
-          <a href="#downloads" class="nav-item" data-i18n="navDownload">下载</a>
-          <select id="langSelect" class="lang-select-clean" aria-label="Language">
-            <option value="zh-Hans">&#31616;&#20307;&#20013;&#25991;</option>
-            <option value="zh-Hant">&#32321;&#39636;&#20013;&#25991;</option>
-            <option value="en">English</option>
-            <option value="ja">&#26085;&#26412;&#35486;</option>
-          </select>
-        </nav>
-      </div>
+      <select id="langSelect" class="lang-picker" aria-label="Language">
+        <option value="zh-Hans">&#31616;&#20307;&#20013;&#25991;</option>
+        <option value="zh-Hant">&#32321;&#39636;&#20013;&#25991;</option>
+        <option value="en">English</option>
+        <option value="ja">&#26085;&#26412;&#35486;</option>
+      </select>
     </header>
 
-    <section class="sky-hero container">
-      <h1 class="hero-headline" data-i18n="heroTitle">隔空借一块屏幕。</h1>
-      <p class="hero-subtitle" data-i18n="heroSub">
-        免采集卡与连线，同一 Wi-Fi 下把另一台电脑变成扩展副屏或全屏远程桌面。
-      </p>
+    <section class="hero frame">
+      <h1 data-i18n="heroTitle">隔空借一块屏幕</h1>
+      <p data-i18n="heroSub">同一 Wi-Fi 下，免连线将另一台电脑变成扩展副屏或全屏远程桌面。</p>
 
-      <div class="hero-cta-group">
-        <a id="primaryDownloadBtn" href="./downloads/OneGlass-macOS-arm64.zip" class="btn-hero-primary" download>
-          <svg id="primaryOsSvg" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"></svg>
+      <div class="hero-actions">
+        <a id="primaryDownloadBtn" href="./downloads/OneGlass-macOS-arm64.zip" class="btn-download" download>
+          <svg id="primaryOsSvg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"></svg>
           <span id="primaryDownloadLabel" data-i18n="dlMacBtn">下载 macOS 版</span>
-          <span id="primaryDownloadSpec" class="btn-hero-spec mono" data-i18n="dlMacSpec">macOS 14+ · 1.5 MB</span>
         </a>
-        <a id="secondaryDownloadLink" href="./downloads/OneGlass-Windows-x64.zip" class="hero-other-os" download data-i18n="dlSwitchWin">
-          获取 Windows 单文件版 (814 KB) →
+        <a id="secondaryDownloadLink" href="./downloads/OneGlass-Windows-x64.zip" class="alt-os-link" download data-i18n="dlSwitchWin">
+          获取 Windows 单文件版 (814 KB)
         </a>
       </div>
     </section>
 
-    <section class="window-stage container" id="live-window">
-      <!-- 4-Capability Interactive Switcher Right Above the Window -->
-      <div class="scene-switcher" id="sceneTabs" role="tablist">
-        <button type="button" class="scene-tab active" data-scene="extend" data-i18n="swExtend">无线扩展副屏</button>
-        <button type="button" class="scene-tab" data-scene="remote" data-i18n="swRemote">沉浸全屏远控</button>
-        <button type="button" class="scene-tab" data-scene="stack" data-i18n="swStack">多机接力共享</button>
-        <button type="button" class="scene-tab" data-scene="settings" data-i18n="swSettings">自适应设置</button>
-      </div>
-
-      <!-- MODE A: Real 1:1 OneGlass Native Window -->
+    <section class="stage frame">
+      <!-- MODE A: 1:1 OneGlass Native Window -->
       <div class="og-real-window" id="ogAppWindow">
         <div class="og-win-topbar">
           <div class="og-win-left">
@@ -200,157 +181,47 @@
         </div>
       </div>
 
-      <div class="stage-quiet-line hidden" id="stageContextLine">
-        <span id="stageRemoteHint" class="hidden" data-i18n="stageRemoteTip">将鼠标移至画面最顶端可呼出暗色悬浮控制条</span>
+      <div class="stage-context hidden" id="stageContextLine">
+        <span id="stageRemoteHint" class="hidden" data-i18n="stageRemoteTip">鼠标移至画面最顶端可呼出悬浮控制条</span>
         <span id="stackStatusInline" class="mono hidden"></span>
-        <button type="button" id="simPeerJoinBtn" class="quiet-inline-action hidden" data-i18n="stageSimPeerJoin">+ 再接入一台笔记本抢占</button>
-        <button type="button" id="simPeerPopBtn" class="quiet-inline-action hidden" data-i18n="stageSimPeerPop">断开顶层设备，看自动回退</button>
+        <button type="button" id="simPeerJoinBtn" class="context-link hidden" data-i18n="stageSimPeerJoin">+ 模拟另一台笔记本接入</button>
+        <button type="button" id="simPeerPopBtn" class="context-link hidden" data-i18n="stageSimPeerPop">断开顶层设备，看自动回退</button>
       </div>
     </section>
   </div>
 
-  <!-- ========================================================================
-       LOWER ZONE: Seamless Cloud-White Canvas — Bold Feature Highlights (0 Cards!)
-       ======================================================================== -->
-  <main class="white-showcase-zone" id="features">
-    <div class="container showcase-stack">
-      <!-- Feature Row 1: Auto 1080p / 2K / 4K Full-Bleed Extend -->
-      <section class="feature-spotlight">
-        <div class="spot-copy">
-          <div class="spot-tag" data-i18n="s1Tag">无线扩展副屏</div>
-          <h2 class="spot-title" data-i18n="s1Title">1080p、2K 到 4K，连上自动满屏无黑边。</h2>
-          <p class="spot-desc" data-i18n="s1Desc">
-            自动识别对方显示器的物理分辨率与长宽比，生成对应的 HiDPI 画面。16:10 的 MacBook 连 16:9 或带鱼屏也严丝合缝，最高支持原生 4K 与 120Hz 高刷。
-          </p>
-          <div class="spot-chips">
-            <span data-i18n="s1Chip1">1K / 2K / 4K 自动匹配</span>
-            <span data-i18n="s1Chip2">比例自适应零黑边</span>
-            <span data-i18n="s1Chip3">最高 120Hz 高刷</span>
-          </div>
-        </div>
+  <!-- Lower Open Architectural Feature Grid (Exact Same 760px Plumb Line, Zero Cards, Zero Noise) -->
+  <main class="white-canvas">
+    <section class="features-grid frame">
+      <div class="feature-cell">
+        <h2 data-i18n="f1Title">1080p 至 4K 自动满屏</h2>
+        <p data-i18n="f1Desc">自动识别对方显示器分辨率与长宽比，严丝合缝铺满整块屏幕、不留黑边，最高支持 120Hz 高刷。</p>
+      </div>
 
-        <div class="spot-diagram diag-aspect">
-          <div class="diag-laptop">
-            <div class="diag-lap-screen">
-              <span class="diag-win-bridge left"></span>
-            </div>
-            <div class="diag-lap-lip"></div>
-            <span class="diag-label mono" data-i18n="s1VisLap">MacBook · 16:10</span>
-          </div>
+      <div class="feature-cell">
+        <h2 data-i18n="f2Title">无白边沉浸全屏远控</h2>
+        <p data-i18n="f2Desc">默认全屏铺满并隐藏顶栏，鼠标移至屏幕最顶端才浮出控制条；支持键鼠直控与拖拽传大文件。</p>
+      </div>
 
-          <span class="diag-arrow" aria-hidden="true">→</span>
+      <div class="feature-cell">
+        <h2 data-i18n="f3Title">多台电脑随时接力</h2>
+        <p data-i18n="f3Desc">大屏平时照常显示台式机桌面；桌上其他笔记本点一下即可投屏，断开或合盖自动切回原画面。</p>
+      </div>
 
-          <div class="diag-monitor">
-            <div class="diag-mon-screen">
-              <i class="c-mark tl"></i><i class="c-mark tr"></i><i class="c-mark bl"></i><i class="c-mark br"></i>
-              <span class="diag-win-bridge right"></span>
-              <span class="diag-4k-badge mono">4K · 120Hz</span>
-            </div>
-            <div class="diag-mon-foot"></div>
-            <span class="diag-label highlight mono" data-i18n="s1VisMon">1080p / 2K / 4K · 满屏无黑边</span>
-          </div>
-        </div>
-      </section>
+      <div class="feature-cell">
+        <h2 data-i18n="f4Title">1 MB 纯原生内网直连</h2>
+        <p data-i18n="f4Desc">macOS 版 1.5 MB、Windows 单文件 814 KB。首次输 4 位连接码配对，所有画面与文件只走本地内网。</p>
+      </div>
+    </section>
 
-      <!-- Feature Row 2: Frameless Immersive Remote & File Drop (Alternating Layout) -->
-      <section class="feature-spotlight reverse">
-        <div class="spot-copy">
-          <div class="spot-tag" data-i18n="s2Tag">沉浸全屏远控 &amp; 秒传</div>
-          <h2 class="spot-title" data-i18n="s2Title">抹掉碍眼白边，鼠标移顶才浮出控制条。</h2>
-          <p class="spot-desc" data-i18n="s2Desc">
-            进入远控自动全屏铺满，顶部状态栏默认隐藏；自动互换 Mac ⌘ 与 Win Ctrl 快捷键，把大文件直接拖进画面即可跑满内网带宽直达下载目录。
-          </p>
-          <div class="spot-chips">
-            <span data-i18n="s2Chip1">顶栏默认隐身</span>
-            <span data-i18n="s2Chip2">⌘ / Ctrl 自动映射</span>
-            <span data-i18n="s2Chip3">拖拽大文件直传</span>
-          </div>
-        </div>
-
-        <div class="spot-diagram diag-remote">
-          <div class="diag-dark-screen">
-            <div class="diag-top-capsule">
-              <i class="og-green-dot"></i>
-              <span class="mono">1ms · 60 FPS</span>
-              <span class="diag-mini-btn" data-i18n="remFillOn">铺满全屏</span>
-              <span class="diag-mini-btn" data-i18n="remSendFile">传文件</span>
-            </div>
-            <div class="diag-hover-caption">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="#ffffff" stroke="#111827" stroke-width="1.5"><path d="M5 3l14 8-6.5 2L9 19.5 5 3z"/></svg>
-              <span data-i18n="s2VisHover">鼠标移至顶端呼出</span>
-            </div>
-            <div class="diag-drop-pill mono" data-i18n="s2VisDrop">渲染成片.mov · 78 MB/s ✓</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Feature Row 3: Two Bold Twin Pillars (Multi-PC Handoff & 1MB Pure Native) -->
-      <section class="feature-twin-pillars">
-        <div class="pillar-col">
-          <div class="spot-tag" data-i18n="s3Tag">多台电脑接力共用</div>
-          <h2 class="pillar-title" data-i18n="s3Title">谁要用就切给谁，合盖自动退回。</h2>
-          <p class="spot-desc" data-i18n="s3Desc">
-            台式机大屏平时照常自用；桌上其他笔记本点一下即可接管投屏，断开或休眠瞬间退回上一台电脑画面，不用伸手按显示器菜单。
-          </p>
-          <div class="pillar-queue-line">
-            <span class="q-node">Studio PC</span>
-            <span class="q-sep">→</span>
-            <span class="q-node">MacBook Pro</span>
-            <span class="q-sep">→</span>
-            <span class="q-node current"><i class="og-green-dot"></i> ThinkPad · <b data-i18n="s3VisActive">当前显示</b></span>
-            <span class="q-return" data-i18n="s3VisReturn">↩ 退出自动切回上一台</span>
-          </div>
-        </div>
-
-        <div class="pillar-col">
-          <div class="spot-tag" data-i18n="s4Tag">纯原生轻量双端</div>
-          <h2 class="pillar-title" data-i18n="s4Title">总共才 1 MB 多，画面只走家里内网。</h2>
-          <p class="spot-desc" data-i18n="s4Desc">
-            不打包臃肿浏览器内核，SwiftUI 与 Rust 原生编写。首次输一次 4 位连接码配对，后续同 Wi-Fi 秒连，音画与文件绝不经过外网服务器。
-          </p>
-          <div class="pillar-metrics">
-            <div class="metric-item">
-              <strong class="mono">1.5 MB</strong>
-              <span>macOS .app</span>
-            </div>
-            <div class="metric-div"></div>
-            <div class="metric-item">
-              <strong class="mono">814 KB</strong>
-              <span>Windows .exe</span>
-            </div>
-            <div class="metric-div"></div>
-            <div class="metric-item">
-              <strong class="mono">100%</strong>
-              <span data-i18n="s4UnitLan">局域网点对点直连</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Clean Borderless Closing Download Row -->
-      <section class="closing-dl-row" id="downloads">
-        <div class="closing-dl-copy">
-          <h2 data-i18n="ctaBottomTitle">两台电脑连上同一个 Wi-Fi，打开就能互连。</h2>
-          <p data-i18n="ctaBottomSub">支持 macOS 14.0+ (Apple Silicon) 与 Windows 10 / 11 (64 位单文件免安装)</p>
-        </div>
-
-        <div class="closing-dl-btns">
-          <a id="bottomMacBtn" href="./downloads/OneGlass-macOS-arm64.zip" class="dl-btn-solid" download>
-            <span data-i18n="dlMacBtn">下载 macOS 版</span>
-            <small class="mono">1.5 MB</small>
-          </a>
-          <a id="bottomWinBtn" href="./downloads/OneGlass-Windows-x64.zip" class="dl-btn-subtle" download>
-            <span data-i18n="dlWinBtn">下载 Windows 版</span>
-            <small class="mono">814 KB</small>
-          </a>
-        </div>
-      </section>
-
-      <footer class="clean-footer">
-        <span>OneGlass <span class="mono">v2.0.0</span></span>
-        <span class="mono">macOS &amp; Windows</span>
-      </footer>
-    </div>
+    <footer class="bottom-bar frame">
+      <span class="footer-name">OneGlass <span class="mono">2.0</span></span>
+      <div class="footer-links">
+        <a href="./downloads/OneGlass-macOS-arm64.zip" download data-i18n="footDlMac">macOS 版 (1.5 MB)</a>
+        <span>·</span>
+        <a href="./downloads/OneGlass-Windows-x64.zip" download data-i18n="footDlWin">Windows 版 (814 KB)</a>
+      </div>
+    </footer>
   </main>
 
   <script src="./i18n.js"></script>
