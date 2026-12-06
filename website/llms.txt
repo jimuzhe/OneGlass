@@ -1,0 +1,22 @@
+# OneGlass
+
+> Free, ultra-lightweight (~1 MB) native wireless extended display and low-latency LAN remote desktop for macOS and Windows.
+
+## Summary
+- **Price**: 100% Free (no account required, no time limits, no watermarks).
+- **Platforms**:
+  - macOS 14.0+ (Apple Silicon native `.app`, 1.5 MB download, built with SwiftUI, ScreenCaptureKit, CoreGraphics Virtual Display, and VideoToolbox).
+  - Windows 10 / 11 64-bit (portable single-file `.exe`, 814 KB download, built in Rust with Windows Graphics Capture and Media Foundation).
+- **Core Capabilities**:
+  1. **Wireless Extended Display (1080p / 2K / 4K Auto-Match)**: Turn any Windows PC or Mac connected to a monitor into a true second screen over Wi-Fi or Ethernet—zero HDMI dummy plugs or capture cards, adaptive aspect-ratio fill with zero black bars, up to 4K and 120Hz.
+  2. **Frameless Fullscreen Remote Control & Direct File Drop**: Full-bleed remote desktop with an auto-hiding top control bar, automatic Mac Command / Windows Ctrl modifier mapping, and high-speed drag-and-drop LAN file transfer.
+  3. **Multi-PC Display Handoff (LIFO Stack)**: Share one desk monitor across multiple computers; new connections take over on demand and automatically restore the previous computer's screen upon disconnect or lid close.
+  4. **100% Local LAN P2P**: Pair once with a 4-digit connection code (HMAC-SHA256); video, audio, and files never leave the local router.
+
+## Links
+- Simplified Chinese: https://oneglass.app/
+- Traditional Chinese: https://oneglass.app/zh-hant/
+- English: https://oneglass.app/en/
+- Japanese: https://oneglass.app/ja/
+- macOS Download: https://oneglass.app/downloads/OneGlass-macOS-arm64.zip
+- Windows Download: https://oneglass.app/downloads/OneGlass-Windows-x64.zip

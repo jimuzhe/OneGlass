@@ -948,7 +948,7 @@ body {
 }
 
 .features-grid {
-  padding-block: 76px 84px;
+  padding-block: 76px 64px;
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 56px 72px;
@@ -968,6 +968,64 @@ body {
   line-height: 1.72;
   color: var(--muted);
   text-wrap: pretty;
+}
+
+/* Minimal Borderless FAQ Accordion (760px Plumb Line) */
+.faq-section {
+  padding-bottom: 64px;
+}
+
+.faq-heading {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--subtle);
+  margin-bottom: 10px;
+}
+
+.faq-list {
+  border-top: 1px solid var(--line);
+}
+
+.faq-item {
+  border-bottom: 1px solid var(--line);
+}
+
+.faq-item summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 0;
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-item summary::after {
+  content: "+";
+  font-size: 17px;
+  font-weight: 400;
+  color: var(--subtle);
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.faq-item[open] summary::after {
+  transform: rotate(45deg);
+}
+
+.faq-answer {
+  padding-bottom: 18px;
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--muted);
+  max-width: 680px;
 }
 
 .bottom-bar {

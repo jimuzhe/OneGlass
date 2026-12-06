@@ -564,11 +564,86 @@ def audit_windows_js_syntax() -> None:
         ok("Windows WebView2 & Website JS syntax + 4-locale parity verified via node")
 
 
+def audit_website_seo_and_free_tier() -> None:
+    # 1. Verify permanent free unlock in macOS & Windows config
+    swift_cfg = (ROOT / "macos" / "Sources" / "ModelsAndConfig.swift").read_text(encoding="utf-8")
+    rust_cfg = (ROOT / "windows" / "src" / "config.rs").read_text(encoding="utf-8")
+    if 'EffectiveLicense(status: "pro", daysLeft: 0, isProActive: true)' not in swift_cfg:
+        fail("macOS ModelsAndConfig.swift is not permanently unlocked as free full edition")
+    if 'status: "pro"' not in rust_cfg or "unlocked: true" not in rust_cfg:
+        fail("Windows config.rs is not permanently unlocked as free full edition")
+
+    # 2. Verify crawl & social files
+    web = ROOT / "website"
+    required_files = [
+        web / "robots.txt",
+        web / "sitemap.xml",
+        web / "manifest.webmanifest",
+        web / "llms.txt",
+        web / "assets" / "og-cover.jpg",
+        web / "assets" / "apple-touch-icon.png",
+    ]
+    for rf in required_files:
+        if not rf.exists() or rf.stat().st_size == 0:
+            fail(f"Missing or empty SEO asset: {rf.relative_to(ROOT)}")
+
+    sitemap_txt = (web / "sitemap.xml").read_text(encoding="utf-8")
+    if "xhtml:link" not in sitemap_txt or 'hreflang="x-default"' not in sitemap_txt:
+        fail("sitemap.xml missing xhtml:link hreflang alternates")
+
+    # 3. Verify all 4 pre-rendered locale HTML pages & JSON-LD structured data
+    locale_pages = [
+        ("zh-Hans", web / "index.html"),
+        ("zh-Hant", web / "zh-hant" / "index.html"),
+        ("en", web / "en" / "index.html"),
+        ("ja", web / "ja" / "index.html"),
+    ]
+    for loc, page_path in locale_pages:
+        if not page_path.exists():
+            fail(f"Missing pre-rendered SEO page: {page_path.relative_to(ROOT)}")
+        html_txt = page_path.read_text(encoding="utf-8")
+        if f'lang="{loc}"' not in html_txt or f'data-page-locale="{loc}"' not in html_txt:
+            fail(f"Locale attributes missing in {page_path.relative_to(ROOT)}")
+        if len(re.findall(r"<h1\b", html_txt)) != 1:
+            fail(f"Expected exactly 1 <h1> in {page_path.relative_to(ROOT)}")
+        for needle in [
+            "<title>",
+            'meta name="description"',
+            'meta name="keywords"',
+            'rel="canonical"',
+            'property="og:image"',
+            'name="twitter:card" content="summary_large_image"',
+        ]:
+            if needle not in html_txt:
+                fail(f"Missing {needle} in {page_path.relative_to(ROOT)}")
+        hreflangs = re.findall(r'rel="alternate"\s+hreflang="([^"]+)"', html_txt)
+        if sorted(hreflangs) != sorted(["zh-Hans", "zh-Hant", "en", "ja", "x-default"]):
+            fail(f"Incomplete hreflang set in {page_path.relative_to(ROOT)}: {hreflangs}")
+        ld_match = re.search(
+            r'<script type="application/ld\+json">\s*(\{.*?\})\s*</script>',
+            html_txt,
+            re.DOTALL,
+        )
+        if not ld_match:
+            fail(f"Missing JSON-LD block in {page_path.relative_to(ROOT)}")
+        ld_obj = json.loads(ld_match.group(1))
+        graph = ld_obj.get("@graph", [])
+        sw = next((x for x in graph if x.get("@type") == "SoftwareApplication"), None)
+        faq = next((x for x in graph if x.get("@type") == "FAQPage"), None)
+        if not sw or sw.get("offers", {}).get("price") != "0":
+            fail(f"SoftwareApplication JSON-LD missing free price=0 in {page_path.relative_to(ROOT)}")
+        if not faq or len(faq.get("mainEntity", [])) < 3:
+            fail(f"FAQPage JSON-LD missing Q&A entries in {page_path.relative_to(ROOT)}")
+
+    ok("Free-forever native unlock & 4-locale pre-rendered SEO + JSON-LD suite verified")
+
+
 def main() -> None:
     mac_bin = ROOT / "macos" / ".build" / "OneGlass"
     audit_locales_and_keys()
     audit_zero_hardcoded_cjk_and_privacy()
     audit_windows_js_syntax()
+    audit_website_seo_and_free_tier()
     audit_macos_binary_symbols(mac_bin)
     run_live_protocol_e2e(mac_bin)
     print("\nALL V2 VERIFICATION CHECKS PASSED!")

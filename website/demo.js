@@ -25,13 +25,22 @@
   };
 
   function detectInitialLocale() {
-    const raw = (navigator.language || "en").toLowerCase();
+    const pageLoc = document.documentElement.getAttribute("data-page-locale");
+    if (pageLoc && pageLoc !== "zh-Hans") {
+      return pageLoc;
+    }
+    const ua = navigator.userAgent || "";
+    if (/bot|crawl|spider|slurp|bingpreview|mediapartners/i.test(ua)) {
+      return pageLoc || "zh-Hans";
+    }
+    const raw = (navigator.language || "zh-Hans").toLowerCase();
     if (raw.startsWith("zh-tw") || raw.startsWith("zh-hk") || raw.startsWith("zh-hant")) {
       return "zh-Hant";
     }
     if (raw.startsWith("zh")) return "zh-Hans";
     if (raw.startsWith("ja")) return "ja";
-    return "en";
+    if (raw.startsWith("en")) return "en";
+    return pageLoc || "zh-Hans";
   }
 
   function t(key) {
@@ -52,6 +61,8 @@
   function applyStaticCopy() {
     document.documentElement.lang = state.locale;
     document.title = t("metaTitle");
+    const descMeta = document.querySelector('meta[name="description"]');
+    if (descMeta) descMeta.setAttribute("content", t("metaDesc"));
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const k = el.getAttribute("data-i18n");
       if (k) el.textContent = t(k);

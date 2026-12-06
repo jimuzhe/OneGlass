@@ -199,13 +199,13 @@ pub struct LicenseData {
 }
 
 fn default_trial() -> String {
-    "trial".to_string()
+    "pro".to_string()
 }
 
 impl Default for LicenseData {
     fn default() -> Self {
         Self {
-            tier: "trial".to_string(),
+            tier: "pro".to_string(),
             trial_started_at: now_ms(),
             debug_override: None,
         }
@@ -391,28 +391,11 @@ impl ConfigStore {
                 _ => {}
             }
         }
-        if c.license.tier == "pro" {
-            return EffectiveLicense {
-                status: "pro".into(),
-                days_left: 0,
-                unlocked: true,
-            };
-        }
-        let elapsed_ms = now_ms().saturating_sub(c.license.trial_started_at);
-        let total_ms: u64 = 14 * 86_400_000;
-        if elapsed_ms < total_ms {
-            let rem = ((total_ms - elapsed_ms + 86_399_999) / 86_400_000).max(1) as u32;
-            EffectiveLicense {
-                status: "trial".into(),
-                days_left: rem,
-                unlocked: true,
-            }
-        } else {
-            EffectiveLicense {
-                status: "expired".into(),
-                days_left: 0,
-                unlocked: false,
-            }
+        let _ = c;
+        EffectiveLicense {
+            status: "pro".into(),
+            days_left: 0,
+            unlocked: true,
         }
     }
 }

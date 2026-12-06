@@ -1,0 +1,21 @@
+{
+  "name": "OneGlass",
+  "short_name": "OneGlass",
+  "description": "Free wireless extended display and full-screen LAN remote desktop for Mac and Windows.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1c82ec",
+  "icons": [
+    {
+      "src": "/assets/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

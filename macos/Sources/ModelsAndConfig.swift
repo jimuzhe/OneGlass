@@ -155,7 +155,7 @@ struct RemoteOptionsConfig: Codable {
 }
 
 struct LicenseConfig: Codable {
-    var tier: String = "trial" // "trial" | "pro"
+    var tier: String = "pro" // Free full edition by default
     var trialStartedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     var trialDays: Int = 14
     var debugOverride: String? = nil
@@ -307,17 +307,7 @@ final class ConfigStore {
             default: break
             }
         }
-        if data.license.tier == "pro" {
-            return EffectiveLicense(status: "pro", daysLeft: 0, isProActive: true)
-        }
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let totalMs = Int64(data.license.trialDays) * 86_400_000
-        let remMs = data.license.trialStartedAt + totalMs - nowMs
-        let days = max(0, Int(ceil(Double(remMs) / 86_400_000.0)))
-        if days > 0 {
-            return EffectiveLicense(status: "trial", daysLeft: days, isProActive: true)
-        }
-        return EffectiveLicense(status: "expired", daysLeft: 0, isProActive: false)
+        return EffectiveLicense(status: "pro", daysLeft: 0, isProActive: true)
     }
 
     func computeHmac(peerId: String, timestampMs: Int64) -> String? {

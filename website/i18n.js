@@ -1,13 +1,15 @@
-/* OneGlass Website 4-Locale Dictionary — Calm Architectural Edition */
+/* OneGlass Website 4-Locale Dictionary — Free Edition + Multilingual SEO */
 window.ONEGLASS_WEB_I18N = {
   "zh-Hans": {
-    metaTitle: "OneGlass — 隔空借一块屏幕",
+    metaTitle: "OneGlass — 免费局域网无线扩展副屏与远程桌面 (Mac & Windows)",
+    metaDesc: "免费将同一 Wi-Fi 下的 Windows 或 Mac 变成第二块扩展副屏或低延迟全屏远程桌面。免采集卡与连线，自动匹配 1080p/2K/4K 满屏无黑边，1 MB 纯原生局域网点对点直连。",
+    metaKeywords: "无线副屏,Mac把Windows当副屏,局域网扩展屏幕,无线扩展显示器,电脑当副屏,Mac远程控制Windows,局域网远程桌面,免费投屏软件,OneGlass",
 
     heroTitle: "隔空借一块屏幕",
-    heroSub: "同一 Wi-Fi 下，免连线将另一台电脑变成扩展副屏或全屏远程桌面。",
+    heroSub: "同一 Wi-Fi 下，免费将另一台电脑变成扩展副屏或全屏远程桌面。",
     dlMacBtn: "下载 macOS 版",
     dlWinBtn: "下载 Windows 版",
-    dlDualMeta: "macOS 14+ (1.5 MB) · Windows 10/11 免安装单文件 (814 KB)",
+    dlDualMeta: "完全免费 · macOS 14+ (1.5 MB) · Windows 10/11 免安装单文件 (814 KB)",
 
     stageRemoteTip: "鼠标移至画面最顶端可呼出悬浮控制条",
     stageSimPeerJoin: "+ 模拟另一台笔记本接入",
@@ -68,7 +70,7 @@ window.ONEGLASS_WEB_I18N = {
     ogPermScreen: "录屏与系统音频",
     ogPermAx: "辅助功能控制",
     ogPermGranted: "已就绪",
-    ogAboutEdition: "纯原生双端架构 · 零浏览器内核打包",
+    ogAboutEdition: "免费完整版 · 纯原生双端架构",
 
     ogWifiModalTitle: "开启 5GHz 80MHz 频宽",
     ogWifiModalBody: "浏览器打开路由器后台（常见为 192.168.1.1，账号密码一般在路由器底部铭牌），进入「无线高级设置」，将 5GHz 频宽由 40MHz 改为 80MHz，即可稳定跑满 50–100 Mbps 超清画面。",
@@ -94,18 +96,28 @@ window.ONEGLASS_WEB_I18N = {
     f4Title: "1 MB 纯原生内网直连",
     f4Desc: "macOS 版 1.5 MB、Windows 单文件 814 KB。首次输 4 位连接码配对，所有画面与文件只走本地内网。",
 
+    faqHeading: "常见问题",
+    faq1Q: "怎么把接了显示器的 Windows 台式机当成 MacBook 的扩展副屏？",
+    faq1A: "在两台电脑上分别打开 OneGlass 并连入同一个路由器（Wi-Fi 或网线均可）。在连接显示器的电脑上开启「共享本机显示器」，然后在 MacBook 上点击「作为扩展副屏接入」，输入一次 4 位连接码即可生成第二块屏幕并直接把窗口拖过去。",
+    faq2Q: "支持 1080p、2K、4K 或带鱼屏吗？需要采集卡或公网联网吗？",
+    faq2A: "无需任何硬件采集卡或诱骗器，也不经过任何外网服务器。OneGlass 会自动识别目标显示器的物理分辨率（1080p / 2K / 4K / 21:9）与比例满屏显示，断外网只要局域网互通即可照常使用。",
+    faq3Q: "OneGlass 收费吗？有没有时长限制、画质阉割或水印？",
+    faq3A: "完全免费，无需注册账号，无时长限制、无水印，4K 超清、120Hz 高刷与拖拽传文件等全部功能直接开放。",
+
     footDlMac: "macOS 版 (1.5 MB)",
     footDlWin: "Windows 版 (814 KB)"
   },
 
   "zh-Hant": {
-    metaTitle: "OneGlass — 隔空借一塊螢幕",
+    metaTitle: "OneGlass — 免費區域網路無線延伸副屏與遠端桌面 (Mac & Windows)",
+    metaDesc: "免費將同一 Wi-Fi 下的 Windows 或 Mac 變成第二塊延伸螢幕或低延遲全螢幕遠端桌面。免擷取卡與連線，自動匹配 1080p/2K/4K 滿版無黑邊，1 MB 純原生內網點對點直連。",
+    metaKeywords: "無線副屏,Mac把Windows當副屏,區域網路延伸螢幕,無線延伸顯示器,筆電雙螢幕,Mac遠端控制Windows,免費遠端桌面,OneGlass",
 
     heroTitle: "隔空借一塊螢幕",
-    heroSub: "同一 Wi-Fi 下，免連線將另一台電腦變成延伸副屏或全螢幕遠端桌面。",
+    heroSub: "同一 Wi-Fi 下，免費將另一台電腦變成延伸副屏或全螢幕遠端桌面。",
     dlMacBtn: "下載 macOS 版",
     dlWinBtn: "下載 Windows 版",
-    dlDualMeta: "macOS 14+ (1.5 MB) · Windows 10/11 免安裝單檔案 (814 KB)",
+    dlDualMeta: "完全免費 · macOS 14+ (1.5 MB) · Windows 10/11 免安裝單檔案 (814 KB)",
 
     stageRemoteTip: "滑鼠移至畫面最頂端可呼出懸浮控制列",
     stageSimPeerJoin: "+ 模擬另一台筆電接入",
@@ -166,7 +178,7 @@ window.ONEGLASS_WEB_I18N = {
     ogPermScreen: "螢幕錄製與系統音訊",
     ogPermAx: "輔助使用控制",
     ogPermGranted: "已就緒",
-    ogAboutEdition: "純原生雙端架構 · 零瀏覽器核心打包",
+    ogAboutEdition: "免費完整版 · 純原生雙端架構",
 
     ogWifiModalTitle: "開啟 5GHz 80MHz 頻寬",
     ogWifiModalBody: "瀏覽器開啟路由器後台（常見為 192.168.1.1，帳號密碼通常在路由器底部貼紙），進入「無線進階設定」，將 5GHz 頻寬由 40MHz 改為 80MHz，即可穩定跑滿 50–100 Mbps 超清畫面。",
@@ -192,18 +204,28 @@ window.ONEGLASS_WEB_I18N = {
     f4Title: "1 MB 純原生內網直連",
     f4Desc: "macOS 版 1.5 MB、Windows 單檔案 814 KB。首次輸 4 位連線碼配對，所有畫面與檔案只走本地內網。",
 
+    faqHeading: "常見問題",
+    faq1Q: "如何將接了螢幕的 Windows 桌機變成 MacBook 的延伸副屏？",
+    faq1A: "在兩台電腦分別打開 OneGlass 並連上同一個路由器（Wi-Fi 或有線網路皆可）。在連接顯示器的電腦開啟「共享本機顯示器」，接著在 MacBook 點擊「作為延伸副屏接入」並輸入一次 4 位連線碼，即可產生延伸桌面。",
+    faq2Q: "支援 1080p、2K、4K 或寬螢幕嗎？需要擷取卡或外網連線嗎？",
+    faq2A: "不需要任何擷取卡或硬體欺騙器，也不經過任何外部伺服器。OneGlass 會自動識別目標螢幕的實體解析度（1080p / 2K / 4K / 21:9）與長寬比滿版輸出。",
+    faq3Q: "OneGlass 收費嗎？有沒有時間限制或浮水印？",
+    faq3A: "完全免費，免註冊登入、無使用時長限制、無浮水印，4K 超清、120Hz 高更新率與拖曳傳檔等完整功能全部開放。",
+
     footDlMac: "macOS 版 (1.5 MB)",
     footDlWin: "Windows 版 (814 KB)"
   },
 
   en: {
-    metaTitle: "OneGlass — Borrow Any Screen on Your Desk",
+    metaTitle: "OneGlass — Free Wireless Second Monitor & LAN Remote Desktop for Mac and Windows",
+    metaDesc: "Use any Windows PC or Mac on your Wi-Fi as a wireless extended second monitor or low-latency full-screen remote desktop. Free, 1 MB pure native, auto 1080p/2K/4K aspect fill, 100% local LAN.",
+    metaKeywords: "use Windows as second monitor for Mac,wireless extended display,free second screen app,LAN remote desktop Mac Windows,low latency screen sharing,OneGlass",
 
     heroTitle: "Borrow any screen on your desk",
-    heroSub: "Turn another Mac or Windows PC on your Wi-Fi into an extended display or full-screen remote desktop.",
+    heroSub: "Free wireless extended display and full-screen LAN remote desktop for Mac and Windows.",
     dlMacBtn: "Download for macOS",
     dlWinBtn: "Download for Windows",
-    dlDualMeta: "macOS 14+ (1.5 MB) · Windows 10/11 portable .exe (814 KB)",
+    dlDualMeta: "100% Free · macOS 14+ (1.5 MB) · Windows 10/11 portable .exe (814 KB)",
 
     stageRemoteTip: "Move cursor to the top edge of the screen to reveal controls",
     stageSimPeerJoin: "+ Simulate another laptop joining",
@@ -264,7 +286,7 @@ window.ONEGLASS_WEB_I18N = {
     ogPermScreen: "Screen & System Audio",
     ogPermAx: "Accessibility Input",
     ogPermGranted: "Granted",
-    ogAboutEdition: "Pure Native Dual-OS · Zero Browser Bundle",
+    ogAboutEdition: "Free Full Edition · Pure Native Dual-OS",
 
     ogWifiModalTitle: "Enable 5GHz 80MHz Channel Width",
     ogWifiModalBody: "Open your router admin page (often 192.168.1.1; login printed on the router label), go to Wireless Advanced Settings, and switch 5GHz channel width from 40MHz to 80MHz for sustained 50–100 Mbps streaming.",
@@ -290,18 +312,28 @@ window.ONEGLASS_WEB_I18N = {
     f4Title: "1 MB Native, Strictly LAN",
     f4Desc: "1.5 MB on macOS, 814 KB single-file .exe on Windows. Pair once with a 4-digit code—all video and files stay inside your local Wi-Fi.",
 
+    faqHeading: "FAQ",
+    faq1Q: "How do I use my Windows PC's monitor as an extended second display for my MacBook?",
+    faq1A: "Open OneGlass on both computers on the same router (Wi-Fi or Ethernet). Turn on 'Share Local Monitors' on the PC connected to the monitor, then click 'Connect as Extended Display' on your MacBook and enter the 4-digit code once.",
+    faq2Q: "Does it support 1080p, 2K, 4K, and ultrawide monitors without HDMI dummy plugs?",
+    faq2A: "Yes. No capture card, HDMI dummy plug, or internet connection is needed. OneGlass creates a native virtual display on macOS and automatically matches 1080p, 2K, ultrawide, or 4K physical resolutions edge to edge.",
+    faq3Q: "Is OneGlass completely free?",
+    faq3A: "Yes—100% free with no account sign-up, no session time limits, and no watermarks. Full 4K streaming, 120Hz refresh rate, and direct LAN file drop are unlocked out of the box.",
+
     footDlMac: "macOS (1.5 MB)",
     footDlWin: "Windows .exe (814 KB)"
   },
 
   ja: {
-    metaTitle: "OneGlass — デスクの画面を、空越しに借りる",
+    metaTitle: "OneGlass — MacとWindows対応・無料の無線サブディスプレイ＆LANリモートデスクトップ",
+    metaDesc: "同じWi-FiにあるWindowsやMacを、ケーブル不要で無料の拡張サブモニターや低遅延フル画面リモートデスクトップに。1080p/2K/4K自動フィット、1MB級の純ネイティブLAN直結アプリ。",
+    metaKeywords: "Mac サブディスプレイ Windows,無線 サブモニター 無料,PC 画面拡張 Wi-Fi,LAN リモートデスクトップ 低遅延,OneGlass",
 
     heroTitle: "デスクの画面を、空越しに借りる",
-    heroSub: "同じ Wi-Fi にある別の Mac や Windows を、ケーブル不要で拡張画面やフル画面リモートに。",
+    heroSub: "同じ Wi-Fi にある別の Mac や Windows を、無料で拡張画面やフル画面リモートに。",
     dlMacBtn: "macOS 版をダウンロード",
     dlWinBtn: "Windows 版をダウンロード",
-    dlDualMeta: "macOS 14+ (1.5 MB) · Windows 10/11 単一実行ファイル (814 KB)",
+    dlDualMeta: "完全無料 · macOS 14+ (1.5 MB) · Windows 10/11 単一実行ファイル (814 KB)",
 
     stageRemoteTip: "マウスを画面最上部へ移動するとツールバーが表示されます",
     stageSimPeerJoin: "+ 別のノートPC割り込みを試す",
@@ -362,7 +394,7 @@ window.ONEGLASS_WEB_I18N = {
     ogPermScreen: "画面収録とシステム音声",
     ogPermAx: "アクセシビリティ操作",
     ogPermGranted: "許可済み",
-    ogAboutEdition: "純ネイティブ設計 · ブラウザ同梱なし",
+    ogAboutEdition: "完全無料フル版 · 純ネイティブ設計",
 
     ogWifiModalTitle: "ルーターの 5GHz 80MHz 設定",
     ogWifiModalBody: "ルーター管理画面（多くは 192.168.1.1、底面ラベル記載）の「無線詳細設定」で 5GHz 帯域幅を 40MHz から 80MHz に変更すると、50〜100 Mbps の高精細映像が安定します。",
@@ -387,6 +419,14 @@ window.ONEGLASS_WEB_I18N = {
     f3Desc: "普段はホストPC画面を表示。別のノートPCから即座に切り替えられ、閉じれば元の画面へ自動で戻ります。",
     f4Title: "1MB 純ネイティブ・LAN完結",
     f4Desc: "macOS 版 1.5MB、Windows 単一ファイル 814KB。4桁コードで初回ペアリング後は自宅ルーター内で完結。",
+
+    faqHeading: "よくある質問",
+    faq1Q: "モニターに繋がった Windows PC を MacBook のサブディスプレイにするには？",
+    faq1A: "同じルーター（Wi-Fi または有線LAN）に接続した2台のPCで OneGlass を開きます。モニター側のPCで「このPCのモニターを共有」をオンにし、MacBook 側で「拡張ディスプレイとして接続」を押して4桁のコードを1回入力するだけです。",
+    faq2Q: "1080p・2K・4K やウルトラワイドに対応していますか？キャプチャカードは必要ですか？",
+    faq2A: "キャプチャカードやダミープラグ、外部インターネット接続は一切不要です。相手モニターの解像度（1080p / 2K / 4K / 21:9）と比率を自動判別して黒帯なしで全画面表示します。",
+    faq3Q: "OneGlass は無料ですか？時間制限や透かしはありますか？",
+    faq3A: "完全無料です。アカウント登録不要、時間制限や透かしも一切なく、4K画質・120Hz・高速ファイル転送まですべてそのまま利用できます。",
 
     footDlMac: "macOS 版 (1.5 MB)",
     footDlWin: "Windows 版 (814 KB)"
