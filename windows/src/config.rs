@@ -71,6 +71,10 @@ pub struct MonitorInfo {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    #[serde(rename = "physW", default)]
+    pub phys_w: i32,
+    #[serde(rename = "physH", default)]
+    pub phys_h: i32,
     #[serde(rename = "scaleFactor", default = "default_scale")]
     pub scale_factor: f64,
     #[serde(default)]

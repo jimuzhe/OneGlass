@@ -113,6 +113,7 @@ final class AppController: ObservableObject {
     var outboundExtendSessionHash: UInt32 = 0
     var outboundExtendDest: (ip: String, port: UInt16)? = nil
     var outboundExtendConn: PeerControlConnection? = nil
+    var peerMaxStreamWidth: [String: Int] = [:]
 
     var inboundRemoteSessionId: String? = nil
     var inboundRemoteSessionHash: UInt32 = 0

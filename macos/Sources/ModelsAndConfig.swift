@@ -134,6 +134,7 @@ struct ManualHostEntry: Codable, Equatable {
 struct ExtendOptionsConfig: Codable {
     var displayMode: String = "extend" // "extend" | "main" | "second_only" | "mirror"
     var placement: String = "right"    // "right" | "left" | "top" | "bottom"
+    var resolutionPreset: String = "auto" // "auto" | "3840x2160_hidpi" | "2560x1440_hidpi" | "2048x1152_hidpi" | "1920x1080_hidpi" | "2560x1440_1x"
     var width: Int = 2560
     var height: Int = 1440
     var hiDPI: Bool = true
@@ -247,6 +248,7 @@ final class ConfigStore {
             if let ext = json["extendOptions"] as? [String: Any] {
                 if let m = ext["displayMode"] as? String { cfg.extendOptions.displayMode = m }
                 if let p = ext["placement"] as? String { cfg.extendOptions.placement = p }
+                if let rp = ext["resolutionPreset"] as? String, !rp.isEmpty { cfg.extendOptions.resolutionPreset = rp }
                 if let w = ext["width"] as? Int { cfg.extendOptions.width = w }
                 if let h = ext["height"] as? Int { cfg.extendOptions.height = h }
                 if let hd = ext["hiDPI"] as? Bool { cfg.extendOptions.hiDPI = hd }

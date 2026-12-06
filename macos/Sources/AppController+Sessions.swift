@@ -143,27 +143,17 @@ extension AppController {
         let fps = (!pro && ext.fps > 60) ? 60 : ext.fps
         let br = (!pro && ext.bitrateMbps > 60) ? 60 : ext.bitrateMbps
 
-        var targetDisplayID: CGDirectDisplayID = CGMainDisplayID()
-        var capW = ext.width
-        var capH = ext.height
+        let hostPeer = peers.first(where: { $0.deviceId == extendHostId })
+        let targetMon = hostPeer?.monitors.first(where: { $0.id == extendMonitorId }) ?? hostPeer?.monitors.first
+        let peerCeilW = peerMaxStreamWidth[extendHostId ?? ""] ?? 3840
+        let peerCeilH = (peerCeilW >= 3840) ? 2400 : 1600
 
-        if ext.adaptiveAspectFill,
-           mode != "mirror",
-           let hostPeer = peers.first(where: { $0.deviceId == extendHostId }),
-           let targetMon = hostPeer.monitors.first(where: { $0.id == extendMonitorId }) ?? hostPeer.monitors.first,
-           targetMon.width >= 640,
-           targetMon.height >= 360 {
-            let aspect = Double(targetMon.width) / Double(targetMon.height)
-            let baseW = Double(max(1280, min(2560, ext.width)))
-            var w = Int(baseW) & ~1
-            var h = Int((Double(w) / aspect).rounded()) & ~1
-            if h > 1600 {
-                h = 1600
-                w = Int((Double(h) * aspect).rounded()) & ~1
-            }
-            capW = max(1280, w)
-            capH = max(720, h)
-        }
+        var targetDisplayID: CGDirectDisplayID = CGMainDisplayID()
+        var virtW = ext.width
+        var virtH = ext.height
+        var virtHiDPI = ext.hiDPI
+        var streamW = ext.width
+        var streamH = ext.height
 
         if mode == "mirror" {
             OGDestroyVirtualDisplay()
@@ -171,17 +161,80 @@ extension AppController {
             let b = CGDisplayBounds(targetDisplayID)
             let rawW = Double(b.width) * 2.0
             let rawH = Double(b.height) * 2.0
-            let scale = min(1.0, min(2560.0 / max(1.0, rawW), 1600.0 / max(1.0, rawH)))
-            capW = Int(rawW * scale) & ~1
-            capH = Int(rawH * scale) & ~1
+            let scale = min(1.0, min(Double(peerCeilW) / max(1.0, rawW), Double(peerCeilH) / max(1.0, rawH)))
+            streamW = max(1280, Int(rawW * scale) & ~1)
+            streamH = max(720, Int(rawH * scale) & ~1)
         } else {
+            let monPhysW = max(targetMon?.physW ?? 2560, targetMon?.width ?? 2560)
+            let monPhysH = max(targetMon?.physH ?? 1440, targetMon?.height ?? 1440)
+            let monScale = max(1.0, targetMon?.scale ?? 1.0)
+            let hasValidMon = (targetMon != nil && monPhysW >= 640 && monPhysH >= 360)
+
+            if ext.resolutionPreset == "auto" {
+                virtHiDPI = true
+                let rawW = Double(hasValidMon ? monPhysW : 2560)
+                let rawH = Double(hasValidMon ? monPhysH : 1440)
+                let fitAspect = (ext.adaptiveAspectFill && hasValidMon) ? (rawW / max(1.0, rawH)) : (16.0 / 9.0)
+
+                var sw = min(Double(peerCeilW), max(1280.0, rawW))
+                var sh = sw / fitAspect
+                if sh > Double(peerCeilH) {
+                    sh = Double(peerCeilH)
+                    sw = sh * fitAspect
+                }
+                streamW = max(1280, Int(sw.rounded()) & ~1)
+                streamH = max(720, Int(sh.rounded()) & ~1)
+
+                if Int(rawW) <= 2200 {
+                    // 1K (1080p / 1200p): comfortable 1:1 logical UI with 2x Retina supersampling
+                    virtW = streamW
+                    virtH = streamH
+                } else if Int(rawW) <= 3480 {
+                    // 2K / Ultrawide: 1:1 on standard desktop monitors, scaled if high-DPI panel
+                    if monScale >= 1.45 {
+                        virtW = max(1920, Int((rawW / monScale).rounded()) & ~1)
+                        virtH = max(720, Int((Double(virtW) / fitAspect).rounded()) & ~1)
+                    } else {
+                        virtW = streamW
+                        virtH = streamH
+                    }
+                } else {
+                    // 4K / 5K: comfortable Retina UI sizing (1920 at 200% scale, 2560 at 150% scale) + native 4K stream
+                    virtW = (monScale >= 1.85) ? 1920 : 2560
+                    virtH = max(1080, Int((Double(virtW) / fitAspect).rounded()) & ~1)
+                }
+            } else {
+                let fitAspect: Double
+                if ext.adaptiveAspectFill && hasValidMon {
+                    fitAspect = Double(monPhysW) / Double(max(1, monPhysH))
+                } else {
+                    fitAspect = Double(ext.width) / Double(max(1, ext.height))
+                }
+                var sw = Double(min(peerCeilW, max(1280, ext.width)))
+                var sh = sw / fitAspect
+                if sh > Double(peerCeilH) {
+                    sh = Double(peerCeilH)
+                    sw = sh * fitAspect
+                }
+                streamW = max(1280, Int(sw.rounded()) & ~1)
+                streamH = max(720, Int(sh.rounded()) & ~1)
+
+                if ext.width >= 3840 && ext.hiDPI {
+                    virtW = 2560
+                    virtH = max(1080, Int((2560.0 / fitAspect).rounded()) & ~1)
+                } else {
+                    virtW = streamW
+                    virtH = streamH
+                }
+            }
+
             var virtID: UInt32 = 0
             var virtBounds = CGRect.zero
             let created = OGCreateOrUpdateVirtualDisplay(
-                UInt32(capW),
-                UInt32(capH),
+                UInt32(virtW),
+                UInt32(virtH),
                 60.0,
-                ext.hiDPI,
+                virtHiDPI,
                 mode,
                 ext.placement,
                 &virtID,
@@ -196,14 +249,25 @@ extension AppController {
             try? await Task.sleep(nanoseconds: 160_000_000)
         }
 
-        // Respect H.264 Level 5.1 macroblock rate limit so Windows CMSH264DecoderMFT decodes 2K flawlessly
-        let safeFps = (capW * capH > 1920 * 1088) ? min(60, fps) : fps
+        // 1K runs up to 120fps anywhere; Mac-to-Mac 2K runs up to 120fps; Windows >1080p & 4K Level 5.2 run at 60fps
+        let isWinReceiver = (hostPeer?.platform == "win32")
+        let pixelCount = streamW * streamH
+        let safeFps: Int
+        if pixelCount <= 1920 * 1200 {
+            safeFps = fps
+        } else if !isWinReceiver && pixelCount <= 2560 * 1600 {
+            safeFps = fps
+        } else {
+            safeFps = min(60, fps)
+        }
+        let effectiveBr = (streamW >= 3200 && br > 15) ? max(br, pro ? 55 : 45) : br
+
         activeExtendMode = mode
         extendLiveFps = safeFps
         extendStatus = "active"
 
         let sHash = outboundExtendSessionHash
-        outboundEncoder.configure(width: capW, height: capH, fps: safeFps, bitrateMbps: br)
+        outboundEncoder.configure(width: streamW, height: streamH, fps: safeFps, bitrateMbps: effectiveBr)
         outboundEncoder.onEncodedAnnexB = { [weak self] annexB, isKey in
             guard let self = self else { return }
             if let c = self.outboundExtendConn {
@@ -219,7 +283,7 @@ extension AppController {
         }
 
         do {
-            try await outboundCapture.start(displayID: targetDisplayID, width: capW, height: capH, fps: safeFps, showsCursor: true)
+            try await outboundCapture.start(displayID: targetDisplayID, width: streamW, height: streamH, fps: safeFps, showsCursor: true)
             syncSystemAudioTap()
         } catch {
             await stopExtendSession()
@@ -677,14 +741,38 @@ extension AppController {
             let chosen = monitors.first(where: { UInt32($0.id) == inboundRemoteMonitorId }) ?? monitors.first
             let rawW = Double(chosen?.physW ?? 2560)
             let rawH = Double(chosen?.physH ?? 1600)
-            let maxW = br >= 60 ? 2880.0 : 2560.0
-            let maxH = br >= 60 ? 1880.0 : 1664.0
-            let scale = min(1.0, min(maxW / max(1.0, rawW), maxH / max(1.0, rawH)))
+            let ceilW = Double(peerMaxStreamWidth[conn.peerId ?? ""] ?? (br >= 35 ? 3840 : 2560))
+            let ceilH = ceilW >= 3840 ? 2400.0 : 1664.0
+            let scale = min(1.0, min(ceilW / max(1.0, rawW), ceilH / max(1.0, rawH)))
             let w = max(640, Int(rawW * scale) & ~1)
             let h = max(360, Int(rawH * scale) & ~1)
             inboundRemoteEncoder.configure(width: w, height: h, fps: fps, bitrateMbps: br)
             inboundRemoteEncoder.requestKeyframe()
             Task { await inboundRemoteCapture.update(width: w, height: h, fps: fps) }
+
+        case "stream_downshift":
+            let pid = conn.peerId ?? (msg["deviceId"] as? String) ?? ""
+            let maxW = max(1920, (msg["maxWidth"] as? Int) ?? 2560)
+            if !pid.isEmpty {
+                let prev = peerMaxStreamWidth[pid] ?? 3840
+                if maxW < prev {
+                    peerMaxStreamWidth[pid] = maxW
+                    if extendHostId == pid && extendStatus == "active" {
+                        Task { await launchOutboundExtendCapture() }
+                    }
+                    if inboundRemoteConn?.peerId == pid && inboundRemoteSessionId != nil {
+                        let chosen = monitors.first(where: { UInt32($0.id) == inboundRemoteMonitorId }) ?? monitors.first
+                        let rawW = Double(chosen?.physW ?? 2560)
+                        let rawH = Double(chosen?.physH ?? 1600)
+                        let scale = min(1.0, min(Double(maxW) / max(1.0, rawW), 1600.0 / max(1.0, rawH)))
+                        let w = max(640, Int(rawW * scale) & ~1)
+                        let h = max(360, Int(rawH * scale) & ~1)
+                        inboundRemoteEncoder.configure(width: w, height: h, fps: 60, bitrateMbps: configStore.data.remoteOptions.bitrateMbps)
+                        inboundRemoteEncoder.requestKeyframe()
+                        Task { await inboundRemoteCapture.update(width: w, height: h, fps: 60) }
+                    }
+                }
+            }
 
         case "request_idr":
             outboundEncoder.requestKeyframe()
@@ -762,12 +850,13 @@ extension AppController {
         let dispID = UInt32(chosen?.id ?? "0") ?? CGMainDisplayID()
         let rawW = Double(chosen?.physW ?? 2560)
         let rawH = Double(chosen?.physH ?? 1600)
-        let maxW = bitrateMbps >= 60 ? 2880.0 : 2560.0
-        let maxH = bitrateMbps >= 60 ? 1880.0 : 1664.0
-        let scale = min(1.0, min(maxW / max(1.0, rawW), maxH / max(1.0, rawH)))
+        let ceilW = Double(peerMaxStreamWidth[conn.peerId ?? ""] ?? (bitrateMbps >= 35 ? 3840 : 2560))
+        let ceilH = ceilW >= 3840 ? 2400.0 : 1664.0
+        let scale = min(1.0, min(ceilW / max(1.0, rawW), ceilH / max(1.0, rawH)))
         let w = max(640, Int(rawW * scale) & ~1)
         let h = max(360, Int(rawH * scale) & ~1)
         let safeFps = min(60, max(15, fps))
+        let effectiveBr = (w >= 3200 && bitrateMbps > 15) ? max(bitrateMbps, 45) : bitrateMbps
 
         inboundRemoteSessionId = sessionId
         inboundRemoteSessionHash = fnv1aHash32(sessionId)
@@ -778,7 +867,7 @@ extension AppController {
         mediaUDP.sendPunch(toIP: remoteIP, toPort: mediaPort)
 
         let sHash = inboundRemoteSessionHash
-        inboundRemoteEncoder.configure(width: w, height: h, fps: safeFps, bitrateMbps: bitrateMbps)
+        inboundRemoteEncoder.configure(width: w, height: h, fps: safeFps, bitrateMbps: effectiveBr)
         inboundRemoteEncoder.onEncodedAnnexB = { [weak self] annexB, isKey in
             guard let self = self else { return }
             if let c = self.inboundRemoteConn {

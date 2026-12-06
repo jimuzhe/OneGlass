@@ -263,15 +263,20 @@
           }
         },
         error: function () {
+          const alreadySw = useSoftware;
           useSoftware = true;
           activeSig = '';
           hasKey = false;
-          rpc('request_idr');
+          if (alreadySw) {
+            rpc('decoder_cap_fallback');
+          } else {
+            rpc('request_idr');
+          }
         }
       });
 
       const accelModes = useSoftware ? ['prefer-software'] : ['no-preference', 'prefer-software'];
-      const codecs = [codecStr, 'avc1.42e02a', 'avc1.4d0033', 'avc1.640033'];
+      const codecs = [codecStr, 'avc1.640034', 'avc1.640033', 'avc1.4d0033', 'avc1.42e034', 'avc1.42e02a'];
       for (let m = 0; m < accelModes.length; m++) {
         for (let i = 0; i < codecs.length; i++) {
           const cfg = {
@@ -357,7 +362,10 @@
               const isKey = isKeyFlag || hasIdrSlice;
 
               if (isKey && lastSps && lastPps) {
-                if (!(await configureAvcCDecoder(lastSps, lastPps))) continue;
+                if (!(await configureAvcCDecoder(lastSps, lastPps))) {
+                  rpc('decoder_cap_fallback');
+                  continue;
+                }
                 hasKey = true;
               } else if (!hasKey || !decoder || decoder.state !== 'configured') {
                 rpc('request_idr');

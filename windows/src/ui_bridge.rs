@@ -759,6 +759,20 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                 hub.send_to_peer(owner, &json!({"type": "request_idr"}));
             }
         }
+        "decoder_cap_fallback" => {
+            if let Some(ref peer) = *hub.remote_target.read().unwrap() {
+                hub.send_to_peer(
+                    &peer.device_id,
+                    &json!({"type": "stream_downshift", "maxWidth": 2560}),
+                );
+            }
+            if let Some(ref owner) = *hub.stage_owner_peer.read().unwrap() {
+                hub.send_to_peer(
+                    owner,
+                    &json!({"type": "stream_downshift", "maxWidth": 2560}),
+                );
+            }
+        }
         "stage_input" => {
             if let Some(ref owner) = *hub.stage_owner_peer.read().unwrap() {
                 if let Some(ev) = req.get("event") {

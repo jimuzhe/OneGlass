@@ -343,6 +343,9 @@ struct SettingsAndAboutView: View {
 
                     InsetSettingsRow(title: app.t("displayResolution")) {
                         Menu {
+                            Button(app.t("resAutoMatch")) { applyResTag("auto") }
+                            Divider()
+                            Button(app.t("res4kHidpi")) { applyResTag("3840x2160_hidpi") }
                             Button(app.t("res2kHidpi")) { applyResTag("2560x1440_hidpi") }
                             Button(app.t("res2kComfort")) { applyResTag("2048x1152_hidpi") }
                             Button(app.t("res1080Hidpi")) { applyResTag("1920x1080_hidpi") }
@@ -651,6 +654,8 @@ struct SettingsAndAboutView: View {
 
     private var currentResLabel: String {
         switch resTag(app.configStore.data.extendOptions) {
+        case "auto": return app.t("resAutoMatch")
+        case "3840x2160_hidpi": return app.t("res4kHidpi")
         case "2048x1152_hidpi": return app.t("res2kComfort")
         case "1920x1080_hidpi": return app.t("res1080Hidpi")
         case "2560x1440_1x": return app.t("res2k1x")
@@ -716,14 +721,27 @@ struct SettingsAndAboutView: View {
     }
 
     private func resTag(_ ext: ExtendOptionsConfig) -> String {
-        "\(ext.width)x\(ext.height)_\(ext.hiDPI ? "hidpi" : "1x")"
+        if ext.resolutionPreset == "auto" {
+            return "auto"
+        }
+        return "\(ext.width)x\(ext.height)_\(ext.hiDPI ? "hidpi" : "1x")"
     }
 
     private func applyResTag(_ tag: String) {
+        if tag == "auto" {
+            app.configStore.data.extendOptions.resolutionPreset = "auto"
+            app.configStore.save()
+            app.objectWillChange.send()
+            if app.extendStatus == "active" {
+                Task { await app.launchOutboundExtendCapture() }
+            }
+            return
+        }
         let parts = tag.split(separator: "_")
         guard parts.count == 2 else { return }
         let dims = parts[0].split(separator: "x")
         guard dims.count == 2, let w = Int(dims[0]), let h = Int(dims[1]) else { return }
+        app.configStore.data.extendOptions.resolutionPreset = tag
         app.configStore.data.extendOptions.width = w
         app.configStore.data.extendOptions.height = h
         app.configStore.data.extendOptions.hiDPI = (parts[1] == "hidpi")

@@ -175,6 +175,7 @@ pub struct HubEngine {
     pub outbound_extend_conn: RwLock<Option<Arc<PeerConnHandle>>>,
     outbound_capture: Mutex<Option<WgcMonitorCapturer>>,
     outbound_force_idr: Arc<AtomicBool>,
+    pub outbound_max_width: Arc<AtomicU32>,
 
     // Inbound Remote Control (Being Controlled — WGC Cursor-Free!)
     pub inbound_remote_hash: AtomicU32,
@@ -184,6 +185,7 @@ pub struct HubEngine {
     inbound_capture: Mutex<Option<WgcMonitorCapturer>>,
     inbound_force_idr: Arc<AtomicBool>,
     inbound_bitrate_mbps: Arc<AtomicU32>,
+    pub inbound_max_width: Arc<AtomicU32>,
     inbound_audio: Mutex<Option<WasapiLoopbackCapture>>,
 
     // Outbound Remote Control (Controlling another Mac/PC)
@@ -242,6 +244,7 @@ impl HubEngine {
             outbound_extend_conn: RwLock::new(None),
             outbound_capture: Mutex::new(None),
             outbound_force_idr: Arc::new(AtomicBool::new(false)),
+            outbound_max_width: Arc::new(AtomicU32::new(3840)),
             inbound_remote_hash: AtomicU32::new(0),
             inbound_remote_monitor: RwLock::new("1".into()),
             inbound_remote_dest: RwLock::new(None),
@@ -249,6 +252,7 @@ impl HubEngine {
             inbound_capture: Mutex::new(None),
             inbound_force_idr: Arc::new(AtomicBool::new(false)),
             inbound_bitrate_mbps: Arc::new(AtomicU32::new(60)),
+            inbound_max_width: Arc::new(AtomicU32::new(3840)),
             inbound_audio: Mutex::new(None),
             remote_target: RwLock::new(None),
             remote_session_id: RwLock::new(None),
@@ -1381,6 +1385,17 @@ impl HubEngine {
                 }
                 self.inbound_force_idr.store(true, Ordering::Relaxed);
             }
+            "stream_downshift" => {
+                let max_w = msg
+                    .get("maxWidth")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2560)
+                    .clamp(1920, 3840) as u32;
+                self.inbound_max_width.store(max_w, Ordering::Relaxed);
+                self.outbound_max_width.store(max_w, Ordering::Relaxed);
+                self.inbound_force_idr.store(true, Ordering::Relaxed);
+                self.outbound_force_idr.store(true, Ordering::Relaxed);
+            }
             "cursor_shape" => {
                 if let Some(sh) = msg.get("shape").and_then(|v| v.as_str()) {
                     *self.remote_cursor_shape.write().unwrap() = sh.to_string();
@@ -1660,7 +1675,10 @@ impl HubEngine {
         force_idr.store(true, Ordering::Relaxed);
         let live_br = self.inbound_bitrate_mbps.clone();
         live_br.store(bitrate_mbps, Ordering::Relaxed);
+        let live_max_w = self.inbound_max_width.clone();
+        live_max_w.store(if bitrate_mbps >= 35 { 3840 } else { 2560 }, Ordering::Relaxed);
         let mut cur_br = bitrate_mbps;
+        let mut cur_max_w = live_max_w.load(Ordering::Relaxed);
         let mut enc_opt: Option<MfH264Encoder> = None;
         let mut last_cursor: &'static str = "default";
         let conn_vid = ctrl_conn.clone();
@@ -1671,9 +1689,14 @@ impl HubEngine {
                 conn_vid.send_json(&json!({"type": "cursor_shape", "shape": cur}));
             }
             if enc_opt.is_none() {
-                enc_opt = MfH264Encoder::new(w, h, fps, cur_br).ok();
+                enc_opt = MfH264Encoder::new_with_cap(w, h, fps, cur_br, cur_max_w).ok();
             }
             if let Some(ref mut enc) = enc_opt {
+                let want_max_w = live_max_w.load(Ordering::Relaxed);
+                if want_max_w != cur_max_w {
+                    cur_max_w = want_max_w;
+                    enc.update_max_width(cur_max_w);
+                }
                 let want_br = live_br.load(Ordering::Relaxed);
                 if want_br != cur_br {
                     cur_br = want_br;
@@ -1814,15 +1837,38 @@ impl HubEngine {
         } else {
             cfg.display.bitrate_mbps
         };
+        let target_mon_w = {
+            let hid = self.extend_host_id.read().unwrap().clone().unwrap_or_default();
+            let mid = self.extend_monitor_id.read().unwrap().clone().unwrap_or_else(|| "1".into());
+            let peers_guard = self.peers.read().unwrap();
+            peers_guard
+                .get(&hid)
+                .and_then(|p| {
+                    p.monitors
+                        .iter()
+                        .find(|m| m.id == mid)
+                        .or_else(|| p.monitors.first())
+                })
+                .map(|m| m.phys_w.max(m.width).clamp(1280, 3840) as u32)
+                .unwrap_or(2560)
+        };
+        let live_max_w = self.outbound_max_width.clone();
+        live_max_w.store(target_mon_w, Ordering::Relaxed);
+        let mut cur_max_w = target_mon_w;
         let force_idr = self.outbound_force_idr.clone();
         force_idr.store(true, Ordering::Relaxed);
         let mut enc_opt: Option<MfH264Encoder> = None;
 
         if let Ok(cap) = WgcMonitorCapturer::start("1".into(), fps, move |bgra, stride, w, h, _| {
             if enc_opt.is_none() {
-                enc_opt = MfH264Encoder::new(w, h, fps, br).ok();
+                enc_opt = MfH264Encoder::new_with_cap(w, h, fps, br, cur_max_w).ok();
             }
             if let Some(ref mut enc) = enc_opt {
+                let want_max_w = live_max_w.load(Ordering::Relaxed);
+                if want_max_w != cur_max_w {
+                    cur_max_w = want_max_w;
+                    enc.update_max_width(cur_max_w);
+                }
                 if force_idr.swap(false, Ordering::Relaxed) {
                     enc.force_keyframe();
                 }

@@ -226,8 +226,8 @@ BOOL OGCreateOrUpdateVirtualDisplay(
         waitDisplaySettle(0.14);
     }
 
-    uint32_t maxW = hiDPI ? MAX(width * 2, 5120) : MAX(width, 2560);
-    uint32_t maxH = hiDPI ? MAX(height * 2, 2880) : MAX(height, 1440);
+    uint32_t maxW = hiDPI ? MAX(width * 2, 7680) : MAX(width, 3840);
+    uint32_t maxH = hiDPI ? MAX(height * 2, 4320) : MAX(height, 2160);
 
     if (!gVirtDispQueue) {
         gVirtDispQueue = dispatch_queue_create("com.oneglass.virtualdisplay", DISPATCH_QUEUE_SERIAL);

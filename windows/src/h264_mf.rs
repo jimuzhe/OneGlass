@@ -46,17 +46,27 @@ pub struct DecodedRgbaFrame {
     pub rgba: Vec<u8>,
 }
 
-/// Clamp capture dimensions proportionally within 2560x1600 (falls back to 1080p automatically if needed)
-pub fn fit_encoder_dims(src_w: u32, src_h: u32) -> (u32, u32) {
+/// Clamp capture dimensions proportionally within max_w x max_h (supports 1080p / 2K / 4K)
+pub fn fit_encoder_dims_capped(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     let w = src_w.max(64);
     let h = src_h.max(64);
-    if w <= 2560 && h <= 1600 {
+    let mw = max_w.max(640);
+    let mh = max_h.max(360);
+    if w <= mw && h <= mh {
         return ((w & !1).max(64), (h & !1).max(64));
     }
-    let scale = (2560.0 / (w as f64)).min(1600.0 / (h as f64));
-    let out_w = (((w as f64) * scale).round() as u32 & !1).clamp(64, 2560);
-    let out_h = (((h as f64) * scale).round() as u32 & !1).clamp(64, 1600);
+    let scale = ((mw as f64) / (w as f64)).min((mh as f64) / (h as f64));
+    let out_w = (((w as f64) * scale).round() as u32 & !1).clamp(64, mw);
+    let out_h = (((h as f64) * scale).round() as u32 & !1).clamp(64, mh);
     (out_w, out_h)
+}
+
+pub fn fit_encoder_dims(src_w: u32, src_h: u32) -> (u32, u32) {
+    fit_encoder_dims_capped(src_w, src_h, 3840, 2160)
+}
+
+pub fn fit_2k_dims(src_w: u32, src_h: u32) -> (u32, u32) {
+    fit_encoder_dims_capped(src_w, src_h, 2560, 1600)
 }
 
 pub fn fit_1080p_dims(src_w: u32, src_h: u32) -> (u32, u32) {
@@ -74,6 +84,7 @@ pub fn fit_1080p_dims(src_w: u32, src_h: u32) -> (u32, u32) {
 pub struct MfH264Encoder {
     last_src_w: u32,
     last_src_h: u32,
+    max_w_cap: u32,
     enc_w: u32,
     enc_h: u32,
     fps: u32,
@@ -90,9 +101,31 @@ unsafe impl Send for MfH264Encoder {}
 
 impl MfH264Encoder {
     pub fn new(src_w: u32, src_h: u32, fps: u32, bitrate_mbps: u32) -> Result<Self, String> {
-        let (target_w, target_h) = fit_encoder_dims(src_w, src_h);
+        Self::new_with_cap(src_w, src_h, fps, bitrate_mbps, 3840)
+    }
+
+    pub fn new_with_cap(
+        src_w: u32,
+        src_h: u32,
+        fps: u32,
+        bitrate_mbps: u32,
+        max_w_cap: u32,
+    ) -> Result<Self, String> {
+        let cap_h = if max_w_cap >= 3840 {
+            2160
+        } else if max_w_cap >= 2560 {
+            1600
+        } else {
+            1200
+        };
+        let (target_w, target_h) = fit_encoder_dims_capped(src_w, src_h, max_w_cap, cap_h);
         let safe_fps = fps.clamp(15, 60);
-        let safe_br = (bitrate_mbps.clamp(8, 80)) * 1_000_000;
+        let eff_mbps = if target_w >= 3200 && bitrate_mbps > 15 {
+            bitrate_mbps.max(45)
+        } else {
+            bitrate_mbps
+        };
+        let safe_br = (eff_mbps.clamp(8, 100)) * 1_000_000;
 
         #[cfg(windows)]
         let (mft, actual_w, actual_h, actual_fps, sps_pps) =
@@ -104,6 +137,7 @@ impl MfH264Encoder {
         Ok(Self {
             last_src_w: src_w,
             last_src_h: src_h,
+            max_w_cap,
             enc_w: actual_w,
             enc_h: actual_h,
             fps: actual_fps,
@@ -115,6 +149,36 @@ impl MfH264Encoder {
             #[cfg(windows)]
             mft: Some(mft),
         })
+    }
+
+    pub fn update_max_width(&mut self, next_max_w: u32) {
+        let clamped = next_max_w.clamp(1280, 3840);
+        if clamped == self.max_w_cap {
+            return;
+        }
+        self.max_w_cap = clamped;
+        #[cfg(windows)]
+        unsafe {
+            let cap_h = if clamped >= 3840 {
+                2160
+            } else if clamped >= 2560 {
+                1600
+            } else {
+                1200
+            };
+            let (want_w, want_h) = fit_encoder_dims_capped(self.last_src_w, self.last_src_h, clamped, cap_h);
+            if let Ok((new_mft, aw, ah, afps, seq_hdr)) =
+                create_encoder_mft_with_fallbacks(want_w, want_h, self.fps, self.bitrate_bps)
+            {
+                self.mft = Some(new_mft);
+                self.enc_w = aw;
+                self.enc_h = ah;
+                self.fps = afps;
+                self.sps_pps_header = seq_hdr;
+                self.nv12_buf.resize((aw as usize) * (ah as usize) * 3 / 2, 0);
+                self.force_keyframe();
+            }
+        }
     }
 
     pub fn force_keyframe(&mut self) {
@@ -140,7 +204,15 @@ impl MfH264Encoder {
         self.bitrate_bps = next_bps;
         #[cfg(windows)]
         unsafe {
-            let (want_w, want_h) = fit_encoder_dims(self.last_src_w, self.last_src_h);
+            let cap_h = if self.max_w_cap >= 3840 {
+                2160
+            } else if self.max_w_cap >= 2560 {
+                1600
+            } else {
+                1200
+            };
+            let (want_w, want_h) =
+                fit_encoder_dims_capped(self.last_src_w, self.last_src_h, self.max_w_cap, cap_h);
             if let Ok((new_mft, aw, ah, afps, seq_hdr)) =
                 create_encoder_mft_with_fallbacks(want_w, want_h, self.fps, self.bitrate_bps)
             {
@@ -165,7 +237,15 @@ impl MfH264Encoder {
         if src_w != self.last_src_w || src_h != self.last_src_h {
             self.last_src_w = src_w;
             self.last_src_h = src_h;
-            let (want_w, want_h) = fit_encoder_dims(src_w, src_h);
+            let cap_h = if self.max_w_cap >= 3840 {
+                2160
+            } else if self.max_w_cap >= 2560 {
+                1600
+            } else {
+                1200
+            };
+            let (want_w, want_h) =
+                fit_encoder_dims_capped(src_w, src_h, self.max_w_cap, cap_h);
             #[cfg(windows)]
             unsafe {
                 if let Ok((new_mft, aw, ah, afps, seq_hdr)) =
@@ -322,7 +402,7 @@ impl MfH264Decoder {
                 } else {
                     let sz = (info.cbSize as usize)
                         .max(self.stride * self.height * 2)
-                        .max(6_220_800);
+                        .max(16_588_800);
                     create_empty_mf_sample(sz).ok()
                 };
 
@@ -454,12 +534,15 @@ unsafe fn create_encoder_mft_with_fallbacks(
     fps: u32,
     bitrate_bps: u32,
 ) -> Result<(IMFTransform, u32, u32, u32, Vec<u8>), String> {
+    let (qhd_w, qhd_h) = fit_2k_dims(w, h);
     let (fhd_w, fhd_h) = fit_1080p_dims(w, h);
     let candidates = [
-        (w, h, fps, bitrate_bps, 100u32, 52u32),     // Native 2K High Profile Level 5.2
-        (w, h, fps, bitrate_bps, 66u32, 52u32),      // Native 2K Baseline Level 5.2
-        (fhd_w, fhd_h, fps, bitrate_bps, 100u32, 42u32), // 1080p High Profile Level 4.2
-        (fhd_w, fhd_h, fps, bitrate_bps, 66u32, 42u32),  // 1080p Baseline Level 4.2
+        (w, h, fps.min(60), bitrate_bps, 100u32, 52u32),          // Native up to 4K High Profile Level 5.2
+        (w, h, fps.min(60), bitrate_bps, 66u32, 52u32),           // Native up to 4K Baseline Level 5.2
+        (qhd_w, qhd_h, fps.min(60), bitrate_bps, 100u32, 51u32),  // Auto 2K fallback High Profile Level 5.1
+        (qhd_w, qhd_h, fps.min(60), bitrate_bps, 66u32, 51u32),   // Auto 2K fallback Baseline Level 5.1
+        (fhd_w, fhd_h, fps, bitrate_bps, 100u32, 42u32),          // 1080p High Profile Level 4.2
+        (fhd_w, fhd_h, fps, bitrate_bps, 66u32, 42u32),           // 1080p Baseline Level 4.2
         (fhd_w, fhd_h, 30, bitrate_bps.min(25_000_000), 66u32, 40u32),
         (1280, 720, 30, 15_000_000, 66u32, 31u32),
     ];

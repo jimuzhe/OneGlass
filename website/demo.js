@@ -120,7 +120,7 @@
         '      <div><div class="og-row-title">' + t("ogFillTitle") + '</div><div class="og-row-sub">' + t("ogFillSub") + "</div></div>" +
         '      <button type="button" class="og-switch ' + (state.adaptiveFill ? "on" : "") + '" data-sw="fill"></button>' +
         "    </div>" +
-        '    <div class="og-row"><span class="og-row-title">' + t("ogResTitle") + '</span><span class="og-row-right mono">2560 × 1440 HiDPI ▾</span></div>' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogResTitle") + '</span><span class="og-row-right">' + t("ogResAuto") + ' ▾</span></div>' +
         '    <div class="og-row"><span class="og-row-title">' + t("ogFpsTitle") + '</span><span class="og-row-right mono">120 Hz ▾</span></div>' +
         '    <div class="og-row"><span class="og-row-title">' + t("ogBitrateTitle") + '</span><span class="og-row-right mono">100 Mbps ▾</span></div>' +
         "  </div>" +
