@@ -237,6 +237,7 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
   <meta name="description" content="{e("metaDesc")}" />
   <meta name="keywords" content="{e("metaKeywords")}" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+  <meta name="msvalidate.01" content="9B279688B39A9E1B5B73468D8BC0FE2B" />
   <meta name="theme-color" content="#1c82ec" />
 
   <link rel="canonical" href="{canonical}" />
@@ -606,6 +607,15 @@ def write_crawl_files(base_url: str) -> None:
         "  Cache-Control: public, max-age=3600\n"
     )
     (WEB / "_headers").write_text(cf_headers, encoding="utf-8")
+
+    # 6. BingSiteAuth.xml (matches msvalidate.01 meta tag)
+    bing_xml = (
+        '<?xml version="1.0"?>\n'
+        "<users>\n"
+        "\t<user>9B279688B39A9E1B5B73468D8BC0FE2B</user>\n"
+        "</users>\n"
+    )
+    (WEB / "BingSiteAuth.xml").write_text(bing_xml, encoding="utf-8")
 
 
 def main() -> None:
