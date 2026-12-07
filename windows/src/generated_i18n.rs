@@ -1,11 +1,14 @@
 // AUTO-GENERATED FROM protocol/locales.json — DO NOT EDIT MANUALLY
 #![allow(dead_code)]
 
-pub const LINK_WEBSITE: &str = "https://oneglass.app";
-pub const LINK_PRIVACY: &str = "https://oneglass.app/privacy/";
-pub const LINK_SUPPORT: &str = "https://oneglass.app/support/";
-pub const LINK_FEEDBACK_MAIL: &str = "mailto:support@oneglass.app";
-pub const LINK_APP_STORE_REVIEW: &str = "https://oneglass.app/support/#review";
+pub const LINK_WEBSITE: &str = "https://oneglass.name666.top";
+pub const LINK_VERSION_API: &str = "https://oneglass.name666.top/downloads/version.json";
+pub const LINK_MAC_DOWNLOAD: &str = "https://oneglass.name666.top/downloads/OneGlass-macOS-arm64.zip";
+pub const LINK_WIN_DOWNLOAD: &str = "https://oneglass.name666.top/downloads/OneGlass-Windows-x64.zip";
+pub const LINK_PRIVACY: &str = "https://oneglass.name666.top/#faqTitle";
+pub const LINK_SUPPORT: &str = "https://github.com/jimuzhe/OneGlass/issues";
+pub const LINK_FEEDBACK_MAIL: &str = "https://github.com/jimuzhe/OneGlass/issues";
+pub const LINK_APP_STORE_REVIEW: &str = "https://github.com/jimuzhe/OneGlass";
 
 pub fn lookup(locale: &str, key: &str) -> &'static str {
     match locale {
@@ -48,6 +51,9 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
             "builtInScreen" => "内置屏幕",
             "cancelBtn" => "取消",
             "changePin" => "更换",
+            "checkUpdatesBtn" => "检查更新",
+            "checkUpdatesTitle" => "软件更新",
+            "checkingUpdates" => "正在检查…",
             "cmdSwapOff" => "⌘ 映射为 Ctrl：关闭",
             "cmdSwapOn" => "⌘ 映射为 Ctrl：开启",
             "connectBtn" => "连接",
@@ -263,6 +269,11 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
             "transferFailed" => "传输失败 · {name}",
             "tuningTip" => "网络状态与画质调节",
             "unlockProLink" => "解锁永久版…",
+            "upToDateStatus" => "已是最新版本",
+            "upToDateToast" => "当前 v{ver} 已是最新版本",
+            "updateAvailableBtn" => "下载 v{ver}",
+            "updateCheckFailed" => "检查更新失败，请检查网络连接",
+            "updateFoundToast" => "发现新版本 v{ver}",
             "versionLabel" => "当前版本",
             "waitingConnect" => "{w} × {h} · 等待设备接入",
             "wifiBoostOpenBtn" => "查看指南",
@@ -324,6 +335,9 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
             "builtInScreen" => "內建螢幕",
             "cancelBtn" => "取消",
             "changePin" => "更換",
+            "checkUpdatesBtn" => "檢查更新",
+            "checkUpdatesTitle" => "軟體更新",
+            "checkingUpdates" => "正在檢查…",
             "cmdSwapOff" => "⌘ 映射為 Ctrl：關閉",
             "cmdSwapOn" => "⌘ 映射為 Ctrl：開啟",
             "connectBtn" => "連線",
@@ -539,6 +553,11 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
             "transferFailed" => "傳輸失敗 · {name}",
             "tuningTip" => "網路狀態與畫質調節",
             "unlockProLink" => "解鎖永久版…",
+            "upToDateStatus" => "已是最新版本",
+            "upToDateToast" => "目前 v{ver} 已是最新版本",
+            "updateAvailableBtn" => "下載 v{ver}",
+            "updateCheckFailed" => "檢查更新失敗，請檢查網路連線",
+            "updateFoundToast" => "發現新版本 v{ver}",
             "versionLabel" => "目前版本",
             "waitingConnect" => "{w} × {h} · 等待裝置接入",
             "wifiBoostOpenBtn" => "查看指南",
@@ -600,6 +619,9 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
             "builtInScreen" => "Built-in Display",
             "cancelBtn" => "Cancel",
             "changePin" => "Reset",
+            "checkUpdatesBtn" => "Check for Updates",
+            "checkUpdatesTitle" => "Software Update",
+            "checkingUpdates" => "Checking…",
             "cmdSwapOff" => "Map ⌘ to Ctrl: Off",
             "cmdSwapOn" => "Map ⌘ to Ctrl: On",
             "connectBtn" => "Connect",
@@ -815,6 +837,11 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
             "transferFailed" => "Failed · {name}",
             "tuningTip" => "Network & Stream Quality",
             "unlockProLink" => "Unlock Lifetime Pro…",
+            "upToDateStatus" => "Up to Date",
+            "upToDateToast" => "OneGlass v{ver} is up to date",
+            "updateAvailableBtn" => "Download v{ver}",
+            "updateCheckFailed" => "Could not check for updates",
+            "updateFoundToast" => "New version v{ver} is available",
             "versionLabel" => "Version",
             "waitingConnect" => "{w} × {h} · Waiting for connection",
             "wifiBoostOpenBtn" => "View Guide",
@@ -876,6 +903,9 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
             "builtInScreen" => "内蔵ディスプレイ",
             "cancelBtn" => "キャンセル",
             "changePin" => "変更",
+            "checkUpdatesBtn" => "アップデートを確認",
+            "checkUpdatesTitle" => "ソフトウェアアップデート",
+            "checkingUpdates" => "確認中…",
             "cmdSwapOff" => "⌘ を Ctrl に割当：オフ",
             "cmdSwapOn" => "⌘ を Ctrl に割当：オン",
             "connectBtn" => "接続",
@@ -1091,6 +1121,11 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
             "transferFailed" => "転送失敗 · {name}",
             "tuningTip" => "通信状態と画質調整",
             "unlockProLink" => "永久版をアンロック…",
+            "upToDateStatus" => "最新バージョンです",
+            "upToDateToast" => "OneGlass v{ver} は最新です",
+            "updateAvailableBtn" => "v{ver} をダウンロード",
+            "updateCheckFailed" => "アップデートの確認に失敗しました",
+            "updateFoundToast" => "新しいバージョン v{ver} が利用可能です",
             "versionLabel" => "バージョン",
             "waitingConnect" => "{w} × {h} · 接続待機中",
             "wifiBoostOpenBtn" => "手順を見る",

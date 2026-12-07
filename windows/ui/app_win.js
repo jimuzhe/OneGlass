@@ -22,6 +22,8 @@
     remoteFileRoot: 'downloads',
     remoteFileSubPath: '',
     pinSubmitting: false,
+    updateCheckState: 'idle',
+    latestAvailableVersion: null,
     server: null
   };
 
@@ -826,6 +828,7 @@
     document.getElementById('settingsPinValue').textContent = s.config.pinCode || '0000';
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
     document.getElementById('aboutVersionValue').textContent = s.version || '2.0.0';
+    renderUpdateRow();
 
     const lic = s.license || { status: 'pro', daysLeft: 14, unlocked: true };
     const licEl = document.getElementById('aboutLicenseValue');
@@ -846,6 +849,88 @@
       document.querySelectorAll('[data-debug-tier]').forEach((btn) => {
         btn.classList.toggle('active', btn.getAttribute('data-debug-tier') === lic.status);
       });
+    }
+  }
+
+  function compareSemVer(a, b) {
+    const pa = String(a || '0').replace(/^[vV]\s*/, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || '0').replace(/^[vV]\s*/, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const va = i < pa.length ? pa[i] : 0;
+      const vb = i < pb.length ? pb[i] : 0;
+      if (va !== vb) return va > vb ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function renderUpdateRow() {
+    const statusEl = document.getElementById('updateStatusText');
+    const btnEl = document.getElementById('checkUpdatesBtn');
+    if (!statusEl || !btnEl) return;
+
+    if (ui.updateCheckState === 'checking') {
+      statusEl.textContent = t('checkingUpdates');
+      statusEl.classList.remove('hidden');
+      btnEl.classList.add('hidden');
+    } else if (ui.updateCheckState === 'available' && ui.latestAvailableVersion) {
+      statusEl.classList.add('hidden');
+      btnEl.textContent = t('updateAvailableBtn', { ver: ui.latestAvailableVersion });
+      btnEl.classList.remove('hidden');
+    } else {
+      if (ui.updateCheckState === 'upToDate') {
+        statusEl.textContent = t('upToDateStatus');
+        statusEl.classList.remove('hidden');
+      } else {
+        statusEl.classList.add('hidden');
+      }
+      btnEl.textContent = t('checkUpdatesBtn');
+      btnEl.classList.remove('hidden');
+    }
+  }
+
+  async function checkForUpdates(manual) {
+    if (ui.updateCheckState === 'checking') return;
+    if (ui.updateCheckState === 'available' && ui.latestAvailableVersion && manual) {
+      rpc('open_link', { key: 'winDownload' });
+      return;
+    }
+    if (manual) {
+      ui.updateCheckState = 'checking';
+      renderUpdateRow();
+    }
+    const localVer = (ui.server && ui.server.version) || '2.0.0';
+    const apiUrl =
+      (localesBundle && localesBundle.appLinks && localesBundle.appLinks.versionApi) ||
+      'https://oneglass.name666.top/downloads/version.json';
+    try {
+      const resp = await fetch(apiUrl, { cache: 'no-store' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      const remoteVer = data && data.version ? String(data.version) : '';
+      if (!remoteVer) throw new Error('Invalid payload');
+
+      if (compareSemVer(remoteVer, localVer) > 0) {
+        ui.latestAvailableVersion = remoteVer;
+        ui.updateCheckState = 'available';
+        renderUpdateRow();
+        if (manual) {
+          rpc('show_toast', { text: t('updateFoundToast', { ver: remoteVer }) }).then(pollState);
+        }
+      } else {
+        ui.latestAvailableVersion = null;
+        ui.updateCheckState = 'upToDate';
+        renderUpdateRow();
+        if (manual) {
+          rpc('show_toast', { text: t('upToDateToast', { ver: localVer }) }).then(pollState);
+        }
+      }
+    } catch (_) {
+      if (manual) {
+        ui.updateCheckState = 'idle';
+        renderUpdateRow();
+        rpc('show_toast', { text: t('updateCheckFailed') }).then(pollState);
+      }
     }
   }
 
@@ -1361,6 +1446,12 @@
     document.getElementById('requirePinToggle').addEventListener('change', (e) => {
       rpc('update_config', { requirePinPairing: e.target.checked }).then(pollState);
     });
+    const chkUpdBtn = document.getElementById('checkUpdatesBtn');
+    if (chkUpdBtn) {
+      chkUpdBtn.addEventListener('click', () => {
+        checkForUpdates(true);
+      });
+    }
 
     function submitManualIp() {
       const inp = document.getElementById('manualIpInput');
@@ -1744,6 +1835,7 @@
     bindEvents();
     await pollState();
     setInterval(pollState, 350);
+    setTimeout(() => checkForUpdates(false), 4000);
   }
 
   boot();

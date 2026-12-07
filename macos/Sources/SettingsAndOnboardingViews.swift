@@ -564,6 +564,35 @@ struct SettingsAndAboutView: View {
         .padding(.top, 2)
 
         InsetSettingsSection(title: app.t("secAbout")) {
+            InsetSettingsRow(title: app.t("checkUpdatesTitle")) {
+                if app.updateCheckState == "checking" {
+                    Text(app.t("checkingUpdates"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                } else if app.updateCheckState == "available", let ver = app.latestAvailableVersion {
+                    Button(app.t("updateAvailableBtn", ["ver": ver])) {
+                        openExternal(AppLinks.macDownload)
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12.5, weight: .semibold))
+                } else {
+                    HStack(spacing: 8) {
+                        if app.updateCheckState == "upToDate" {
+                            Text(app.t("upToDateStatus"))
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Button(app.t("checkUpdatesBtn")) {
+                            app.checkForUpdates(manual: true)
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12.5, weight: .medium))
+                    }
+                }
+            }
+
+            Divider()
+
             InsetSettingsRow(title: app.t("licenseStatusLabel")) {
                 let lic = app.licenseState
                 HStack(spacing: 10) {

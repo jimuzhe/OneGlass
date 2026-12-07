@@ -135,6 +135,8 @@ final class AppController: ObservableObject {
     @Published var showPermissionsSheet: Bool = false
     @Published var requireAxInSheet: Bool = false
     @Published var toastMessage: String? = nil
+    @Published var updateCheckState: String = "idle" // "idle" | "checking" | "upToDate" | "available"
+    @Published var latestAvailableVersion: String? = nil
 
     private var liveScreenVerified: Bool = false
     var userDidOpenScreenSettings: Bool = false
@@ -377,6 +379,9 @@ final class AppController: ObservableObject {
         }
         if enableDiscovery {
             discovery.start()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                self?.checkForUpdates(manual: false)
+            }
         }
 
         statsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -828,6 +833,66 @@ final class AppController: ObservableObject {
         let nowSec = ProcessInfo.processInfo.systemUptime
         for p in peers {
             probePeerRTT(p, nowSec: nowSec)
+        }
+    }
+
+    var currentAppVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
+    }
+
+    nonisolated private static func compareSemVer(_ a: String, _ b: String) -> Int {
+        let pa = a.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")).split(separator: ".").map { Int($0) ?? 0 }
+        let pb = b.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")).split(separator: ".").map { Int($0) ?? 0 }
+        let count = max(pa.count, pb.count)
+        for i in 0..<count {
+            let va = i < pa.count ? pa[i] : 0
+            let vb = i < pb.count ? pb[i] : 0
+            if va != vb { return va > vb ? 1 : -1 }
+        }
+        return 0
+    }
+
+    func checkForUpdates(manual: Bool) {
+        if updateCheckState == "checking" { return }
+        guard let url = URL(string: AppLinks.versionApi) else { return }
+        if manual {
+            updateCheckState = "checking"
+        }
+        let localVer = currentAppVersion
+        Task {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
+            req.httpMethod = "GET"
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                      let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let remoteVer = obj["version"] as? String,
+                      !remoteVer.isEmpty else {
+                    if manual {
+                        self.updateCheckState = "idle"
+                        self.showToast(self.t("updateCheckFailed"))
+                    }
+                    return
+                }
+                if Self.compareSemVer(remoteVer, localVer) > 0 {
+                    self.latestAvailableVersion = remoteVer
+                    self.updateCheckState = "available"
+                    if manual {
+                        self.showToast(self.t("updateFoundToast", ["ver": remoteVer]))
+                    }
+                } else {
+                    self.latestAvailableVersion = nil
+                    self.updateCheckState = "upToDate"
+                    if manual {
+                        self.showToast(self.t("upToDateToast", ["ver": localVer]))
+                    }
+                }
+            } catch {
+                if manual {
+                    self.updateCheckState = "idle"
+                    self.showToast(self.t("updateCheckFailed"))
+                }
+            }
         }
     }
 }

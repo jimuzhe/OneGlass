@@ -178,6 +178,7 @@
         '<div class="og-sec-block">' +
         '  <div class="og-card-group">' +
         '    <div class="og-row"><span class="og-row-title">OneGlass</span><span class="og-row-right mono">v' + state.version + "</span></div>" +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogUpdateTitle") + '</span><button type="button" class="og-link-btn" id="demoCheckUpdateBtn">' + t("ogCheckUpdate") + "</button></div>" +
         '    <div class="og-row"><span class="og-row-title">' + t("ogAboutEdition") + '</span><span class="og-row-right mono">SwiftUI + Rust</span></div>' +
         "  </div>" +
         "</div>";
@@ -198,6 +199,9 @@
     if (state.view === "remote") {
       appWin.classList.add("hidden");
       remScreen.classList.remove("hidden");
+      if (window.matchMedia && window.matchMedia("(hover: none), (max-width: 640px)").matches) {
+        document.getElementById("ogRemoteHud").classList.add("visible");
+      }
       ctxLine.classList.remove("hidden");
       remHint.classList.remove("hidden");
       stackInline.classList.add("hidden");
@@ -381,12 +385,33 @@
       if (y <= 34) {
         remHud.classList.add("visible");
       } else if (y > 82 && !remHud.matches(":hover")) {
-        remHud.classList.remove("visible");
+        if (!window.matchMedia || !window.matchMedia("(hover: none), (max-width: 640px)").matches) {
+          remHud.classList.remove("visible");
+        }
       }
     });
     remScreen.addEventListener("mouseleave", () => {
-      remHud.classList.remove("visible");
+      if (!window.matchMedia || !window.matchMedia("(hover: none), (max-width: 640px)").matches) {
+        remHud.classList.remove("visible");
+      }
     });
+    remScreen.addEventListener("click", (e) => {
+      if (state.view !== "remote") return;
+      if (e.target && e.target.closest && e.target.closest("#ogRemoteHud")) return;
+      if (window.matchMedia && window.matchMedia("(hover: none), (max-width: 640px)").matches) {
+        remHud.classList.toggle("visible");
+      }
+    });
+
+    const settingsBody = document.getElementById("ogSettingsBody");
+    if (settingsBody) {
+      settingsBody.addEventListener("click", (e) => {
+        const tEl = e.target;
+        if (tEl && tEl.id === "demoCheckUpdateBtn") {
+          showWindowToast(t("ogUpToDateToast") + " (v" + state.version + ")");
+        }
+      });
+    }
 
     document.getElementById("remToggleFillBtn").addEventListener("click", () => {
       state.adaptiveFill = !state.adaptiveFill;

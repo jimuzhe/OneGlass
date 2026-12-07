@@ -2,11 +2,14 @@
 import Foundation
 
 enum AppLinks {
-    static let website = "https://oneglass.app"
-    static let privacy = "https://oneglass.app/privacy/"
-    static let support = "https://oneglass.app/support/"
-    static let feedbackMail = "mailto:support@oneglass.app"
-    static let appStoreReview = "https://oneglass.app/support/#review"
+    static let website = "https://oneglass.name666.top"
+    static let versionApi = "https://oneglass.name666.top/downloads/version.json"
+    static let macDownload = "https://oneglass.name666.top/downloads/OneGlass-macOS-arm64.zip"
+    static let winDownload = "https://oneglass.name666.top/downloads/OneGlass-Windows-x64.zip"
+    static let privacy = "https://oneglass.name666.top/#faqTitle"
+    static let support = "https://github.com/jimuzhe/OneGlass/issues"
+    static let feedbackMail = "https://github.com/jimuzhe/OneGlass/issues"
+    static let appStoreReview = "https://github.com/jimuzhe/OneGlass"
 }
 
 enum I18nCatalog {
@@ -51,6 +54,9 @@ enum I18nCatalog {
             "builtInScreen": "内置屏幕",
             "cancelBtn": "取消",
             "changePin": "更换",
+            "checkUpdatesBtn": "检查更新",
+            "checkUpdatesTitle": "软件更新",
+            "checkingUpdates": "正在检查…",
             "cmdSwapOff": "⌘ 映射为 Ctrl：关闭",
             "cmdSwapOn": "⌘ 映射为 Ctrl：开启",
             "connectBtn": "连接",
@@ -266,6 +272,11 @@ enum I18nCatalog {
             "transferFailed": "传输失败 · {name}",
             "tuningTip": "网络状态与画质调节",
             "unlockProLink": "解锁永久版…",
+            "upToDateStatus": "已是最新版本",
+            "upToDateToast": "当前 v{ver} 已是最新版本",
+            "updateAvailableBtn": "下载 v{ver}",
+            "updateCheckFailed": "检查更新失败，请检查网络连接",
+            "updateFoundToast": "发现新版本 v{ver}",
             "versionLabel": "当前版本",
             "waitingConnect": "{w} × {h} · 等待设备接入",
             "wifiBoostOpenBtn": "查看指南",
@@ -326,6 +337,9 @@ enum I18nCatalog {
             "builtInScreen": "內建螢幕",
             "cancelBtn": "取消",
             "changePin": "更換",
+            "checkUpdatesBtn": "檢查更新",
+            "checkUpdatesTitle": "軟體更新",
+            "checkingUpdates": "正在檢查…",
             "cmdSwapOff": "⌘ 映射為 Ctrl：關閉",
             "cmdSwapOn": "⌘ 映射為 Ctrl：開啟",
             "connectBtn": "連線",
@@ -541,6 +555,11 @@ enum I18nCatalog {
             "transferFailed": "傳輸失敗 · {name}",
             "tuningTip": "網路狀態與畫質調節",
             "unlockProLink": "解鎖永久版…",
+            "upToDateStatus": "已是最新版本",
+            "upToDateToast": "目前 v{ver} 已是最新版本",
+            "updateAvailableBtn": "下載 v{ver}",
+            "updateCheckFailed": "檢查更新失敗，請檢查網路連線",
+            "updateFoundToast": "發現新版本 v{ver}",
             "versionLabel": "目前版本",
             "waitingConnect": "{w} × {h} · 等待裝置接入",
             "wifiBoostOpenBtn": "查看指南",
@@ -601,6 +620,9 @@ enum I18nCatalog {
             "builtInScreen": "Built-in Display",
             "cancelBtn": "Cancel",
             "changePin": "Reset",
+            "checkUpdatesBtn": "Check for Updates",
+            "checkUpdatesTitle": "Software Update",
+            "checkingUpdates": "Checking…",
             "cmdSwapOff": "Map ⌘ to Ctrl: Off",
             "cmdSwapOn": "Map ⌘ to Ctrl: On",
             "connectBtn": "Connect",
@@ -816,6 +838,11 @@ enum I18nCatalog {
             "transferFailed": "Failed · {name}",
             "tuningTip": "Network & Stream Quality",
             "unlockProLink": "Unlock Lifetime Pro…",
+            "upToDateStatus": "Up to Date",
+            "upToDateToast": "OneGlass v{ver} is up to date",
+            "updateAvailableBtn": "Download v{ver}",
+            "updateCheckFailed": "Could not check for updates",
+            "updateFoundToast": "New version v{ver} is available",
             "versionLabel": "Version",
             "waitingConnect": "{w} × {h} · Waiting for connection",
             "wifiBoostOpenBtn": "View Guide",
@@ -876,6 +903,9 @@ enum I18nCatalog {
             "builtInScreen": "内蔵ディスプレイ",
             "cancelBtn": "キャンセル",
             "changePin": "変更",
+            "checkUpdatesBtn": "アップデートを確認",
+            "checkUpdatesTitle": "ソフトウェアアップデート",
+            "checkingUpdates": "確認中…",
             "cmdSwapOff": "⌘ を Ctrl に割当：オフ",
             "cmdSwapOn": "⌘ を Ctrl に割当：オン",
             "connectBtn": "接続",
@@ -1091,6 +1121,11 @@ enum I18nCatalog {
             "transferFailed": "転送失敗 · {name}",
             "tuningTip": "通信状態と画質調整",
             "unlockProLink": "永久版をアンロック…",
+            "upToDateStatus": "最新バージョンです",
+            "upToDateToast": "OneGlass v{ver} は最新です",
+            "updateAvailableBtn": "v{ver} をダウンロード",
+            "updateCheckFailed": "アップデートの確認に失敗しました",
+            "updateFoundToast": "新しいバージョン v{ver} が利用可能です",
             "versionLabel": "バージョン",
             "waitingConnect": "{w} × {h} · 接続待機中",
             "wifiBoostOpenBtn": "手順を見る",

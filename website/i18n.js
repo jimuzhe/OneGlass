@@ -71,6 +71,9 @@ window.ONEGLASS_WEB_I18N = {
     ogPermAx: "辅助功能控制",
     ogPermGranted: "已就绪",
     ogAboutEdition: "免费完整版 · 纯原生双端架构",
+    ogUpdateTitle: "软件更新",
+    ogCheckUpdate: "检查更新",
+    ogUpToDateToast: "当前已是最新版本",
 
     ogWifiModalTitle: "开启 5GHz 80MHz 频宽",
     ogWifiModalBody: "浏览器打开路由器后台（常见为 192.168.1.1，账号密码一般在路由器底部铭牌），进入「无线高级设置」，将 5GHz 频宽由 40MHz 改为 80MHz，即可稳定跑满 50–100 Mbps 超清画面。",
@@ -179,6 +182,9 @@ window.ONEGLASS_WEB_I18N = {
     ogPermAx: "輔助使用控制",
     ogPermGranted: "已就緒",
     ogAboutEdition: "免費完整版 · 純原生雙端架構",
+    ogUpdateTitle: "軟體更新",
+    ogCheckUpdate: "檢查更新",
+    ogUpToDateToast: "目前已是最新版本",
 
     ogWifiModalTitle: "開啟 5GHz 80MHz 頻寬",
     ogWifiModalBody: "瀏覽器開啟路由器後台（常見為 192.168.1.1，帳號密碼通常在路由器底部貼紙），進入「無線進階設定」，將 5GHz 頻寬由 40MHz 改為 80MHz，即可穩定跑滿 50–100 Mbps 超清畫面。",
@@ -287,6 +293,9 @@ window.ONEGLASS_WEB_I18N = {
     ogPermAx: "Accessibility Input",
     ogPermGranted: "Granted",
     ogAboutEdition: "Free Full Edition · Pure Native Dual-OS",
+    ogUpdateTitle: "Software Update",
+    ogCheckUpdate: "Check for Updates",
+    ogUpToDateToast: "OneGlass is up to date",
 
     ogWifiModalTitle: "Enable 5GHz 80MHz Channel Width",
     ogWifiModalBody: "Open your router admin page (often 192.168.1.1; login printed on the router label), go to Wireless Advanced Settings, and switch 5GHz channel width from 40MHz to 80MHz for sustained 50–100 Mbps streaming.",
@@ -395,6 +404,9 @@ window.ONEGLASS_WEB_I18N = {
     ogPermAx: "アクセシビリティ操作",
     ogPermGranted: "許可済み",
     ogAboutEdition: "完全無料フル版 · 純ネイティブ設計",
+    ogUpdateTitle: "ソフトウェアアップデート",
+    ogCheckUpdate: "アップデートを確認",
+    ogUpToDateToast: "最新バージョンです",
 
     ogWifiModalTitle: "ルーターの 5GHz 80MHz 設定",
     ogWifiModalBody: "ルーター管理画面（多くは 192.168.1.1、底面ラベル記載）の「無線詳細設定」で 5GHz 帯域幅を 40MHz から 80MHz に変更すると、50〜100 Mbps の高精細映像が安定します。",

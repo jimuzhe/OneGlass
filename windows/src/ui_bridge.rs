@@ -3,7 +3,9 @@ use crate::files::{
     fetch_remote_directory, parse_query_map, percent_encode, pull_remote_file_streaming,
     send_local_file_streaming, TransferProgress,
 };
-use crate::generated_i18n::{LINK_APP_STORE_REVIEW, LINK_PRIVACY, LINK_SUPPORT};
+use crate::generated_i18n::{
+    LINK_APP_STORE_REVIEW, LINK_PRIVACY, LINK_SUPPORT, LINK_WEBSITE, LINK_WIN_DOWNLOAD,
+};
 use crate::hub::HubEngine;
 use crate::input_win32::{open_external_target, write_clipboard_text};
 use crate::webview_host::{
@@ -501,9 +503,18 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             let url = match key {
                 "appStoreReview" => LINK_APP_STORE_REVIEW,
                 "privacy" => LINK_PRIVACY,
+                "winDownload" => LINK_WIN_DOWNLOAD,
+                "website" => LINK_WEBSITE,
                 _ => LINK_SUPPORT,
             };
             open_external_target(url);
+        }
+        "show_toast" => {
+            if let Some(msg) = req.get("text").and_then(|v| v.as_str()) {
+                if !msg.is_empty() {
+                    hub.show_toast(msg.to_string());
+                }
+            }
         }
         "open_gateway" => {
             let ips = hub.lan_ips.read().unwrap().clone();

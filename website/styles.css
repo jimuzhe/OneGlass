@@ -1096,17 +1096,271 @@ body {
 }
 
 @media (max-width: 720px) {
-  .features-grid {
-    grid-template-columns: 1fr;
-    gap: 40px;
-    padding-block: 52px 60px;
+  .frame {
+    padding-inline: 18px;
   }
+
+  .top-bar {
+    padding-top: 18px;
+    gap: 10px;
+  }
+
+  .top-nav-right {
+    gap: 10px;
+  }
+
+  .hero {
+    padding-top: 28px;
+    padding-bottom: 26px;
+  }
+
+  .hero h1 {
+    font-size: clamp(28px, 7.6vw, 38px);
+    line-height: 1.18;
+  }
+
+  .hero p {
+    font-size: 15px;
+    margin-bottom: 22px;
+  }
+
+  .hero-dual-meta {
+    font-size: 12px;
+    line-height: 1.5;
+    max-width: 340px;
+  }
+
+  .og-real-window {
+    height: auto;
+    min-height: 448px;
+  }
+
+  .og-win-topbar {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    row-gap: 8px;
+  }
+
   .og-settings-tabs {
     position: static;
     transform: none;
+    order: 3;
+    width: 100%;
+    display: flex;
   }
+
+  .og-stab {
+    flex: 1;
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 11.5px;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .og-self-pill,
   .og-pin-pill {
     display: none;
+  }
+
+  .og-home-stage {
+    padding: 8px 14px 18px;
+    gap: 13px;
+  }
+
+  .og-sculpture-wrap {
+    width: 100%;
+  }
+
+  .og-sculpture-bezel {
+    max-width: 100%;
+  }
+
+  .og-sculpture-screen {
+    width: min(338px, calc(100vw - 76px));
+    height: auto;
+    min-height: 156px;
+    aspect-ratio: 338 / 184;
+    padding: 12px;
+  }
+
+  .og-sculpture-card {
+    padding: 10px 16px;
+    max-width: 100%;
+  }
+
+  .og-hud-title {
+    font-size: 14.5px;
+  }
+
+  .og-action-row {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .og-inline-params {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 4px;
+  }
+
+  .og-settings-stage {
+    padding: 8px 12px 18px;
+  }
+
+  .og-row {
+    padding: 10px 12px;
+    gap: 12px;
+  }
+
+  .og-row-title {
+    font-size: 13px;
+  }
+
+  .og-row-sub {
+    font-size: 11.5px;
+  }
+
+  .og-footnote {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .og-toast {
+    max-width: calc(100% - 24px);
+    white-space: normal;
+    text-align: center;
+    line-height: 1.4;
+  }
+
+  .og-remote-window {
+    height: 416px;
+  }
+
+  .og-floating-hud {
+    max-width: calc(100% - 16px);
+    padding: 0 10px;
+    gap: 6px;
+    overflow-x: auto;
+  }
+
+  .rem-desktop-canvas {
+    width: 92%;
+    min-width: 0;
+  }
+
+  .rem-explorer-win {
+    width: calc(100% - 24px);
+    max-width: 430px;
+    margin-top: 62px;
+  }
+
+  .rem-exp-row {
+    padding: 8px 12px;
+    font-size: 12px;
+    gap: 8px;
+  }
+
+  .features-grid {
+    grid-template-columns: 1fr;
+    gap: 34px;
+    padding-block: 46px 48px;
+  }
+
+  .feature-cell h2 {
+    font-size: 21px;
+  }
+
+  .feature-cell p {
+    font-size: 14.5px;
+  }
+
+  .faq-section {
+    padding-bottom: 48px;
+  }
+
+  .faq-item summary {
+    font-size: 14.5px;
+    padding: 14px 0;
+  }
+
+  .faq-answer {
+    font-size: 14px;
+  }
+
+  .bottom-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding-block: 20px 32px;
+  }
+
+  .footer-links {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+}
+
+@media (max-width: 480px) {
+  .frame {
+    padding-inline: 16px;
+  }
+
+  .brand {
+    font-size: 15.5px;
+    gap: 8px;
+  }
+
+  .top-gh-link {
+    padding: 4px 9px;
+    font-size: 12.5px;
+  }
+
+  .lang-picker {
+    font-size: 13px;
+  }
+
+  .hero-actions {
+    width: 100%;
+  }
+
+  .hero-btn-pair {
+    width: 100%;
+    max-width: 320px;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .btn-download {
+    width: 100%;
+    height: 45px;
+  }
+
+  .og-btn-main,
+  .og-btn-sub {
+    height: 38px;
+    padding: 0 16px;
+  }
+
+  .og-fh-stat,
+  .og-floating-hud .og-fh-div:nth-of-type(2) {
+    display: none;
+  }
+
+  .stage-context {
+    font-size: 12.5px;
+    gap: 8px;
+    text-align: center;
+  }
+
+  .footer-links {
+    font-size: 12.5px;
+    gap: 7px;
   }
 }

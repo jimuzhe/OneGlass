@@ -1,10 +1,13 @@
 {
   "appLinks": {
-    "website": "https://oneglass.app",
-    "privacy": "https://oneglass.app/privacy/",
-    "support": "https://oneglass.app/support/",
-    "feedbackMail": "mailto:support@oneglass.app",
-    "appStoreReview": "https://oneglass.app/support/#review"
+    "website": "https://oneglass.name666.top",
+    "versionApi": "https://oneglass.name666.top/downloads/version.json",
+    "macDownload": "https://oneglass.name666.top/downloads/OneGlass-macOS-arm64.zip",
+    "winDownload": "https://oneglass.name666.top/downloads/OneGlass-Windows-x64.zip",
+    "privacy": "https://oneglass.name666.top/#faqTitle",
+    "support": "https://github.com/jimuzhe/OneGlass/issues",
+    "feedbackMail": "https://github.com/jimuzhe/OneGlass/issues",
+    "appStoreReview": "https://github.com/jimuzhe/OneGlass"
   },
   "locales": {
     "zh-Hans": {
@@ -280,7 +283,15 @@
       "wifiInlineFootnote": "提示：将路由器 5GHz 频宽调至 80MHz 可稳跑百兆原画",
       "permAxSheetTitle": "开启「辅助功能」以允许远程键鼠控制",
       "permPrimaryOpenAx": "打开「辅助功能」设置",
-      "axPermRequiredToast": "请在系统设置「辅助功能」中勾选 OneGlass 以启用远控键鼠"
+      "axPermRequiredToast": "请在系统设置「辅助功能」中勾选 OneGlass 以启用远控键鼠",
+      "checkUpdatesTitle": "软件更新",
+      "checkUpdatesBtn": "检查更新",
+      "checkingUpdates": "正在检查…",
+      "upToDateStatus": "已是最新版本",
+      "updateAvailableBtn": "下载 v{ver}",
+      "upToDateToast": "当前 v{ver} 已是最新版本",
+      "updateFoundToast": "发现新版本 v{ver}",
+      "updateCheckFailed": "检查更新失败，请检查网络连接"
     },
     "zh-Hant": {
       "appName": "OneGlass",
@@ -555,7 +566,15 @@
       "wifiInlineFootnote": "提示：將路由器 5GHz 頻寬調至 80MHz 可穩跑百兆原畫",
       "permAxSheetTitle": "開啟「輔助使用」以允許遠端鍵鼠控制",
       "permPrimaryOpenAx": "打開「輔助使用」設定",
-      "axPermRequiredToast": "請在系統設定「輔助使用」中勾選 OneGlass 以啟用遠端鍵鼠"
+      "axPermRequiredToast": "請在系統設定「輔助使用」中勾選 OneGlass 以啟用遠端鍵鼠",
+      "checkUpdatesTitle": "軟體更新",
+      "checkUpdatesBtn": "檢查更新",
+      "checkingUpdates": "正在檢查…",
+      "upToDateStatus": "已是最新版本",
+      "updateAvailableBtn": "下載 v{ver}",
+      "upToDateToast": "目前 v{ver} 已是最新版本",
+      "updateFoundToast": "發現新版本 v{ver}",
+      "updateCheckFailed": "檢查更新失敗，請檢查網路連線"
     },
     "en": {
       "appName": "OneGlass",
@@ -830,7 +849,15 @@
       "wifiInlineFootnote": "Tip: Set router 5GHz width to 80MHz for smooth 100Mbps streaming",
       "permAxSheetTitle": "Allow Accessibility for Remote Mouse & Keyboard",
       "permPrimaryOpenAx": "Open Accessibility Settings",
-      "axPermRequiredToast": "Enable OneGlass in System Settings > Accessibility for remote input"
+      "axPermRequiredToast": "Enable OneGlass in System Settings > Accessibility for remote input",
+      "checkUpdatesTitle": "Software Update",
+      "checkUpdatesBtn": "Check for Updates",
+      "checkingUpdates": "Checking…",
+      "upToDateStatus": "Up to Date",
+      "updateAvailableBtn": "Download v{ver}",
+      "upToDateToast": "OneGlass v{ver} is up to date",
+      "updateFoundToast": "New version v{ver} is available",
+      "updateCheckFailed": "Could not check for updates"
     },
     "ja": {
       "appName": "OneGlass",
@@ -1105,7 +1132,15 @@
       "wifiInlineFootnote": "ヒント：ルーターの 5GHz 帯域幅を 80MHz に設定すると 100Mbps が安定します",
       "permAxSheetTitle": "リモート操作には「アクセシビリティ」の許可が必要です",
       "permPrimaryOpenAx": "「アクセシビリティ」設定を開く",
-      "axPermRequiredToast": "システム設定「アクセシビリティ」で OneGlass をオンにしてください"
+      "axPermRequiredToast": "システム設定「アクセシビリティ」で OneGlass をオンにしてください",
+      "checkUpdatesTitle": "ソフトウェアアップデート",
+      "checkUpdatesBtn": "アップデートを確認",
+      "checkingUpdates": "確認中…",
+      "upToDateStatus": "最新バージョンです",
+      "updateAvailableBtn": "v{ver} をダウンロード",
+      "upToDateToast": "OneGlass v{ver} は最新です",
+      "updateFoundToast": "新しいバージョン v{ver} が利用可能です",
+      "updateCheckFailed": "アップデートの確認に失敗しました"
     }
   }
 }

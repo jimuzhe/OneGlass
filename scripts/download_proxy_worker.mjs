@@ -91,6 +91,7 @@ export default {
           headers: {
             "Content-Type": "application/json; charset=utf-8",
             "Cache-Control": "public, max-age=300",
+            "Access-Control-Allow-Origin": "*",
             "X-Content-Type-Options": "nosniff",
           },
         });
