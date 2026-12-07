@@ -94,7 +94,7 @@ python3 scripts/verify_v2.py
 
 仓库已配置完整的 GitHub Actions CI/CD（[`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 与 [`.github/workflows/release.yml`](./.github/workflows/release.yml)）：
 
-- **日常提交 / PR**：自动在 `macos-14` 与 `windows-latest` 原生运行器上编译双端程序，并执行四语词库对齐与无头网络协议端到端回归测试。
+- **日常提交 / PR**：自动在 `macos-latest` 与 `windows-latest` 原生运行器上编译双端程序，并执行四语词库对齐与无头网络协议端到端回归测试。
 - **一键发布新版本**：只需在本地运行一行命令：
   ```bash
   python3 scripts/release.py 2.0.1 --push

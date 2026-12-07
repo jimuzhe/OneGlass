@@ -12,8 +12,8 @@ concurrency:
 
 jobs:
   macos-build-and-verify:
-    name: macOS 14 arm64 Build & E2E Verify
-    runs-on: macos-14
+    name: macOS arm64 Build & E2E Verify
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
