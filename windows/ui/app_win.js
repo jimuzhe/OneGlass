@@ -833,6 +833,15 @@
       clamToggle.checked = Boolean(s.config.preventClamshellSleep);
     }
     document.getElementById('muteTargetSpeakersToggle').checked = Boolean(s.config.muteTargetSpeakers);
+    const volSlider = document.getElementById('displayVolumeSlider');
+    const volLabel = document.getElementById('displayVolumeValue');
+    if (volSlider && volLabel) {
+      const volPct = s.config.displayVolume !== undefined ? Number(s.config.displayVolume) : 100;
+      if (document.activeElement !== volSlider) {
+        volSlider.value = String(volPct);
+      }
+      volLabel.textContent = (document.activeElement === volSlider ? volSlider.value : String(volPct)) + '%';
+    }
     document.getElementById('settingsPinValue').textContent = s.config.pinCode || '0000';
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
     document.getElementById('aboutVersionValue').textContent = s.version || '2.1.0';
@@ -1454,6 +1463,16 @@
     document.getElementById('muteTargetSpeakersToggle').addEventListener('change', (e) => {
       rpc('update_config', { muteTargetSpeakers: e.target.checked }).then(pollState);
     });
+    const volEl = document.getElementById('displayVolumeSlider');
+    if (volEl) {
+      volEl.addEventListener('input', (e) => {
+        const lbl = document.getElementById('displayVolumeValue');
+        if (lbl) lbl.textContent = e.target.value + '%';
+      });
+      volEl.addEventListener('change', (e) => {
+        rpc('update_config', { displayVolume: Number(e.target.value) }).then(pollState);
+      });
+    }
     document.getElementById('regenPinBtn').addEventListener('click', () => {
       rpc('regen_pin').then(pollState);
     });

@@ -4,13 +4,17 @@
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
+#import <AudioToolbox/AudioServices.h>
 #import <IOKit/IOKitLib.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <limits.h>
+#include <math.h>
 #include <signal.h>
+#include <stdatomic.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -70,6 +74,17 @@ static AudioObjectID gAggID = kAudioObjectUnknown;
 static AudioDeviceIOProcID gIOProcID = NULL;
 static dispatch_queue_t gAudioQueue = NULL;
 static int gSilentRun = 0;
+
+static _Atomic(uint32_t) gTargetTapGainBits = 0x3F800000U; // 1.0f
+static _Atomic(int) gTapFollowsOutputVol = 1;
+static float gCurrentAppliedGain = 1.0f;
+static float gSoftwareFallbackVolume = 1.0f;
+static BOOL gSoftwareFallbackMuted = NO;
+static AudioObjectID gObservedOutputDevID = kAudioObjectUnknown;
+static AudioObjectPropertyListenerBlock gDefaultDevListener = nil;
+static AudioObjectPropertyListenerBlock gDevVolListener = nil;
+static dispatch_queue_t gVolMonitorQueue = NULL;
+static OGVolumeChangedBlock gVolChangedCallback = nil;
 
 static IOPMAssertionID gDisplaySleepAssertID = kIOPMNullAssertionID;
 static IOPMAssertionID gSystemSleepAssertID = kIOPMNullAssertionID;
@@ -570,6 +585,259 @@ void OGStopSystemAudioTap(void) {
     gSilentRun = 0;
 }
 
+static AudioObjectID getDefaultOutputAudioDevice(void) {
+    AudioObjectPropertyAddress addr = {
+        kAudioHardwarePropertyDefaultOutputDevice,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    AudioObjectID devID = kAudioObjectUnknown;
+    UInt32 sz = sizeof(devID);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &devID) != noErr) {
+        return kAudioObjectUnknown;
+    }
+    return devID;
+}
+
+static void storeAtomicTapGain(float vol, BOOL muted) {
+    float clamped = MAX(0.0f, MIN(1.0f, vol));
+    float gain = (muted || clamped <= 0.001f) ? 0.0f : powf(clamped, 1.65f);
+    uint32_t bits = 0;
+    memcpy(&bits, &gain, sizeof(bits));
+    atomic_store_explicit(&gTargetTapGainBits, bits, memory_order_relaxed);
+}
+
+static void queryOutputVolumeAndMute(float *outVol, BOOL *outMuted) {
+    AudioObjectID devID = getDefaultOutputAudioDevice();
+    float vol = gSoftwareFallbackVolume;
+    BOOL hasHwVol = NO;
+
+    if (devID != kAudioObjectUnknown) {
+        Float32 fval = 1.0f;
+        UInt32 sz = sizeof(fval);
+        AudioObjectPropertyAddress vmvAddr = {
+            kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            kAudioObjectPropertyScopeOutput,
+            kAudioObjectPropertyElementMain
+        };
+        if (AudioObjectHasProperty(devID, &vmvAddr) &&
+            AudioObjectGetPropertyData(devID, &vmvAddr, 0, NULL, &sz, &fval) == noErr) {
+            vol = MAX(0.0f, MIN(1.0f, fval));
+            hasHwVol = YES;
+        } else {
+            AudioObjectPropertyAddress sc0 = {
+                kAudioDevicePropertyVolumeScalar,
+                kAudioObjectPropertyScopeOutput,
+                kAudioObjectPropertyElementMain
+            };
+            sz = sizeof(fval);
+            if (AudioObjectHasProperty(devID, &sc0) &&
+                AudioObjectGetPropertyData(devID, &sc0, 0, NULL, &sz, &fval) == noErr) {
+                vol = MAX(0.0f, MIN(1.0f, fval));
+                hasHwVol = YES;
+            } else {
+                AudioObjectPropertyAddress sc1 = {
+                    kAudioDevicePropertyVolumeScalar,
+                    kAudioObjectPropertyScopeOutput,
+                    1
+                };
+                sz = sizeof(fval);
+                if (AudioObjectHasProperty(devID, &sc1) &&
+                    AudioObjectGetPropertyData(devID, &sc1, 0, NULL, &sz, &fval) == noErr) {
+                    vol = MAX(0.0f, MIN(1.0f, fval));
+                    hasHwVol = YES;
+                }
+            }
+        }
+    }
+
+    BOOL muted = hasHwVol ? (vol <= 0.001f) : gSoftwareFallbackMuted;
+    if (devID != kAudioObjectUnknown) {
+        AudioObjectPropertyAddress mAddr = {
+            kAudioDevicePropertyMute,
+            kAudioObjectPropertyScopeOutput,
+            kAudioObjectPropertyElementMain
+        };
+        UInt32 mval = 0;
+        UInt32 msz = sizeof(mval);
+        if (AudioObjectHasProperty(devID, &mAddr) &&
+            AudioObjectGetPropertyData(devID, &mAddr, 0, NULL, &msz, &mval) == noErr) {
+            muted = (mval != 0) || (vol <= 0.001f);
+        }
+    }
+
+    if (outVol) *outVol = vol;
+    if (outMuted) *outMuted = muted;
+}
+
+float OGGetEffectiveOutputVolume(BOOL *outMuted) {
+    float v = 1.0f;
+    BOOL m = NO;
+    queryOutputVolumeAndMute(&v, &m);
+    storeAtomicTapGain(v, m);
+    if (outMuted) *outMuted = m;
+    return v;
+}
+
+void OGSetEffectiveOutputVolume(float volumeScalar, BOOL muted) {
+    float v = MAX(0.0f, MIN(1.0f, volumeScalar));
+    gSoftwareFallbackVolume = v;
+    gSoftwareFallbackMuted = muted;
+    storeAtomicTapGain(v, muted);
+
+    AudioObjectID devID = getDefaultOutputAudioDevice();
+    if (devID == kAudioObjectUnknown) {
+        return;
+    }
+
+    Float32 fv = v;
+    AudioObjectPropertyAddress vmvAddr = {
+        kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    Boolean settable = false;
+    if (AudioObjectHasProperty(devID, &vmvAddr) &&
+        AudioObjectIsPropertySettable(devID, &vmvAddr, &settable) == noErr && settable) {
+        AudioObjectSetPropertyData(devID, &vmvAddr, 0, NULL, sizeof(fv), &fv);
+    } else {
+        for (UInt32 elem = 0; elem <= 2; elem++) {
+            AudioObjectPropertyAddress scAddr = {
+                kAudioDevicePropertyVolumeScalar,
+                kAudioObjectPropertyScopeOutput,
+                elem
+            };
+            Boolean elemSettable = false;
+            if (AudioObjectHasProperty(devID, &scAddr) &&
+                AudioObjectIsPropertySettable(devID, &scAddr, &elemSettable) == noErr && elemSettable) {
+                AudioObjectSetPropertyData(devID, &scAddr, 0, NULL, sizeof(fv), &fv);
+            }
+        }
+    }
+
+    AudioObjectPropertyAddress mAddr = {
+        kAudioDevicePropertyMute,
+        kAudioObjectPropertyScopeOutput,
+        kAudioObjectPropertyElementMain
+    };
+    Boolean mSettable = false;
+    if (AudioObjectHasProperty(devID, &mAddr) &&
+        AudioObjectIsPropertySettable(devID, &mAddr, &mSettable) == noErr && mSettable) {
+        UInt32 mv = (muted || v <= 0.001f) ? 1 : 0;
+        AudioObjectSetPropertyData(devID, &mAddr, 0, NULL, sizeof(mv), &mv);
+    }
+}
+
+void OGSetAudioTapFollowsOutputVolume(BOOL follows) {
+    atomic_store_explicit(&gTapFollowsOutputVol, follows ? 1 : 0, memory_order_relaxed);
+}
+
+static void detachDeviceVolumeListeners(void) {
+    if (gObservedOutputDevID == kAudioObjectUnknown || !gDevVolListener || !gVolMonitorQueue) {
+        gObservedOutputDevID = kAudioObjectUnknown;
+        return;
+    }
+    AudioObjectPropertySelector sels[3] = {
+        kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+        kAudioDevicePropertyVolumeScalar,
+        kAudioDevicePropertyMute
+    };
+    for (int i = 0; i < 3; i++) {
+        for (UInt32 elem = 0; elem <= 2; elem++) {
+            AudioObjectPropertyAddress addr = { sels[i], kAudioObjectPropertyScopeOutput, elem };
+            if (AudioObjectHasProperty(gObservedOutputDevID, &addr)) {
+                AudioObjectRemovePropertyListenerBlock(gObservedOutputDevID, &addr, gVolMonitorQueue, gDevVolListener);
+            }
+            if (sels[i] != kAudioDevicePropertyVolumeScalar) break;
+        }
+    }
+    gObservedOutputDevID = kAudioObjectUnknown;
+}
+
+static void attachDeviceVolumeListeners(void) {
+    detachDeviceVolumeListeners();
+    AudioObjectID devID = getDefaultOutputAudioDevice();
+    if (devID == kAudioObjectUnknown || !gDevVolListener || !gVolMonitorQueue) {
+        return;
+    }
+    gObservedOutputDevID = devID;
+    AudioObjectPropertySelector sels[3] = {
+        kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+        kAudioDevicePropertyVolumeScalar,
+        kAudioDevicePropertyMute
+    };
+    for (int i = 0; i < 3; i++) {
+        for (UInt32 elem = 0; elem <= 2; elem++) {
+            AudioObjectPropertyAddress addr = { sels[i], kAudioObjectPropertyScopeOutput, elem };
+            if (AudioObjectHasProperty(devID, &addr)) {
+                AudioObjectAddPropertyListenerBlock(devID, &addr, gVolMonitorQueue, gDevVolListener);
+            }
+            if (sels[i] != kAudioDevicePropertyVolumeScalar) break;
+        }
+    }
+}
+
+void OGStartSystemVolumeMonitor(OGVolumeChangedBlock callback) {
+    OGStopSystemVolumeMonitor();
+    if (!gVolMonitorQueue) {
+        gVolMonitorQueue = dispatch_queue_create("com.oneglass.volmonitor", DISPATCH_QUEUE_SERIAL);
+    }
+    gVolChangedCallback = [callback copy];
+
+    float initVol = 1.0f;
+    BOOL initMuted = NO;
+    queryOutputVolumeAndMute(&initVol, &initMuted);
+    storeAtomicTapGain(initVol, initMuted);
+
+    gDevVolListener = ^(UInt32 inNumberAddresses, const AudioObjectPropertyAddress *inAddresses) {
+        (void)inNumberAddresses;
+        (void)inAddresses;
+        float v = 1.0f;
+        BOOL m = NO;
+        queryOutputVolumeAndMute(&v, &m);
+        storeAtomicTapGain(v, m);
+        OGVolumeChangedBlock cb = gVolChangedCallback;
+        if (cb) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                cb(v, m);
+            });
+        }
+    };
+
+    gDefaultDevListener = ^(UInt32 inNumberAddresses, const AudioObjectPropertyAddress *inAddresses) {
+        (void)inNumberAddresses;
+        (void)inAddresses;
+        attachDeviceVolumeListeners();
+        if (gDevVolListener) {
+            AudioObjectPropertyAddress dummy = { 0, 0, 0 };
+            gDevVolListener(1, &dummy);
+        }
+    };
+
+    AudioObjectPropertyAddress defAddr = {
+        kAudioHardwarePropertyDefaultOutputDevice,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &defAddr, gVolMonitorQueue, gDefaultDevListener);
+    attachDeviceVolumeListeners();
+}
+
+void OGStopSystemVolumeMonitor(void) {
+    if (gDefaultDevListener && gVolMonitorQueue) {
+        AudioObjectPropertyAddress defAddr = {
+            kAudioHardwarePropertyDefaultOutputDevice,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &defAddr, gVolMonitorQueue, gDefaultDevListener);
+    }
+    detachDeviceVolumeListeners();
+    gDefaultDevListener = nil;
+    gDevVolListener = nil;
+    gVolChangedCallback = nil;
+}
+
 static NSArray<NSNumber *> *collectSelfAudioProcs(void) API_AVAILABLE(macos(14.2)) {
     NSMutableArray<NSNumber *> *excluded = [NSMutableArray array];
     AudioObjectPropertyAddress addr = {
@@ -664,6 +932,17 @@ BOOL OGStartSystemAudioTap(BOOL muteLocal, OGAudioPcmBlock callback) {
         }
 
         OGAudioPcmBlock cbCopy = [callback copy];
+        float startVol = 1.0f;
+        BOOL startMuted = NO;
+        queryOutputVolumeAndMute(&startVol, &startMuted);
+        storeAtomicTapGain(startVol, startMuted);
+        if (atomic_load_explicit(&gTapFollowsOutputVol, memory_order_relaxed) != 0) {
+            uint32_t initBits = atomic_load_explicit(&gTargetTapGainBits, memory_order_relaxed);
+            memcpy(&gCurrentAppliedGain, &initBits, sizeof(gCurrentAppliedGain));
+        } else {
+            gCurrentAppliedGain = 1.0f;
+        }
+
         AudioDeviceIOProcID procID = NULL;
         OSStatus st = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, gAudioQueue, ^(const AudioTimeStamp *inNow, const AudioBufferList *inInputData, const AudioTimeStamp *inInputTime, AudioBufferList *outOutputData, const AudioTimeStamp *inOutputTime) {
             if (!inInputData || inInputData->mNumberBuffers == 0) return;
@@ -676,11 +955,20 @@ BOOL OGStartSystemAudioTap(BOOL muteLocal, OGAudioPcmBlock callback) {
             uint32_t frames = ch == 2 ? (totalSamples / 2) : totalSamples;
             if (frames == 0) return;
 
+            float targetGain = 1.0f;
+            if (atomic_load_explicit(&gTapFollowsOutputVol, memory_order_relaxed) != 0) {
+                uint32_t bits = atomic_load_explicit(&gTargetTapGainBits, memory_order_relaxed);
+                memcpy(&targetGain, &bits, sizeof(targetGain));
+            }
+            float curGain = gCurrentAppliedGain;
+
             int16_t pcmChunk[320 * 2];
             uint32_t offset = 0;
             while (offset < frames) {
                 uint32_t take = MIN(320U, frames - offset);
                 float peak = 0.0f;
+                float gainDelta = targetGain - curGain;
+                float invTake = take > 0 ? (1.0f / (float)take) : 1.0f;
                 if (isFloatTap) {
                     const float *src0 = (const float *)b0->mData;
                     const float *src1 = (inInputData->mNumberBuffers >= 2 && inInputData->mBuffers[1].mData)
@@ -688,8 +976,9 @@ BOOL OGStartSystemAudioTap(BOOL muteLocal, OGAudioPcmBlock callback) {
                         : NULL;
                     for (uint32_t f = 0; f < take; f++) {
                         uint32_t idx = offset + f;
-                        float l = (ch == 2) ? src0[idx * 2] : src0[idx];
-                        float r = (ch == 2) ? src0[idx * 2 + 1] : (src1 ? src1[idx] : l);
+                        float g = curGain + gainDelta * ((float)(f + 1) * invTake);
+                        float l = ((ch == 2) ? src0[idx * 2] : src0[idx]) * g;
+                        float r = ((ch == 2) ? src0[idx * 2 + 1] : (src1 ? src1[idx] : ((ch == 2) ? src0[idx * 2] : src0[idx]))) * g;
                         if (!isfinite(l)) l = 0.0f;
                         if (!isfinite(r)) r = 0.0f;
                         float al = l < 0 ? -l : l;
@@ -708,21 +997,26 @@ BOOL OGStartSystemAudioTap(BOOL muteLocal, OGAudioPcmBlock callback) {
                         : NULL;
                     for (uint32_t f = 0; f < take; f++) {
                         uint32_t idx = offset + f;
-                        int16_t l = (ch == 2) ? src0[idx * 2] : src0[idx];
-                        int16_t r = (ch == 2) ? src0[idx * 2 + 1] : (src1 ? src1[idx] : l);
-                        float al = (l < 0 ? -(float)l : (float)l) / 32768.0f;
-                        float ar = (r < 0 ? -(float)r : (float)r) / 32768.0f;
+                        float g = curGain + gainDelta * ((float)(f + 1) * invTake);
+                        int16_t rawL = (ch == 2) ? src0[idx * 2] : src0[idx];
+                        int16_t rawR = (ch == 2) ? src0[idx * 2 + 1] : (src1 ? src1[idx] : rawL);
+                        float lf = MAX(-1.0f, MIN(1.0f, ((float)rawL / 32768.0f) * g));
+                        float rf = MAX(-1.0f, MIN(1.0f, ((float)rawR / 32768.0f) * g));
+                        float al = lf < 0 ? -lf : lf;
+                        float ar = rf < 0 ? -rf : rf;
                         if (al > peak) peak = al;
                         if (ar > peak) peak = ar;
-                        pcmChunk[f * 2] = l;
-                        pcmChunk[f * 2 + 1] = r;
+                        pcmChunk[f * 2] = (int16_t)(lf * 32767.0f);
+                        pcmChunk[f * 2 + 1] = (int16_t)(rf * 32767.0f);
                     }
                 }
+                curGain = targetGain;
                 if (peak >= 0.0003f) {
                     cbCopy(pcmChunk, take, sampleRate);
                 }
                 offset += take;
             }
+            gCurrentAppliedGain = curGain;
         });
 
         if (st != noErr || !procID) {

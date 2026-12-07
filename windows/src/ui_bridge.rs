@@ -438,6 +438,7 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
             "onboardingCompleted": cfg.onboarding_completed,
             "fps": cfg.display.fps,
             "bitrateMbps": cfg.display.bitrate_mbps,
+            "displayVolume": cfg.display.display_volume,
             "adaptiveAspectFill": cfg.display.adaptive_aspect_fill,
             "swapCmdCtrl": cfg.remote_options.swap_cmd_ctrl,
             "streamTargetAudio": cfg.remote_options.stream_target_audio,
@@ -567,6 +568,7 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
         "update_config" => {
             let mut stop_host = false;
             let mut mute_spk_change: Option<bool> = None;
+            let mut vol_change: Option<u32> = None;
             hub.config.update(|c| {
                 if let Some(name) = req.get("deviceName").and_then(|v| v.as_str()) {
                     let t = name.trim();
@@ -591,6 +593,11 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                 }
                 if let Some(br) = req.get("bitrateMbps").and_then(|v| v.as_u64()) {
                     c.display.bitrate_mbps = br as u32;
+                }
+                if let Some(vol) = req.get("displayVolume").and_then(|v| v.as_u64()) {
+                    let clamped = (vol as u32).min(100);
+                    c.display.display_volume = clamped;
+                    vol_change = Some(clamped);
                 }
                 if let Some(af) = req.get("adaptiveAspectFill").and_then(|v| v.as_bool()) {
                     c.display.adaptive_aspect_fill = af;
@@ -630,6 +637,11 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             }
             if let Some(ms) = mute_spk_change {
                 hub.set_inbound_speaker_mute(ms);
+            }
+            if let Some(vol) = vol_change {
+                if let Ok(p) = hub.audio_player.lock() {
+                    p.set_volume_percent(vol);
+                }
             }
             if let Some(pcs) = req.get("preventClamshellSleep").and_then(|v| v.as_bool()) {
                 hub.sync_power_state();

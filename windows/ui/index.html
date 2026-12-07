@@ -272,6 +272,13 @@
             <div class="group-caption" data-i18n="secAudio">Audio Routing</div>
             <div class="inset-group">
               <div class="group-row">
+                <span class="row-title" data-i18n="displayVolumeTitle">Display Audio Volume</span>
+                <div class="row-trailing-group">
+                  <input type="range" id="displayVolumeSlider" class="clean-range" min="0" max="100" value="100" />
+                  <span id="displayVolumeValue" class="vol-pct-label mono">100%</span>
+                </div>
+              </div>
+              <div class="group-row">
                 <span class="row-title" data-i18n="muteRemoteSpeaker">Mute Remote Speakers While Streaming</span>
                 <label class="apple-switch">
                   <input type="checkbox" id="muteTargetSpeakersToggle" checked />

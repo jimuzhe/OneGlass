@@ -262,6 +262,7 @@ pub struct HubEngine {
 
 impl HubEngine {
     pub fn new(config: Arc<ConfigStore>) -> Arc<Self> {
+        let init_vol = config.read().display.display_volume;
         Arc::new(Self {
             config,
             media_udp: RwLock::new(None),
@@ -311,7 +312,11 @@ impl HubEngine {
             remote_wait_idr: AtomicBool::new(true),
             remote_last_idr_req_ms: AtomicU64::new(0),
             remote_decoder: Mutex::new(None),
-            audio_player: Mutex::new(WasapiPcmPlayer::start()),
+            audio_player: {
+                let p = WasapiPcmPlayer::start();
+                p.set_volume_percent(init_vol);
+                Mutex::new(p)
+            },
             rx_bytes_accum: AtomicU64::new(0),
             rx_frames_accum: AtomicU32::new(0),
             live_fps: AtomicU32::new(0),

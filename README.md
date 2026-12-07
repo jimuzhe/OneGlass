@@ -71,7 +71,7 @@ swiftc -O -target arm64-apple-macosx14.0 \
   macos/Sources/*.swift macos/.build/NativeCoreBridge.o \
   -framework SwiftUI -framework AppKit -framework ScreenCaptureKit \
   -framework VideoToolbox -framework AVFoundation -framework CoreMedia \
-  -framework CoreVideo -framework CoreGraphics -framework CoreAudio -framework Carbon -framework IOKit \
+  -framework CoreVideo -framework CoreGraphics -framework CoreAudio -framework AudioToolbox -framework Carbon -framework IOKit \
   -o macos/.build/OneGlass
 ```
 

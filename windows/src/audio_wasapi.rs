@@ -298,6 +298,7 @@ where
 
 pub struct WasapiPcmPlayer {
     muted: Arc<AtomicBool>,
+    volume_pct: Arc<AtomicU32>,
     out_sample_rate: Arc<AtomicU32>,
     queue: Arc<Mutex<VecDeque<(f32, f32)>>>,
     running: Arc<AtomicBool>,
@@ -307,6 +308,7 @@ pub struct WasapiPcmPlayer {
 impl WasapiPcmPlayer {
     pub fn start() -> Self {
         let muted = Arc::new(AtomicBool::new(true));
+        let volume_pct = Arc::new(AtomicU32::new(100));
         let out_sample_rate = Arc::new(AtomicU32::new(48_000));
         let queue = Arc::new(Mutex::new(VecDeque::with_capacity(9600)));
         let running = Arc::new(AtomicBool::new(true));
@@ -332,11 +334,16 @@ impl WasapiPcmPlayer {
 
         Self {
             muted,
+            volume_pct,
             out_sample_rate,
             queue,
             running,
             worker,
         }
+    }
+
+    pub fn set_volume_percent(&self, pct: u32) {
+        self.volume_pct.store(pct.min(100), Ordering::Relaxed);
     }
 
     pub fn set_muted(&self, mute: bool) {
@@ -362,6 +369,17 @@ impl WasapiPcmPlayer {
         }
         let dst_rate = self.out_sample_rate.load(Ordering::Relaxed).max(8000);
         let eff_src = if src_rate >= 8000 { src_rate } else { 48_000 };
+        let pct = self.volume_pct.load(Ordering::Relaxed).min(100);
+        let gain: f32 = if pct == 0 {
+            0.0
+        } else if pct >= 100 {
+            1.0
+        } else {
+            ((pct as f32) / 100.0).powf(1.65)
+        };
+        if gain <= 0.0 {
+            return;
+        }
 
         if let Ok(mut q) = self.queue.lock() {
             if q.len() > 7200 {
@@ -371,9 +389,9 @@ impl WasapiPcmPlayer {
             if eff_src == dst_rate {
                 for i in 0..in_frames {
                     let off = i * 4;
-                    let l = i16::from_le_bytes([pcm_bytes[off], pcm_bytes[off + 1]]) as f32 / 32768.0;
+                    let l = (i16::from_le_bytes([pcm_bytes[off], pcm_bytes[off + 1]]) as f32 / 32768.0) * gain;
                     let r =
-                        i16::from_le_bytes([pcm_bytes[off + 2], pcm_bytes[off + 3]]) as f32 / 32768.0;
+                        (i16::from_le_bytes([pcm_bytes[off + 2], pcm_bytes[off + 3]]) as f32 / 32768.0) * gain;
                     q.push_back((l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0)));
                 }
             } else {
@@ -399,8 +417,8 @@ impl WasapiPcmPlayer {
                         / 32768.0;
 
                     q.push_back((
-                        (l0 + (l1 - l0) * frac).clamp(-1.0, 1.0),
-                        (r0 + (r1 - r0) * frac).clamp(-1.0, 1.0),
+                        ((l0 + (l1 - l0) * frac) * gain).clamp(-1.0, 1.0),
+                        ((r0 + (r1 - r0) * frac) * gain).clamp(-1.0, 1.0),
                     ));
                 }
             }

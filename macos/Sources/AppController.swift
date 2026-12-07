@@ -138,6 +138,9 @@ final class AppController: ObservableObject {
     @Published var updateCheckState: String = "idle" // "idle" | "checking" | "upToDate" | "available"
     @Published var latestAvailableVersion: String? = nil
     @Published var clamshellAwakeActive: Bool = false
+    @Published var displayAudioVolume: Double = 0.75
+    @Published var displayAudioMuted: Bool = false
+    var lastNonZeroDisplayVolume: Double = 0.75
 
     var isArmingClamshellGuard: Bool = false
     var wasPhysicalDisplayOnline: Bool = true
@@ -225,6 +228,38 @@ final class AppController: ObservableObject {
             showToast(t(enabled ? "fillModeOnToast" : "fillModeOffToast"))
         }
         objectWillChange.send()
+    }
+
+    func setDisplayAudioVolume(_ value: Double) {
+        let clamped = max(0.0, min(1.0, value))
+        let muted = clamped <= 0.005
+        if clamped > 0.05 {
+            lastNonZeroDisplayVolume = clamped
+        }
+        if abs(displayAudioVolume - clamped) >= 0.002 {
+            displayAudioVolume = clamped
+        }
+        if displayAudioMuted != muted {
+            displayAudioMuted = muted
+        }
+        OGSetEffectiveOutputVolume(Float(clamped), muted)
+    }
+
+    func toggleDisplayAudioMute() {
+        if displayAudioMuted || displayAudioVolume <= 0.005 {
+            let restore = max(0.15, lastNonZeroDisplayVolume)
+            setDisplayAudioVolume(restore)
+        } else {
+            displayAudioMuted = true
+            OGSetEffectiveOutputVolume(Float(displayAudioVolume), true)
+        }
+    }
+
+    func ensureDisplayAudioUnmutedWhenActivated() {
+        if displayAudioMuted || displayAudioVolume <= 0.005 {
+            let restore = max(0.25, lastNonZeroDisplayVolume)
+            setDisplayAudioVolume(restore)
+        }
     }
 
     var hasActiveStreamingOrControlSession: Bool {
@@ -355,6 +390,26 @@ final class AppController: ObservableObject {
 
     func startServices(ctrlPort: UInt16 = 42890, mediaPort: UInt16 = 42891, enableDiscovery: Bool = true) {
         wasPhysicalDisplayOnline = OGHasOnlinePhysicalDisplay()
+        var initMuted: ObjCBool = false
+        let initVol = Double(OGGetEffectiveOutputVolume(&initMuted))
+        displayAudioVolume = initVol
+        displayAudioMuted = initMuted.boolValue
+        if initVol > 0.05 {
+            lastNonZeroDisplayVolume = initVol
+        }
+        OGStartSystemVolumeMonitor { [weak self] vol, isMuted in
+            guard let self = self else { return }
+            let nextV = Double(vol)
+            if abs(self.displayAudioVolume - nextV) >= 0.005 {
+                self.displayAudioVolume = nextV
+            }
+            if self.displayAudioMuted != isMuted {
+                self.displayAudioMuted = isMuted
+            }
+            if nextV > 0.05 {
+                self.lastNonZeroDisplayVolume = nextV
+            }
+        }
         refreshPermissions()
         refreshMonitorsAndIPs()
         ensureBaseHostStacks()
@@ -551,6 +606,7 @@ final class AppController: ObservableObject {
             controlServer.sendToPeer(rem.deviceId, message: ["type": "remote_stop", "sessionId": sid])
         }
         OGStopSystemAudioTap()
+        OGStopSystemVolumeMonitor()
         OGDestroyVirtualDisplay()
         OGSetIdleSleepAssertion(false, "")
         OGDisarmClamshellGuard(configStore.clamshellGuardDirPath)

@@ -7,6 +7,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef void (^OGAudioPcmBlock)(const int16_t *interleavedStereo, uint32_t stereoFrames, uint32_t sampleRate);
+typedef void (^OGVolumeChangedBlock)(float volumeScalar, BOOL isMuted);
 
 void OGInstallSignalCleanupHandlers(void);
 
@@ -38,6 +39,11 @@ void OGDisarmClamshellGuard(NSString *guardDirPath);
 
 BOOL OGStartSystemAudioTap(BOOL muteLocal, OGAudioPcmBlock callback);
 void OGStopSystemAudioTap(void);
+void OGSetAudioTapFollowsOutputVolume(BOOL follows);
+void OGStartSystemVolumeMonitor(OGVolumeChangedBlock callback);
+void OGStopSystemVolumeMonitor(void);
+float OGGetEffectiveOutputVolume(BOOL * _Nullable outMuted);
+void OGSetEffectiveOutputVolume(float volumeScalar, BOOL muted);
 
 void OGInjectMouseMove(uint32_t targetDisplayID, BOOL useVirtualDisplay, double nx, double ny);
 void OGInjectMouseButton(uint32_t targetDisplayID, BOOL useVirtualDisplay, double nx, double ny, int button, BOOL isDown, int clickCount);

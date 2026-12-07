@@ -297,7 +297,9 @@
       "clamshellActiveInline": "合盖防休眠",
       "clamshellEnabledToast": "已开启连接期间合盖不休眠",
       "clamshellDisabledToast": "已恢复默认合盖休眠",
-      "clamshellAuthCancelledToast": "未完成系统授权，已保持默认合盖休眠"
+      "clamshellAuthCancelledToast": "未完成系统授权，已保持默认合盖休眠",
+      "displayVolumeTitle": "拓展屏音量",
+      "displayVolumeSub": "Mac 投屏时直接支持键盘音量键（F10 / F11 / F12）实时调节"
     },
     "zh-Hant": {
       "appName": "OneGlass",
@@ -586,7 +588,9 @@
       "clamshellActiveInline": "闔蓋防休眠",
       "clamshellEnabledToast": "已開啟連線期間闔蓋不休眠",
       "clamshellDisabledToast": "已恢復預設闔蓋休眠",
-      "clamshellAuthCancelledToast": "未完成系統授權，已保持預設闔蓋休眠"
+      "clamshellAuthCancelledToast": "未完成系統授權，已保持預設闔蓋休眠",
+      "displayVolumeTitle": "延伸螢幕音量",
+      "displayVolumeSub": "Mac 投影時直接支援鍵盤音量鍵（F10 / F11 / F12）即時調節"
     },
     "en": {
       "appName": "OneGlass",
@@ -875,7 +879,9 @@
       "clamshellActiveInline": "Lid-Closed Awake",
       "clamshellEnabledToast": "Lid-closed awake enabled for active sessions",
       "clamshellDisabledToast": "Restored default lid-close sleep",
-      "clamshellAuthCancelledToast": "Authorization canceled — keeping default lid-close sleep"
+      "clamshellAuthCancelledToast": "Authorization canceled — keeping default lid-close sleep",
+      "displayVolumeTitle": "Display Audio Volume",
+      "displayVolumeSub": "Syncs live with Mac keyboard volume keys (F10 / F11 / F12)"
     },
     "ja": {
       "appName": "OneGlass",
@@ -1164,7 +1170,9 @@
       "clamshellActiveInline": "閉蓋スリープ防止",
       "clamshellEnabledToast": "接続中の閉蓋スリープ防止を有効にしました",
       "clamshellDisabledToast": "通常の閉蓋スリープ設定に戻しました",
-      "clamshellAuthCancelledToast": "認証がキャンセルされたため、通常のスリープ設定を維持します"
+      "clamshellAuthCancelledToast": "認証がキャンセルされたため、通常のスリープ設定を維持します",
+      "displayVolumeTitle": "拡張ディスプレイ音量",
+      "displayVolumeSub": "Mac 投影時はキーボードの音量キー（F10 / F11 / F12）とリアルタイム連動"
     }
   }
 }

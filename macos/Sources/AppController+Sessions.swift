@@ -516,6 +516,7 @@ extension AppController {
         }
 
         let muteLocal = wantExtendAudio ? true : configStore.data.remoteOptions.muteTargetSpeakers
+        OGSetAudioTapFollowsOutputVolume(wantExtendAudio)
         _ = OGStartSystemAudioTap(muteLocal) { [weak self] pcmPtr, frames, sampleRate in
             guard let self = self else { return }
             if self.outboundExtendSessionHash != 0 {

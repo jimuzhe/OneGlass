@@ -431,6 +431,9 @@ struct SettingsAndAboutView: View {
                     get: { app.configStore.data.extendOptions.playAudioOnDisplay },
                     set: { v in
                         app.configStore.data.extendOptions.playAudioOnDisplay = v
+                        if v {
+                            app.ensureDisplayAudioUnmutedWhenActivated()
+                        }
                         app.configStore.save()
                         app.syncSystemAudioTap()
                         app.objectWillChange.send()
@@ -439,6 +442,41 @@ struct SettingsAndAboutView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+            }
+
+            Divider()
+
+            InsetSettingsRow(title: app.t("displayVolumeTitle"), subtitle: app.t("displayVolumeSub")) {
+                HStack(spacing: 8) {
+                    Button(action: { app.toggleDisplayAudioMute() }) {
+                        Image(systemName: (app.displayAudioMuted || app.displayAudioVolume <= 0.005)
+                            ? "speaker.slash.fill"
+                            : (app.displayAudioVolume < 0.35 ? "speaker.wave.1.fill" : (app.displayAudioVolume < 0.7 ? "speaker.wave.2.fill" : "speaker.wave.3.fill")))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle((app.displayAudioMuted || app.displayAudioVolume <= 0.005) ? .secondary : .primary)
+                            .frame(width: 16)
+                    }
+                    .buttonStyle(.plain)
+
+                    Slider(
+                        value: Binding(
+                            get: { app.displayAudioMuted ? 0.0 : app.displayAudioVolume },
+                            set: { app.setDisplayAudioVolume($0) }
+                        ),
+                        in: 0.0...1.0
+                    )
+                    .controlSize(.small)
+                    .frame(width: 108)
+
+                    Text(
+                        (app.displayAudioMuted || app.displayAudioVolume <= 0.005)
+                            ? "0%"
+                            : "\(Int((app.displayAudioVolume * 100.0).rounded()))%"
+                    )
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, alignment: .trailing)
+                }
             }
 
             Divider()

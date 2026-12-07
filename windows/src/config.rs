@@ -124,8 +124,14 @@ pub struct DisplaySettings {
     pub bitrate_mbps: u32,
     #[serde(rename = "audioToDisplay", default)]
     pub audio_to_display: bool,
+    #[serde(rename = "displayVolume", default = "default_volume")]
+    pub display_volume: u32,
     #[serde(rename = "adaptiveAspectFill", default = "default_true")]
     pub adaptive_aspect_fill: bool,
+}
+
+fn default_volume() -> u32 {
+    100
 }
 
 fn default_mode() -> String {
@@ -153,6 +159,7 @@ impl Default for DisplaySettings {
             fps: default_fps(),
             bitrate_mbps: default_bitrate(),
             audio_to_display: false,
+            display_volume: default_volume(),
             adaptive_aspect_fill: true,
         }
     }

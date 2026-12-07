@@ -958,6 +958,20 @@ body.platform-win32 .topbar {
   margin-left: auto;
 }
 
+.clean-range {
+  width: 112px;
+  height: 4px;
+  accent-color: var(--accent-blue, #007aff);
+  cursor: pointer;
+}
+
+.vol-pct-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 36px;
+  text-align: right;
+}
+
 .row-trailing-group {
   display: inline-flex;
   align-items: center;
