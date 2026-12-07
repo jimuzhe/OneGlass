@@ -94,12 +94,12 @@ python3 scripts/verify_v2.py
 
 仓库已配置完整的 GitHub Actions CI/CD（[`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 与 [`.github/workflows/release.yml`](./.github/workflows/release.yml)）：
 
-- **日常提交 / PR**：自动在 `macos-latest` 与 `windows-latest` 原生运行器上编译双端程序，并执行四语词库对齐与无头网络协议端到端回归测试。
-- **一键发布新版本**：只需在本地运行一行命令：
+- **日常提交 / PR**：自动执行四语词库对齐、脱敏审计、前端与 SEO 结构化数据校验，并在 `windows-latest` 原生运行器上编译 `OneGlass.exe`。
+- **一键发布新版本（含 Apple Developer ID 签名包 + GitHub Release + 官网 CDN 同步）**：
   ```bash
-  python3 scripts/release.py 2.0.1 --push
+  python3 scripts/release.py 2.0.1 --publish
   ```
-  脚本会自动同步更新 `VERSION`、`Cargo.toml`、双端关于页版本号与官网结构化数据，提交并推送 `v2.0.1` Tag；GitHub Actions 随后会自动构建双端安装包、生成 `SHA256SUMS.txt` 并发布到 **GitHub Releases**（若在仓库 Secrets 中配置了 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，还会同步更新官网与 CDN 下载直链）。
+  一条命令会自动同步更新 `VERSION`、`Cargo.toml`、双端关于页版本号与官网结构化数据，编译签名双端安装包、生成 `SHA256SUMS.txt`、推送 `v2.0.1` Tag、上传 **GitHub Releases** 附件并同步部署到 `https://oneglass.name666.top`（也可使用 `--push` 仅推送 Tag 触发云端 Windows 自动发版流水线）。
 
 ---
 

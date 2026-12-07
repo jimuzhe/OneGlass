@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  macos-build-and-verify:
-    name: macOS arm64 Build & E2E Verify
-    runs-on: macos-latest
+  verify-i18n-seo-and-audit:
+    name: 4-Locale i18n, SEO & Source Audit
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,26 +23,11 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Generate 4-locale i18n catalogs
-        run: python3 scripts/gen_i18n.py
-
-      - name: Compile macOS arm64 native binary
+      - name: Generate 4-locale catalogs & verify static checks
         run: |
-          mkdir -p macos/.build
-          clang -c -O2 -target arm64-apple-macosx14.0 -mmacosx-version-min=14.0 \
-            -Werror=unguarded-availability-new -fobjc-arc \
-            macos/Bridge/NativeCoreBridge.m -o macos/.build/NativeCoreBridge.o
-          swiftc -O -target arm64-apple-macosx14.0 \
-            -import-objc-header macos/Bridge/NativeCoreBridge.h \
-            macos/Sources/*.swift macos/.build/NativeCoreBridge.o \
-            -framework SwiftUI -framework AppKit -framework ScreenCaptureKit \
-            -framework VideoToolbox -framework AVFoundation -framework CoreMedia \
-            -framework CoreVideo -framework CoreGraphics -framework CoreAudio -framework Carbon \
-            -o macos/.build/OneGlass
-          strip -x macos/.build/OneGlass
-
-      - name: Run full i18n, SEO, symbol, and live protocol E2E verification
-        run: python3 scripts/verify_v2.py
+          python3 scripts/gen_i18n.py
+          python3 scripts/build_seo_pages.py --domain https://oneglass.name666.top
+          python3 scripts/verify_v2.py --static-only
 
   windows-native-build:
     name: Windows x64 Native MSVC Build

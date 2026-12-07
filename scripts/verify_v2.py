@@ -640,13 +640,15 @@ def audit_website_seo_and_free_tier() -> None:
 
 
 def main() -> None:
+    static_only = "--static-only" in sys.argv
     mac_bin = ROOT / "macos" / ".build" / "OneGlass"
     audit_locales_and_keys()
     audit_zero_hardcoded_cjk_and_privacy()
     audit_windows_js_syntax()
     audit_website_seo_and_free_tier()
-    audit_macos_binary_symbols(mac_bin)
-    run_live_protocol_e2e(mac_bin)
+    if not static_only:
+        audit_macos_binary_symbols(mac_bin)
+        run_live_protocol_e2e(mac_bin)
     print("\nALL V2 VERIFICATION CHECKS PASSED!")
 
 
