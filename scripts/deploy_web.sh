@@ -12,4 +12,4 @@ rm -rf dist/cf-pages
 mkdir -p dist/cf-pages
 rsync -aL website/ dist/cf-pages/
 
-CI=true npx wrangler deploy
+CI=true npx --prefer-offline -y wrangler deploy
