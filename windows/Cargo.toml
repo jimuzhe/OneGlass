@@ -1,6 +1,6 @@
 [package]
 name = "oneglass"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 description = "OneGlass Native LAN Extended Display & Zero-Cursor-Conflict Remote Control"
 
