@@ -25,10 +25,12 @@ Free, open-source, ultra-lightweight (~1 MB) native wireless extended display, m
    - **Windows** 基于 `Windows.Graphics.Capture` 原生设置 `IsCursorCaptureEnabled(false)`；**macOS** 基于 `ScreenCaptureKit` 设置 `showsCursor = false`。受控电脑显示器上的物理鼠标始终正常可见，远控端支持自动隐藏暗色顶栏、Command / Ctrl 智能映射与局域网拖拽直传大文件。
 3. **多机 LIFO 显示器接力栈（Multi-PC Display Handoff）**
    - 多台笔记本共享桌面同一块大屏时支持随时抢占接管；当前设备断开或合盖后，大屏自动无缝恢复至上一台电脑的画面与系统声音。
-4. **纯内网点对点硬件直连（100% Local LAN P2P）**
+4. **笔记本合盖不休眠与虚拟屏自动接管（Session-Scoped Clamshell Awake Mode）**
+   - **macOS**（电池与外接电源均支持）与 **Windows 10/11** 双端支持「笔记本合盖不休眠」：仅在投屏或远控连接期间生效，macOS 内置屏幕合盖下线时自动由 `OneGlass Display` 虚拟屏无缝接管画面与键鼠，断开、退出或进程异常终止后 1 秒内自动恢复系统默认休眠策略（放回背包不发热）。
+5. **纯内网点对点硬件直连（100% Local LAN P2P）**
    - 双端采用无 B 帧低延迟 H.264 硬件编解码（macOS `VideoToolbox` + `AVSampleBufferDisplayLayer`；Windows `Media Foundation` + WebCodecs D3D11VA）与 48kHz 系统音频同步（macOS `CoreAudio Process Tap` / Windows `WASAPI Loopback`）。
    - 首次输入一次 4 位连接码完成 `HMAC-SHA256` 配对，后续同网秒连；画面、音频与文件全程不经过任何云服务器。
-5. **原生 4 语言支持（4-Locale Native Parity）**
+6. **原生 4 语言支持（4-Locale Native Parity）**
    - 内置简体中文（`zh-Hans`）、繁体中文（`zh-Hant`）、English（`en`）、日本語（`ja`），支持跟随系统或应用内实时切换。
 
 ---
@@ -69,7 +71,7 @@ swiftc -O -target arm64-apple-macosx14.0 \
   macos/Sources/*.swift macos/.build/NativeCoreBridge.o \
   -framework SwiftUI -framework AppKit -framework ScreenCaptureKit \
   -framework VideoToolbox -framework AVFoundation -framework CoreMedia \
-  -framework CoreVideo -framework CoreGraphics -framework CoreAudio -framework Carbon \
+  -framework CoreVideo -framework CoreGraphics -framework CoreAudio -framework Carbon -framework IOKit \
   -o macos/.build/OneGlass
 ```
 

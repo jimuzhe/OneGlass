@@ -224,6 +224,14 @@ pub struct AppConfig {
     pub language: String,
     #[serde(rename = "isDisplayHost", default = "default_true")]
     pub is_display_host: bool,
+    #[serde(rename = "preventClamshellSleep", default)]
+    pub prevent_clamshell_sleep: bool,
+    #[serde(
+        rename = "savedLidAction",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub saved_lid_action: Option<[u32; 2]>,
     #[serde(rename = "pinCode", default)]
     pub pin_code: String,
     #[serde(rename = "requirePinPairing", default = "default_true")]
@@ -321,6 +329,8 @@ impl ConfigStore {
             device_name: format!("Windows PC {}", suffix),
             language: "auto".to_string(),
             is_display_host: true,
+            prevent_clamshell_sleep: false,
+            saved_lid_action: None,
             pin_code: format!("{:04}", rng.gen_range(1000..=9999)),
             require_pin_pairing: true,
             onboarding_completed: true, // Windows needs zero OS TCC prompts

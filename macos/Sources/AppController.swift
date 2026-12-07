@@ -137,6 +137,12 @@ final class AppController: ObservableObject {
     @Published var toastMessage: String? = nil
     @Published var updateCheckState: String = "idle" // "idle" | "checking" | "upToDate" | "available"
     @Published var latestAvailableVersion: String? = nil
+    @Published var clamshellAwakeActive: Bool = false
+
+    var isArmingClamshellGuard: Bool = false
+    var wasPhysicalDisplayOnline: Bool = true
+    var inboundRemoteUsesVirtualDisplay: Bool = false
+    private let clamshellAuthQueue = DispatchQueue(label: "com.oneglass.clamshell.auth", qos: .userInitiated)
 
     private var liveScreenVerified: Bool = false
     var userDidOpenScreenSettings: Bool = false
@@ -221,6 +227,104 @@ final class AppController: ObservableObject {
         objectWillChange.send()
     }
 
+    var hasActiveStreamingOrControlSession: Bool {
+        extendStatus == "active"
+            || extendStatus == "connecting"
+            || remoteSessionId != nil
+            || activeStageSessionHash != 0
+            || inboundRemoteSessionId != nil
+    }
+
+    func setPreventClamshellSleep(_ enabled: Bool) {
+        let dir = configStore.clamshellGuardDirPath
+        if !enabled {
+            configStore.data.preventClamshellSleep = false
+            configStore.save()
+            OGSetClamshellSessionActive(dir, false)
+            OGDisarmClamshellGuard(dir)
+            if clamshellAwakeActive { clamshellAwakeActive = false }
+            showToast(t("clamshellDisabledToast"))
+            objectWillChange.send()
+            return
+        }
+
+        if isArmingClamshellGuard { return }
+        if OGIsClamshellGuardArmed(dir) {
+            configStore.data.preventClamshellSleep = true
+            configStore.save()
+            syncPowerAndClamshellState()
+            showToast(t("clamshellEnabledToast"))
+            objectWillChange.send()
+            return
+        }
+
+        isArmingClamshellGuard = true
+        configStore.data.preventClamshellSleep = true
+        objectWillChange.send()
+
+        clamshellAuthQueue.async { [weak self] in
+            let ok = OGEnsureClamshellGuardArmed(dir)
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.isArmingClamshellGuard = false
+                if ok {
+                    self.configStore.data.preventClamshellSleep = true
+                    self.configStore.save()
+                    self.syncPowerAndClamshellState()
+                    self.showToast(self.t("clamshellEnabledToast"))
+                } else {
+                    self.configStore.data.preventClamshellSleep = false
+                    self.configStore.save()
+                    OGDisarmClamshellGuard(dir)
+                    if self.clamshellAwakeActive { self.clamshellAwakeActive = false }
+                    self.showToast(self.t("clamshellAuthCancelledToast"))
+                }
+                self.objectWillChange.send()
+            }
+        }
+    }
+
+    func syncPowerAndClamshellState() {
+        let active = hasActiveStreamingOrControlSession
+        OGSetIdleSleepAssertion(active, "OneGlass Active Session")
+
+        let dir = configStore.clamshellGuardDirPath
+        let wantClamshell = active && configStore.data.preventClamshellSleep
+        if !wantClamshell {
+            OGSetClamshellSessionActive(dir, false)
+            if clamshellAwakeActive {
+                clamshellAwakeActive = false
+            }
+            return
+        }
+
+        if OGIsClamshellGuardArmed(dir) {
+            OGSetClamshellSessionActive(dir, true)
+            if !clamshellAwakeActive {
+                clamshellAwakeActive = true
+            }
+        } else if !isArmingClamshellGuard && NSApp != nil {
+            isArmingClamshellGuard = true
+            clamshellAuthQueue.async { [weak self] in
+                let ok = OGEnsureClamshellGuardArmed(dir)
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    self.isArmingClamshellGuard = false
+                    if ok {
+                        self.syncPowerAndClamshellState()
+                    } else {
+                        self.configStore.data.preventClamshellSleep = false
+                        self.configStore.save()
+                        OGDisarmClamshellGuard(dir)
+                        if self.clamshellAwakeActive { self.clamshellAwakeActive = false }
+                        self.showToast(self.t("clamshellAuthCancelledToast"))
+                        self.objectWillChange.send()
+                    }
+                }
+            }
+        }
+    }
+
     func t(_ key: String, _ vars: [String: String] = [:]) -> String {
         I18nCatalog.tr(locale, key, vars)
     }
@@ -250,6 +354,7 @@ final class AppController: ObservableObject {
     }
 
     func startServices(ctrlPort: UInt16 = 42890, mediaPort: UInt16 = 42891, enableDiscovery: Bool = true) {
+        wasPhysicalDisplayOnline = OGHasOnlinePhysicalDisplay()
         refreshPermissions()
         refreshMonitorsAndIPs()
         ensureBaseHostStacks()
@@ -397,7 +502,7 @@ final class AppController: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.refreshMonitorsAndIPs()
+                    self?.handleScreenParametersChanged()
                 }
             }
         }
@@ -447,6 +552,8 @@ final class AppController: ObservableObject {
         }
         OGStopSystemAudioTap()
         OGDestroyVirtualDisplay()
+        OGSetIdleSleepAssertion(false, "")
+        OGDisarmClamshellGuard(configStore.clamshellGuardDirPath)
         audioPlayer.stop()
         discovery.stop()
         controlServer.stop()
@@ -795,6 +902,7 @@ final class AppController: ObservableObject {
             || activeStageSessionHash != 0
             || inboundRemoteSessionId != nil)
         discovery.setStreamingActive(isStreamingNow)
+        syncPowerAndClamshellState()
 
         if remoteSessionId != nil {
             let nextMbps = (Double(rxBytesAccum * 8) / 1_000_000.0 * 10).rounded() / 10

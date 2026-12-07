@@ -432,6 +432,7 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
             "deviceName": cfg.device_name,
             "language": cfg.language,
             "isDisplayHost": cfg.is_display_host,
+            "preventClamshellSleep": cfg.prevent_clamshell_sleep,
             "pinCode": cfg.pin_code,
             "requirePinPairing": cfg.require_pin_pairing,
             "onboardingCompleted": cfg.onboarding_completed,
@@ -443,6 +444,7 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
             "muteTargetSpeakers": cfg.remote_options.mute_target_speakers,
         },
         "stageFillScreen": hub.stage_fill_screen.load(Ordering::Relaxed),
+        "clamshellAwakeActive": hub.clamshell_awake_active.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
         "license": {
             "status": lic.status,
@@ -581,6 +583,9 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                         stop_host = true;
                     }
                 }
+                if let Some(pcs) = req.get("preventClamshellSleep").and_then(|v| v.as_bool()) {
+                    c.prevent_clamshell_sleep = pcs;
+                }
                 if let Some(fps) = req.get("fps").and_then(|v| v.as_u64()) {
                     c.display.fps = fps as u32;
                 }
@@ -625,6 +630,20 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             }
             if let Some(ms) = mute_spk_change {
                 hub.set_inbound_speaker_mute(ms);
+            }
+            if let Some(pcs) = req.get("preventClamshellSleep").and_then(|v| v.as_bool()) {
+                hub.sync_power_state();
+                hub.show_toast(
+                    tr(
+                        locale,
+                        if pcs {
+                            "clamshellEnabledToast"
+                        } else {
+                            "clamshellDisabledToast"
+                        },
+                    )
+                    .to_string(),
+                );
             }
             if let Some(af) = req.get("adaptiveAspectFill").and_then(|v| v.as_bool()) {
                 hub.stage_fill_screen.store(af, Ordering::Relaxed);

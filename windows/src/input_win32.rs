@@ -33,6 +33,82 @@ pub fn enable_per_monitor_dpi_v2() {
     }
 }
 
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawGuid {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+// GUID_SYSTEM_BUTTON_SUBGROUP: 4f971e89-eebd-4455-a8de-9e59040e7347
+#[cfg(windows)]
+const GUID_SUB_BUTTONS: RawGuid = RawGuid {
+    data1: 0x4f97_1e89,
+    data2: 0xeebd,
+    data3: 0x4455,
+    data4: [0xa8, 0xde, 0x9e, 0x59, 0x04, 0x0e, 0x73, 0x47],
+};
+
+// GUID_LIDCLOSE_ACTION: 5ca83367-6e45-459f-a27b-476b1d01c936
+// 0 = Do Nothing, 1 = Sleep, 2 = Hibernate, 3 = Shut down
+#[cfg(windows)]
+const GUID_LIDCLOSE_ACTION: RawGuid = RawGuid {
+    data1: 0x5ca8_3367,
+    data2: 0x6e45,
+    data3: 0x459f,
+    data4: [0xa2, 0x7b, 0x47, 0x6b, 0x1d, 0x01, 0xc9, 0x36],
+};
+
+#[cfg(windows)]
+#[link(name = "powrprof")]
+extern "system" {
+    fn PowerGetActiveScheme(
+        user_root_power_key: *mut core::ffi::c_void,
+        active_policy_guid: *mut *mut RawGuid,
+    ) -> u32;
+    fn PowerReadACValueIndex(
+        root_power_key: *mut core::ffi::c_void,
+        scheme_guid: *const RawGuid,
+        subgroup_guid: *const RawGuid,
+        power_setting_guid: *const RawGuid,
+        ac_value_index: *mut u32,
+    ) -> u32;
+    fn PowerReadDCValueIndex(
+        root_power_key: *mut core::ffi::c_void,
+        scheme_guid: *const RawGuid,
+        subgroup_guid: *const RawGuid,
+        power_setting_guid: *const RawGuid,
+        dc_value_index: *mut u32,
+    ) -> u32;
+    fn PowerWriteACValueIndex(
+        root_power_key: *mut core::ffi::c_void,
+        scheme_guid: *const RawGuid,
+        subgroup_guid: *const RawGuid,
+        power_setting_guid: *const RawGuid,
+        ac_value_index: u32,
+    ) -> u32;
+    fn PowerWriteDCValueIndex(
+        root_power_key: *mut core::ffi::c_void,
+        scheme_guid: *const RawGuid,
+        subgroup_guid: *const RawGuid,
+        power_setting_guid: *const RawGuid,
+        dc_value_index: u32,
+    ) -> u32;
+    fn PowerSetActiveScheme(
+        user_root_power_key: *mut core::ffi::c_void,
+        scheme_guid: *const RawGuid,
+    ) -> u32;
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn LocalFree(hmem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+}
+
 pub fn set_prevent_display_sleep(active: bool) {
     #[cfg(windows)]
     unsafe {
@@ -47,6 +123,82 @@ pub fn set_prevent_display_sleep(active: bool) {
     #[cfg(not(windows))]
     {
         let _ = active;
+    }
+}
+
+pub fn read_lid_close_action() -> Option<(u32, u32)> {
+    #[cfg(windows)]
+    unsafe {
+        let mut scheme_ptr: *mut RawGuid = core::ptr::null_mut();
+        if PowerGetActiveScheme(core::ptr::null_mut(), &mut scheme_ptr) != 0
+            || scheme_ptr.is_null()
+        {
+            return None;
+        }
+        let mut ac_val: u32 = 1;
+        let mut dc_val: u32 = 1;
+        let rc_ac = PowerReadACValueIndex(
+            core::ptr::null_mut(),
+            scheme_ptr,
+            &GUID_SUB_BUTTONS,
+            &GUID_LIDCLOSE_ACTION,
+            &mut ac_val,
+        );
+        let rc_dc = PowerReadDCValueIndex(
+            core::ptr::null_mut(),
+            scheme_ptr,
+            &GUID_SUB_BUTTONS,
+            &GUID_LIDCLOSE_ACTION,
+            &mut dc_val,
+        );
+        let _ = LocalFree(scheme_ptr as *mut core::ffi::c_void);
+        if rc_ac == 0 && rc_dc == 0 {
+            Some((ac_val, dc_val))
+        } else {
+            None
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+pub fn write_lid_close_action(ac: u32, dc: u32) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        let mut scheme_ptr: *mut RawGuid = core::ptr::null_mut();
+        if PowerGetActiveScheme(core::ptr::null_mut(), &mut scheme_ptr) != 0
+            || scheme_ptr.is_null()
+        {
+            return false;
+        }
+        let rc_ac = PowerWriteACValueIndex(
+            core::ptr::null_mut(),
+            scheme_ptr,
+            &GUID_SUB_BUTTONS,
+            &GUID_LIDCLOSE_ACTION,
+            ac,
+        );
+        let rc_dc = PowerWriteDCValueIndex(
+            core::ptr::null_mut(),
+            scheme_ptr,
+            &GUID_SUB_BUTTONS,
+            &GUID_LIDCLOSE_ACTION,
+            dc,
+        );
+        let rc_apply = if rc_ac == 0 || rc_dc == 0 {
+            PowerSetActiveScheme(core::ptr::null_mut(), scheme_ptr)
+        } else {
+            1
+        };
+        let _ = LocalFree(scheme_ptr as *mut core::ffi::c_void);
+        rc_apply == 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (ac, dc);
+        false
     }
 }
 

@@ -4,8 +4,15 @@
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
+#import <IOKit/IOKitLib.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <libproc.h>
+#include <limits.h>
 #include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 @interface CGVirtualDisplayMode : NSObject
 @property (readonly, nonatomic) unsigned int width;
@@ -64,6 +71,32 @@ static AudioDeviceIOProcID gIOProcID = NULL;
 static dispatch_queue_t gAudioQueue = NULL;
 static int gSilentRun = 0;
 
+static IOPMAssertionID gDisplaySleepAssertID = kIOPMNullAssertionID;
+static IOPMAssertionID gSystemSleepAssertID = kIOPMNullAssertionID;
+static char gClamshellGuardFile[PATH_MAX] = {0};
+static char gClamshellSessionFile[PATH_MAX] = {0};
+static char gClamshellWatchdogPidFile[PATH_MAX] = {0};
+
+static void releaseIdleSleepAssertions(void) {
+    if (gDisplaySleepAssertID != kIOPMNullAssertionID) {
+        IOPMAssertionRelease(gDisplaySleepAssertID);
+        gDisplaySleepAssertID = kIOPMNullAssertionID;
+    }
+    if (gSystemSleepAssertID != kIOPMNullAssertionID) {
+        IOPMAssertionRelease(gSystemSleepAssertID);
+        gSystemSleepAssertID = kIOPMNullAssertionID;
+    }
+}
+
+static void unlinkClamshellControlFiles(void) {
+    if (gClamshellSessionFile[0] != '\0') {
+        unlink(gClamshellSessionFile);
+    }
+    if (gClamshellGuardFile[0] != '\0') {
+        unlink(gClamshellGuardFile);
+    }
+}
+
 static void restoreGammaIfNeeded(void) {
     if (gBuiltinDimmed) {
         CGDisplayRestoreColorSyncSettings();
@@ -71,7 +104,15 @@ static void restoreGammaIfNeeded(void) {
     }
 }
 
+static void onAtexitCleanup(void) {
+    unlinkClamshellControlFiles();
+    releaseIdleSleepAssertions();
+    restoreGammaIfNeeded();
+}
+
 static void onSignalCleanup(int sig) {
+    (void)sig;
+    unlinkClamshellControlFiles();
     restoreGammaIfNeeded();
     _exit(0);
 }
@@ -79,7 +120,177 @@ static void onSignalCleanup(int sig) {
 void OGInstallSignalCleanupHandlers(void) {
     signal(SIGTERM, onSignalCleanup);
     signal(SIGINT, onSignalCleanup);
-    atexit(restoreGammaIfNeeded);
+    atexit(onAtexitCleanup);
+}
+
+void OGSetIdleSleepAssertion(BOOL active, NSString *reason) {
+    if (active) {
+        CFStringRef cfReason = (__bridge CFStringRef)(reason.length > 0 ? reason : @"OneGlass Active Session");
+        if (gDisplaySleepAssertID == kIOPMNullAssertionID) {
+            IOPMAssertionID aid = kIOPMNullAssertionID;
+            if (IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep, kIOPMAssertionLevelOn, cfReason, &aid) == kIOReturnSuccess) {
+                gDisplaySleepAssertID = aid;
+            }
+        }
+        if (gSystemSleepAssertID == kIOPMNullAssertionID) {
+            IOPMAssertionID sid = kIOPMNullAssertionID;
+            if (IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep, kIOPMAssertionLevelOn, cfReason, &sid) == kIOReturnSuccess) {
+                gSystemSleepAssertID = sid;
+            }
+        }
+    } else {
+        releaseIdleSleepAssertions();
+    }
+}
+
+BOOL OGIsKernelClamshellSleepDisabled(void) {
+    io_service_t rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"));
+    if (rootDomain == IO_OBJECT_NULL) {
+        return NO;
+    }
+    CFTypeRef prop = IORegistryEntryCreateCFProperty(rootDomain, CFSTR("SleepDisabled"), kCFAllocatorDefault, 0);
+    IOObjectRelease(rootDomain);
+    if (!prop) {
+        return NO;
+    }
+    BOOL disabled = NO;
+    if (CFGetTypeID(prop) == CFBooleanGetTypeID()) {
+        disabled = CFBooleanGetValue((CFBooleanRef)prop) ? YES : NO;
+    } else if (CFGetTypeID(prop) == CFNumberGetTypeID()) {
+        int val = 0;
+        if (CFNumberGetValue((CFNumberRef)prop, kCFNumberIntType, &val)) {
+            disabled = (val != 0);
+        }
+    }
+    CFRelease(prop);
+    return disabled;
+}
+
+static void populateClamshellPaths(NSString *guardDirPath) {
+    if (guardDirPath.length == 0) return;
+    [[NSFileManager defaultManager] createDirectoryAtPath:guardDirPath
+                              withIntermediateDirectories:YES
+                                               attributes:@{NSFilePosixPermissions: @(0700)}
+                                                    error:nil];
+    pid_t pid = getpid();
+    NSString *gPath = [guardDirPath stringByAppendingPathComponent:[NSString stringWithFormat:@"guard-%d", pid]];
+    NSString *sPath = [guardDirPath stringByAppendingPathComponent:[NSString stringWithFormat:@"session-%d", pid]];
+    NSString *wPath = [guardDirPath stringByAppendingPathComponent:[NSString stringWithFormat:@"wdpid-%d", pid]];
+    strlcpy(gClamshellGuardFile, gPath.fileSystemRepresentation, sizeof(gClamshellGuardFile));
+    strlcpy(gClamshellSessionFile, sPath.fileSystemRepresentation, sizeof(gClamshellSessionFile));
+    strlcpy(gClamshellWatchdogPidFile, wPath.fileSystemRepresentation, sizeof(gClamshellWatchdogPidFile));
+}
+
+static NSString *shSingleQuote(NSString *str) {
+    return [NSString stringWithFormat:@"'%@'", [str stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
+}
+
+BOOL OGIsClamshellGuardArmed(NSString *guardDirPath) {
+    populateClamshellPaths(guardDirPath);
+    if (gClamshellGuardFile[0] == '\0' || access(gClamshellGuardFile, F_OK) != 0) {
+        return NO;
+    }
+    if (gClamshellWatchdogPidFile[0] == '\0' || access(gClamshellWatchdogPidFile, R_OK) != 0) {
+        return NO;
+    }
+    NSString *pidStr = [NSString stringWithContentsOfFile:[NSString stringWithUTF8String:gClamshellWatchdogPidFile]
+                                                 encoding:NSUTF8StringEncoding
+                                                    error:nil];
+    int wpid = [[pidStr stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] intValue];
+    if (wpid <= 1) {
+        return NO;
+    }
+    if (kill((pid_t)wpid, 0) == 0 || errno == EPERM) {
+        return YES;
+    }
+    return NO;
+}
+
+BOOL OGEnsureClamshellGuardArmed(NSString *guardDirPath) {
+    if (OGIsClamshellGuardArmed(guardDirPath)) {
+        return YES;
+    }
+    populateClamshellPaths(guardDirPath);
+    if (gClamshellGuardFile[0] == '\0') {
+        return NO;
+    }
+
+    int fd = open(gClamshellGuardFile, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    if (fd >= 0) {
+        close(fd);
+    } else {
+        return NO;
+    }
+    unlink(gClamshellWatchdogPidFile);
+
+    pid_t myPid = getpid();
+    NSString *qGuard = shSingleQuote([NSString stringWithUTF8String:gClamshellGuardFile]);
+    NSString *qSess = shSingleQuote([NSString stringWithUTF8String:gClamshellSessionFile]);
+    NSString *qWdpid = shSingleQuote([NSString stringWithUTF8String:gClamshellWatchdogPidFile]);
+
+    NSString *shCmd = [NSString stringWithFormat:
+        @"( cur=0; "
+        @"while kill -0 %d 2>/dev/null && [ -f %@ ]; do "
+        @"if [ -f %@ ]; then "
+        @"if [ \"$cur\" != \"1\" ]; then /usr/bin/pmset -a disablesleep 1 >/dev/null 2>&1; cur=1; fi; "
+        @"else "
+        @"if [ \"$cur\" != \"0\" ]; then /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1; cur=0; fi; "
+        @"fi; "
+        @"/bin/sleep 0.4; "
+        @"done; "
+        @"/usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1; "
+        @"/bin/rm -f %@ %@ %@ "
+        @") </dev/null >/dev/null 2>&1 & "
+        @"echo $! > %@ && /bin/chmod 644 %@",
+        myPid, qGuard, qSess, qWdpid, qGuard, qSess, qWdpid, qWdpid
+    ];
+
+    NSString *escapedForAppleScript = [[shCmd stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]
+        stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
+    NSString *appleScript = [NSString stringWithFormat:@"do shell script \"%@\" with administrator privileges", escapedForAppleScript];
+
+    NSTask *task = [[NSTask alloc] init];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/osascript"];
+    task.arguments = @[@"-e", appleScript];
+    task.standardOutput = [NSPipe pipe];
+    task.standardError = [NSPipe pipe];
+
+    NSError *launchErr = nil;
+    if (![task launchAndReturnError:&launchErr]) {
+        unlink(gClamshellGuardFile);
+        return NO;
+    }
+    [task waitUntilExit];
+    if (task.terminationStatus != 0) {
+        unlink(gClamshellGuardFile);
+        return NO;
+    }
+
+    for (int i = 0; i < 15; i++) {
+        if (OGIsClamshellGuardArmed(guardDirPath)) {
+            return YES;
+        }
+        pauseMicros(20000);
+    }
+    return OGIsClamshellGuardArmed(guardDirPath);
+}
+
+void OGSetClamshellSessionActive(NSString *guardDirPath, BOOL active) {
+    populateClamshellPaths(guardDirPath);
+    if (gClamshellSessionFile[0] == '\0') return;
+    if (active) {
+        int fd = open(gClamshellSessionFile, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        if (fd >= 0) {
+            close(fd);
+        }
+    } else {
+        unlink(gClamshellSessionFile);
+    }
+}
+
+void OGDisarmClamshellGuard(NSString *guardDirPath) {
+    populateClamshellPaths(guardDirPath);
+    unlinkClamshellControlFiles();
 }
 
 BOOL OGCheckPermissions(BOOL *outAccessibility, BOOL *outScreenCapture) {
@@ -167,10 +378,21 @@ static void applyModeAndTopology(
     if (![displayMode isEqualToString:@"second_only"]) {
         restoreGammaIfNeeded();
     }
-    CGDirectDisplayID physID = findPhysicalBaseDisplay(virtID);
-    if (physID == kCGNullDirectDisplay || physID == virtID) return;
-
     CGDisplayModeRef modeToSet = checkMode ? copyMatchingDisplayModeIfNeeded(virtID, targetW, targetH, hiDPI) : NULL;
+    CGDirectDisplayID physID = findPhysicalBaseDisplay(virtID);
+    if (physID == kCGNullDirectDisplay || physID == virtID) {
+        restoreGammaIfNeeded();
+        if (modeToSet) {
+            CGDisplayConfigRef soloCfg = NULL;
+            if (CGBeginDisplayConfiguration(&soloCfg) == kCGErrorSuccess && soloCfg) {
+                CGConfigureDisplayWithDisplayMode(soloCfg, virtID, modeToSet, NULL);
+                CGConfigureDisplayOrigin(soloCfg, virtID, 0, 0);
+                CGCompleteDisplayConfiguration(soloCfg, kCGConfigureForSession);
+            }
+            CGDisplayModeRelease(modeToSet);
+        }
+        return;
+    }
 
     CGRect physB = CGDisplayBounds(physID);
     CGRect virtB = CGDisplayBounds(virtID);
@@ -313,6 +535,20 @@ void OGDestroyVirtualDisplay(void) {
 
 uint32_t OGGetActiveVirtualDisplayID(void) {
     return gVirtualDisplayID;
+}
+
+BOOL OGHasOnlinePhysicalDisplay(void) {
+    CGDirectDisplayID active[16];
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(16, active, &count) != kCGErrorSuccess) {
+        return NO;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (active[i] != gVirtualDisplayID) {
+            return YES;
+        }
+    }
+    return NO;
 }
 
 void OGStopSystemAudioTap(void) {

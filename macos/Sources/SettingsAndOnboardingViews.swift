@@ -324,6 +324,21 @@ struct SettingsAndAboutView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
             }
+
+            Divider()
+
+            InsetSettingsRow(title: app.t("clamshellNoSleepTitle"), subtitle: app.t("clamshellNoSleepSub")) {
+                Toggle("", isOn: Binding(
+                    get: { app.configStore.data.preventClamshellSleep },
+                    set: { v in
+                        app.setPreventClamshellSleep(v)
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(app.isArmingClamshellGuard)
+            }
         }
     }
 

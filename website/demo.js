@@ -16,6 +16,7 @@
     pinCode: "4826",
     shareMonitors: false,
     swapKeys: true,
+    clamshellAwake: true,
     adaptiveFill: true,
     audioOnMonitor: false,
     muteRemoteSpeaker: true,
@@ -128,6 +129,10 @@
         '    <div class="og-row">' +
         '      <div><div class="og-row-title">' + t("ogSwapTitle") + '</div><div class="og-row-sub">' + t("ogSwapSub") + "</div></div>" +
         '      <button type="button" class="og-switch ' + (state.swapKeys ? "on" : "") + '" data-sw="swap"></button>' +
+        "    </div>" +
+        '    <div class="og-row">' +
+        '      <div><div class="og-row-title">' + t("ogClamshellTitle") + '</div><div class="og-row-sub">' + t("ogClamshellSub") + "</div></div>" +
+        '      <button type="button" class="og-switch ' + (state.clamshellAwake ? "on" : "") + '" data-sw="clamshell"></button>' +
         "    </div>" +
         "  </div>" +
         "</div>";
@@ -340,6 +345,7 @@
         const k = sw.getAttribute("data-sw");
         if (k === "share") state.shareMonitors = !state.shareMonitors;
         if (k === "swap") state.swapKeys = !state.swapKeys;
+        if (k === "clamshell") state.clamshellAwake = !state.clamshellAwake;
         if (k === "fill") state.adaptiveFill = !state.adaptiveFill;
         if (k === "audmon") state.audioOnMonitor = !state.audioOnMonitor;
         if (k === "muterem") state.muteRemoteSpeaker = !state.muteRemoteSpeaker;

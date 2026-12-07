@@ -255,6 +255,8 @@ pub struct HubEngine {
     pub pin_error_code: RwLock<Option<String>>,
     pair_waiters: Mutex<HashMap<String, std::sync::mpsc::Sender<(bool, Option<String>, Option<String>)>>>,
 
+    pub clamshell_awake_active: AtomicBool,
+    lid_override_state: Mutex<bool>,
     running: AtomicBool,
 }
 
@@ -325,6 +327,8 @@ impl HubEngine {
             pending_pin_peer: RwLock::new(None),
             pin_error_code: RwLock::new(None),
             pair_waiters: Mutex::new(HashMap::new()),
+            clamshell_awake_active: AtomicBool::new(false),
+            lid_override_state: Mutex::new(false),
             running: AtomicBool::new(false),
         })
     }
@@ -332,6 +336,10 @@ impl HubEngine {
     pub fn start(self: &Arc<Self>, ctrl_port: u16, media_port: u16, enable_discovery: bool) {
         if self.running.swap(true, Ordering::SeqCst) {
             return;
+        }
+        if let Some([ac, dc]) = self.config.read().saved_lid_action {
+            let _ = input_win32::write_lid_close_action(ac, dc);
+            self.config.update(|c| c.saved_lid_action = None);
         }
         self.refresh_hardware();
 
@@ -392,8 +400,50 @@ impl HubEngine {
                         .write()
                         .unwrap()
                         .retain(|_, p| p.last_seen_ms >= cutoff);
+                    eng_tick.sync_power_state();
                 }
+                input_win32::set_prevent_display_sleep(false);
             });
+    }
+
+    pub fn has_active_session(&self) -> bool {
+        self.stage_session_hash.load(Ordering::Relaxed) != 0
+            || self.outbound_extend_hash.load(Ordering::Relaxed) != 0
+            || self.inbound_remote_hash.load(Ordering::Relaxed) != 0
+            || self.remote_session_hash.load(Ordering::Relaxed) != 0
+    }
+
+    pub fn sync_power_state(&self) {
+        let active = self.has_active_session() && self.running.load(Ordering::Relaxed);
+        input_win32::set_prevent_display_sleep(active);
+
+        let want_lid_awake = active && self.config.read().prevent_clamshell_sleep;
+        let Ok(mut guard) = self.lid_override_state.lock() else {
+            return;
+        };
+
+        if want_lid_awake && !*guard {
+            if let Some((orig_ac, orig_dc)) = input_win32::read_lid_close_action() {
+                if self.config.read().saved_lid_action.is_none() {
+                    self.config
+                        .update(|c| c.saved_lid_action = Some([orig_ac, orig_dc]));
+                }
+                if input_win32::write_lid_close_action(0, 0) {
+                    *guard = true;
+                    self.clamshell_awake_active.store(true, Ordering::Relaxed);
+                }
+            } else {
+                *guard = true;
+                self.clamshell_awake_active.store(true, Ordering::Relaxed);
+            }
+        } else if !want_lid_awake && (*guard || self.config.read().saved_lid_action.is_some()) {
+            if let Some([orig_ac, orig_dc]) = self.config.read().saved_lid_action {
+                let _ = input_win32::write_lid_close_action(orig_ac, orig_dc);
+                self.config.update(|c| c.saved_lid_action = None);
+            }
+            *guard = false;
+            self.clamshell_awake_active.store(false, Ordering::Relaxed);
+        }
     }
 
     pub fn shutdown(&self) {
@@ -404,7 +454,7 @@ impl HubEngine {
         if let Some(ref udp) = *self.media_udp.read().unwrap() {
             udp.stop();
         }
-        input_win32::set_prevent_display_sleep(false);
+        self.sync_power_state();
     }
 
     pub fn set_inbound_speaker_mute(&self, mute: bool) {
@@ -1667,7 +1717,7 @@ impl HubEngine {
         if let Ok(player) = self.audio_player.lock() {
             player.set_muted(false);
         }
-        input_win32::set_prevent_display_sleep(true);
+        self.sync_power_state();
         let mon_num = monitor_id.parse::<usize>().unwrap_or(1);
         crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_STAGE_SHOW, mon_num);
         self.send_to_peer(
@@ -1779,7 +1829,7 @@ impl HubEngine {
             }
         }
         crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_STAGE_HIDE, 0);
-        input_win32::set_prevent_display_sleep(false);
+        self.sync_power_state();
     }
 
     fn handle_peer_disconnected(&self, peer_id: &str) {
@@ -1821,6 +1871,7 @@ impl HubEngine {
         *self.inbound_remote_monitor.write().unwrap() = monitor_id.to_string();
         *self.inbound_remote_dest.write().unwrap() = Some(dest);
         *self.inbound_remote_conn.write().unwrap() = Some(ctrl_conn.clone());
+        self.sync_power_state();
 
         if let Some(ref udp) = *self.media_udp.read().unwrap() {
             udp.send_punch(dest);
@@ -1895,6 +1946,7 @@ impl HubEngine {
             *a = None;
         }
         input_win32::reset_modifiers();
+        self.sync_power_state();
     }
 
     pub fn pair_with_pin(self: &Arc<Self>, peer: &PeerSnapshot, pin: &str) -> Result<(), String> {
@@ -1956,6 +2008,7 @@ impl HubEngine {
         *self.extend_host_id.write().unwrap() = Some(peer.device_id.clone());
         *self.extend_monitor_id.write().unwrap() = Some(monitor_id.to_string());
         *self.extend_status.write().unwrap() = "connecting".into();
+        self.sync_power_state();
 
         let ts = now_ms() as i64;
         let sig = cfg
@@ -2076,6 +2129,7 @@ impl HubEngine {
         if let Ok(mut c) = self.outbound_capture.lock() {
             *c = None;
         }
+        self.sync_power_state();
     }
 
     pub fn initiate_remote(self: &Arc<Self>, peer: &PeerSnapshot, monitor_id: Option<String>) {
@@ -2097,6 +2151,7 @@ impl HubEngine {
         *self.remote_target.write().unwrap() = Some(peer.clone());
         *self.remote_session_id.write().unwrap() = Some(sid.clone());
         *self.remote_monitor_id.write().unwrap() = Some(chosen_mon.clone());
+        self.sync_power_state();
         *self.remote_cursor_shape.write().unwrap() = "default".into();
         *self.remote_latest_frame.lock().unwrap() = None;
         *self.remote_last_idr.lock().unwrap() = None;
@@ -2179,6 +2234,7 @@ impl HubEngine {
         *self.remote_session_id.write().unwrap() = None;
         *self.remote_latest_frame.lock().unwrap() = None;
         *self.remote_last_idr.lock().unwrap() = None;
+        self.sync_power_state();
     }
 
     pub fn refresh_remote_files(self: &Arc<Self>, root_key: &str, sub_path: &str) {

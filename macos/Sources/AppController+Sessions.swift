@@ -83,6 +83,7 @@ extension AppController {
         extendMonitorId = chosenMon
         extendLiveFps = 0
         extendLiveMbps = 0.0
+        syncPowerAndClamshellState()
 
         let sid = "extend:\(configStore.data.deviceId):\(Int64(Date().timeIntervalSince1970 * 1000))"
         outboundExtendSessionHash = fnv1aHash32(sid)
@@ -120,6 +121,7 @@ extension AppController {
             extendHostId = nil
             extendMonitorId = nil
             outboundExtendSessionHash = 0
+            syncPowerAndClamshellState()
             if authRequired {
                 promptPin(for: host) { [weak self] in
                     Task { @MainActor [weak self] in
@@ -164,7 +166,7 @@ extension AppController {
         var streamW = ext.width
         var streamH = ext.height
 
-        if mode == "mirror" {
+        if mode == "mirror" && OGHasOnlinePhysicalDisplay() {
             OGDestroyVirtualDisplay()
             targetDisplayID = CGMainDisplayID()
             let b = CGDisplayBounds(targetDisplayID)
@@ -304,6 +306,7 @@ extension AppController {
             extendLiveFps = safeFps
             extendStatus = "active"
             syncSystemAudioTap()
+            syncPowerAndClamshellState()
         } catch {
             guard extendLaunchGeneration == myGen else { return }
             await stopExtendSession()
@@ -351,6 +354,7 @@ extension AppController {
             OGDestroyVirtualDisplay()
         }
         syncSystemAudioTap()
+        syncPowerAndClamshellState()
 
         if notifyHost, let hid = prevHost {
             controlServer.sendToPeer(hid, message: [
@@ -393,6 +397,7 @@ extension AppController {
         remoteTarget = peer
         remoteSessionId = sid
         remoteMonitorId = chosenMon
+        syncPowerAndClamshellState()
         remoteCursorShape = "default"
         remoteFitActual = configStore.data.remoteOptions.adaptiveAspectFill
         remoteRenderer.setScaleFitActual(remoteFitActual)
@@ -443,6 +448,7 @@ extension AppController {
         audioPlayer.stop()
         NSCursor.arrow.set()
         exitImmersiveRemoteWindow()
+        syncPowerAndClamshellState()
     }
 
     func enterImmersiveRemoteWindow() {
@@ -895,10 +901,37 @@ extension AppController {
 
     private func startInboundRemoteSender(conn: PeerControlConnection, remoteIP: String, mediaPort: UInt16, sessionId: String, monitorId: String, fps: Int, bitrateMbps: Int, streamAudio: Bool) async {
         await stopInboundRemoteSender()
-        let chosen = monitors.first(where: { $0.id == monitorId }) ?? monitors.first
-        let dispID = UInt32(chosen?.id ?? "0") ?? CGMainDisplayID()
-        let rawW = Double(chosen?.physW ?? 2560)
-        let rawH = Double(chosen?.physH ?? 1600)
+        var dispID: CGDirectDisplayID = CGMainDisplayID()
+        var rawW: Double = 2560
+        var rawH: Double = 1600
+        if OGHasOnlinePhysicalDisplay(), let chosen = monitors.first(where: { $0.id == monitorId }) ?? monitors.first {
+            dispID = UInt32(chosen.id) ?? CGMainDisplayID()
+            rawW = Double(chosen.physW)
+            rawH = Double(chosen.physH)
+            inboundRemoteUsesVirtualDisplay = false
+        } else {
+            let existingVid = OGGetActiveVirtualDisplayID()
+            if existingVid != 0 {
+                dispID = existingVid
+                let b = CGDisplayBounds(existingVid)
+                rawW = max(1920.0, Double(b.width) * 2.0)
+                rawH = max(1080.0, Double(b.height) * 2.0)
+                inboundRemoteUsesVirtualDisplay = false
+            } else {
+                let createdVid: UInt32 = await withCheckedContinuation { cont in
+                    vdisplayQueue.async {
+                        var vid: UInt32 = 0
+                        var vb = CGRect.zero
+                        _ = OGCreateOrUpdateVirtualDisplay(1920, 1080, 60.0, true, "extend", "right", &vid, &vb)
+                        cont.resume(returning: vid)
+                    }
+                }
+                dispID = createdVid != 0 ? createdVid : CGMainDisplayID()
+                rawW = 3840.0
+                rawH = 2160.0
+                inboundRemoteUsesVirtualDisplay = (createdVid != 0)
+            }
+        }
         let ceilW = Double(peerMaxStreamWidth[conn.peerId ?? ""] ?? (bitrateMbps >= 35 ? 3840 : 2560))
         let ceilH = ceilW >= 3840 ? 2400.0 : 1664.0
         let scale = min(1.0, min(ceilW / max(1.0, rawW), ceilH / max(1.0, rawH)))
@@ -913,6 +946,7 @@ extension AppController {
         inboundRemoteConn = conn
         inboundRemoteMonitorId = dispID
         inboundAudioActive = streamAudio
+        syncPowerAndClamshellState()
         mediaUDP.sendPunch(toIP: remoteIP, toPort: mediaPort)
 
         let sHash = inboundRemoteSessionHash
@@ -953,6 +987,8 @@ extension AppController {
     }
 
     private func stopInboundRemoteSender() async {
+        let destroyTempVirt = inboundRemoteUsesVirtualDisplay && extendHostId == nil
+        inboundRemoteUsesVirtualDisplay = false
         inboundRemoteSessionId = nil
         inboundRemoteSessionHash = 0
         inboundRemoteDest = nil
@@ -961,8 +997,75 @@ extension AppController {
         promptedAxForCurrentSession = false
         await inboundRemoteCapture.stop()
         inboundRemoteEncoder.stop()
+        if destroyTempVirt {
+            vdisplayQueue.async {
+                OGDestroyVirtualDisplay()
+            }
+        }
         OGResetInputModifiers()
         syncSystemAudioTap()
+        syncPowerAndClamshellState()
+    }
+
+    func handleScreenParametersChanged() {
+        refreshMonitorsAndIPs()
+        let nowPhysOnline = OGHasOnlinePhysicalDisplay()
+        let prevPhysOnline = wasPhysicalDisplayOnline
+        wasPhysicalDisplayOnline = nowPhysOnline
+
+        if extendStatus == "active", extendHostId != nil {
+            if activeExtendMode == "mirror" && nowPhysOnline != prevPhysOnline {
+                Task { await launchOutboundExtendCapture() }
+            } else if !prevPhysOnline && nowPhysOnline && activeExtendMode != "mirror" {
+                let mode = activeExtendMode
+                let place = configStore.data.extendOptions.placement
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
+                    guard let self = self, self.extendStatus == "active" else { return }
+                    var b = CGRect.zero
+                    _ = OGConfigureVirtualTopology(mode, place, &b)
+                    self.outboundEncoder.requestKeyframe()
+                    self.outboundCapture.reemitLatestFrameNow()
+                }
+            } else {
+                outboundEncoder.requestKeyframe()
+                outboundCapture.reemitLatestFrameNow()
+            }
+        }
+
+        if inboundRemoteSessionId != nil {
+            if !nowPhysOnline && !inboundRemoteUsesVirtualDisplay {
+                Task { await switchInboundRemoteToHeadlessVirtualDisplayIfNeeded() }
+            } else {
+                inboundRemoteEncoder.requestKeyframe()
+                inboundRemoteCapture.reemitLatestFrameNow()
+            }
+        }
+    }
+
+    private func switchInboundRemoteToHeadlessVirtualDisplayIfNeeded() async {
+        guard inboundRemoteSessionId != nil, !OGHasOnlinePhysicalDisplay() else { return }
+        var targetVid = OGGetActiveVirtualDisplayID()
+        if targetVid == 0 {
+            targetVid = await withCheckedContinuation { cont in
+                vdisplayQueue.async {
+                    var vid: UInt32 = 0
+                    var vb = CGRect.zero
+                    _ = OGCreateOrUpdateVirtualDisplay(1920, 1080, 60.0, true, "extend", "right", &vid, &vb)
+                    cont.resume(returning: vid)
+                }
+            }
+            if targetVid != 0 {
+                inboundRemoteUsesVirtualDisplay = true
+            }
+        }
+        guard targetVid != 0, inboundRemoteSessionId != nil else { return }
+        inboundRemoteMonitorId = targetVid
+        await inboundRemoteCapture.stop()
+        let fps = min(60, max(15, configStore.data.remoteOptions.fps))
+        let br = configStore.data.remoteOptions.bitrateMbps
+        inboundRemoteEncoder.configure(width: 1920, height: 1080, fps: fps, bitrateMbps: br)
+        inboundRemoteEncoder.requestKeyframe()
+        try? await inboundRemoteCapture.start(displayID: targetVid, width: 1920, height: 1080, fps: fps)
     }
 
     // MARK: - Host Per-Monitor LIFO Stack
@@ -993,6 +1096,7 @@ extension AppController {
             onOpenStageWindow?(mon)
         }
         controlServer.sendToPeer(peerId, message: ["type": "extend_state", "status": "active", "monitorId": monitorId])
+        syncPowerAndClamshellState()
         discovery.broadcastNow()
     }
 
@@ -1034,6 +1138,7 @@ extension AppController {
             stageRenderer.teardown()
             onCloseStageWindow?()
         }
+        syncPowerAndClamshellState()
         discovery.broadcastNow()
     }
 

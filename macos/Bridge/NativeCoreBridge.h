@@ -27,6 +27,14 @@ BOOL OGCreateOrUpdateVirtualDisplay(
 BOOL OGConfigureVirtualTopology(NSString *displayMode, NSString *placement, CGRect *outBounds);
 void OGDestroyVirtualDisplay(void);
 uint32_t OGGetActiveVirtualDisplayID(void);
+BOOL OGHasOnlinePhysicalDisplay(void);
+
+void OGSetIdleSleepAssertion(BOOL active, NSString *reason);
+BOOL OGIsKernelClamshellSleepDisabled(void);
+BOOL OGIsClamshellGuardArmed(NSString *guardDirPath);
+BOOL OGEnsureClamshellGuardArmed(NSString *guardDirPath);
+void OGSetClamshellSessionActive(NSString *guardDirPath, BOOL active);
+void OGDisarmClamshellGuard(NSString *guardDirPath);
 
 BOOL OGStartSystemAudioTap(BOOL muteLocal, OGAudioPcmBlock callback);
 void OGStopSystemAudioTap(void);

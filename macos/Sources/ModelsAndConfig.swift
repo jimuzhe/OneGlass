@@ -169,6 +169,7 @@ struct AppConfigData: Codable {
     var onboardingCompleted: Bool = false
     var isDisplayHost: Bool = false
     var hostMonitorId: String? = nil
+    var preventClamshellSleep: Bool = false
     var pinCode: String = String(Int.random(in: 1000...9999))
     var requirePinPairing: Bool = true
     var trustedPeers: [String: TrustedPeerRecord] = [:]
@@ -209,6 +210,10 @@ final class ConfigStore {
     let fileURL: URL
     var data: AppConfigData
 
+    var clamshellGuardDirPath: String {
+        fileURL.deletingLastPathComponent().appendingPathComponent("clamshell", isDirectory: true).path
+    }
+
     init(customDir: URL? = nil) {
         let baseDir: URL
         if let customDir = customDir {
@@ -229,6 +234,7 @@ final class ConfigStore {
             if let v = json["onboardingCompleted"] as? Bool { cfg.onboardingCompleted = v }
             if let v = json["isDisplayHost"] as? Bool { cfg.isDisplayHost = v }
             if let v = json["hostMonitorId"] as? String { cfg.hostMonitorId = v }
+            if let v = json["preventClamshellSleep"] as? Bool { cfg.preventClamshellSleep = v }
             if let v = json["pinCode"] as? String, v.count == 4 { cfg.pinCode = v }
             if let v = json["requirePinPairing"] as? Bool { cfg.requirePinPairing = v }
 

@@ -437,11 +437,12 @@ struct HomeStageView: View {
                 HStack(spacing: 6) {
                     Circle().fill(Color.green).frame(width: 7, height: 7)
                     let rttStr = host.latencyMs != nil ? "\(host.latencyMs!)ms" : "LAN"
-                    Text(app.t("extendTelemetrySummary", [
+                    let baseSummary = app.t("extendTelemetrySummary", [
                         "fps": String(app.extendLiveFps),
                         "mbps": String(format: "%.1f", app.extendLiveMbps),
                         "rtt": rttStr
-                    ]))
+                    ])
+                    Text(app.clamshellAwakeActive ? "\(baseSummary) · \(app.t("clamshellActiveInline"))" : baseSummary)
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(.primary)
                 }

@@ -769,9 +769,13 @@
     } else if (isOccupiedByMe) {
       const efps = s.extendLiveFps > 0 ? s.extendLiveFps : s.config.fps || 60;
       const embps = s.extendLiveMbps !== undefined ? Number(s.extendLiveMbps).toFixed(1) : '0.0';
+      const baseSummary = t('extendTelemetrySummary', { fps: efps, mbps: embps, rtt: 'LAN' });
+      const fullSummary = s.clamshellAwakeActive
+        ? baseSummary + ' \u00b7 ' + t('clamshellActiveInline')
+        : baseSummary;
       document.getElementById('stageNetStatusBar').innerHTML =
         '<span class="net-dot excellent"></span><span>' +
-        escapeHtml(t('extendTelemetrySummary', { fps: efps, mbps: embps, rtt: 'LAN' })) +
+        escapeHtml(fullSummary) +
         '</span>';
     } else {
       document.getElementById('stageNetStatusBar').innerHTML =
@@ -824,6 +828,10 @@
 
     document.getElementById('adaptiveFillToggle').checked = Boolean(s.config.adaptiveAspectFill !== false);
     document.getElementById('swapCtrlCmdToggle').checked = Boolean(s.config.swapCmdCtrl);
+    const clamToggle = document.getElementById('clamshellNoSleepToggle');
+    if (clamToggle) {
+      clamToggle.checked = Boolean(s.config.preventClamshellSleep);
+    }
     document.getElementById('muteTargetSpeakersToggle').checked = Boolean(s.config.muteTargetSpeakers);
     document.getElementById('settingsPinValue').textContent = s.config.pinCode || '0000';
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
@@ -1437,6 +1445,12 @@
     document.getElementById('swapCtrlCmdToggle').addEventListener('change', (e) => {
       rpc('update_config', { swapCmdCtrl: e.target.checked }).then(pollState);
     });
+    const clamEl = document.getElementById('clamshellNoSleepToggle');
+    if (clamEl) {
+      clamEl.addEventListener('change', (e) => {
+        rpc('update_config', { preventClamshellSleep: e.target.checked }).then(pollState);
+      });
+    }
     document.getElementById('muteTargetSpeakersToggle').addEventListener('change', (e) => {
       rpc('update_config', { muteTargetSpeakers: e.target.checked }).then(pollState);
     });
