@@ -593,10 +593,24 @@ def write_crawl_files(base_url: str) -> None:
 """
     (WEB / "llms.txt").write_text(llms_txt, encoding="utf-8")
 
+    # 5. Cloudflare Pages _headers for caching, security, and binary downloads
+    cf_headers = (
+        "/*\n"
+        "  X-Content-Type-Options: nosniff\n"
+        "  Referrer-Policy: strict-origin-when-cross-origin\n\n"
+        "/assets/*\n"
+        "  Cache-Control: public, max-age=604800\n\n"
+        "/downloads/*.zip\n"
+        "  Content-Type: application/zip\n"
+        "  Content-Disposition: attachment\n"
+        "  Cache-Control: public, max-age=3600\n"
+    )
+    (WEB / "_headers").write_text(cf_headers, encoding="utf-8")
+
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--domain", default="https://oneglass.app", help="Canonical base URL without trailing slash")
+    parser.add_argument("--domain", default="https://oneglass.name666.top", help="Canonical base URL without trailing slash")
     args = parser.parse_args()
     base_url = args.domain.rstrip("/")
 

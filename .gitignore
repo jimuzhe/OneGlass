@@ -6,3 +6,4 @@ windows/lib/
 .DS_Store
 .icon-designer/
 *.log
+.wrangler/

@@ -14,9 +14,9 @@
   4. **100% Local LAN P2P**: Pair once with a 4-digit connection code (HMAC-SHA256); video, audio, and files never leave the local router.
 
 ## Links
-- Simplified Chinese: https://oneglass.app/
-- Traditional Chinese: https://oneglass.app/zh-hant/
-- English: https://oneglass.app/en/
-- Japanese: https://oneglass.app/ja/
-- macOS Download: https://oneglass.app/downloads/OneGlass-macOS-arm64.zip
-- Windows Download: https://oneglass.app/downloads/OneGlass-Windows-x64.zip
+- Simplified Chinese: https://oneglass.name666.top/
+- Traditional Chinese: https://oneglass.name666.top/zh-hant/
+- English: https://oneglass.name666.top/en/
+- Japanese: https://oneglass.name666.top/ja/
+- macOS Download: https://oneglass.name666.top/downloads/OneGlass-macOS-arm64.zip
+- Windows Download: https://oneglass.name666.top/downloads/OneGlass-Windows-x64.zip

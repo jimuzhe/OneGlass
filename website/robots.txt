@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://oneglass.app/sitemap.xml
+Sitemap: https://oneglass.name666.top/sitemap.xml
