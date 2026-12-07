@@ -23,7 +23,10 @@ swiftc -O -target arm64-apple-macosx14.0 \
 
 strip -x macos/.build/OneGlass
 
-echo "==> [3/5] Assembling dist/OneGlass.app bundle..."
+APP_VERSION="$(tr -d '[:space:]' < VERSION)"
+BUILD_NUM="$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*100)+($2*10)+$3}')"
+
+echo "==> [3/5] Assembling dist/OneGlass.app bundle (v${APP_VERSION}, build ${BUILD_NUM})..."
 APP_DIR="dist/OneGlass.app"
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
@@ -33,7 +36,7 @@ chmod +x "$APP_DIR/Contents/MacOS/OneGlass"
 cp assets/icon.icns "$APP_DIR/Contents/Resources/icon.icns"
 cp assets/screen-sky.jpg "$APP_DIR/Contents/Resources/screen-sky.jpg"
 
-cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
+cat > "$APP_DIR/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -62,9 +65,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>200</string>
+    <string>${BUILD_NUM}</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key>
@@ -128,6 +131,7 @@ rm -f dist/OneGlass-macOS-arm64.zip
 ditto -c -k --keepParent "$APP_DIR" dist/OneGlass-macOS-arm64.zip
 
 echo "==> [4/5] Building & packaging Windows x64 single-file OneGlass.exe..."
+python3 scripts/fetch_webview2_lib.py
 WIN_EXE="windows/target/x86_64-pc-windows-msvc/release/OneGlass.exe"
 (
   cd windows

@@ -1,0 +1,242 @@
+name: Release & Deploy
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      deploy_website:
+        description: "Also deploy website & CDN installers to Cloudflare if secrets exist"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Package macOS arm64 (.app)
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build & bundle OneGlass.app
+        run: |
+          python3 scripts/gen_i18n.py
+          APP_VERSION="$(tr -d '[:space:]' < VERSION)"
+          BUILD_NUM="$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*100)+($2*10)+$3}')"
+          mkdir -p macos/.build dist
+
+          clang -c -O2 -target arm64-apple-macosx14.0 -mmacosx-version-min=14.0 \
+            -Werror=unguarded-availability-new -fobjc-arc \
+            macos/Bridge/NativeCoreBridge.m -o macos/.build/NativeCoreBridge.o
+
+          swiftc -O -target arm64-apple-macosx14.0 \
+            -import-objc-header macos/Bridge/NativeCoreBridge.h \
+            macos/Sources/*.swift macos/.build/NativeCoreBridge.o \
+            -framework SwiftUI -framework AppKit -framework ScreenCaptureKit \
+            -framework VideoToolbox -framework AVFoundation -framework CoreMedia \
+            -framework CoreVideo -framework CoreGraphics -framework CoreAudio -framework Carbon \
+            -o macos/.build/OneGlass
+          strip -x macos/.build/OneGlass
+
+          APP_DIR="dist/OneGlass.app"
+          rm -rf "$APP_DIR"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp macos/.build/OneGlass "$APP_DIR/Contents/MacOS/OneGlass"
+          chmod +x "$APP_DIR/Contents/MacOS/OneGlass"
+          cp assets/icon.icns "$APP_DIR/Contents/Resources/icon.icns"
+          cp assets/screen-sky.jpg "$APP_DIR/Contents/Resources/screen-sky.jpg"
+
+          cat > "$APP_DIR/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleDevelopmentRegion</key>
+              <string>en</string>
+              <key>CFBundleDisplayName</key>
+              <string>OneGlass</string>
+              <key>CFBundleExecutable</key>
+              <string>OneGlass</string>
+              <key>CFBundleIconFile</key>
+              <string>icon</string>
+              <key>CFBundleIdentifier</key>
+              <string>com.oneglass.app</string>
+              <key>CFBundleInfoDictionaryVersion</key>
+              <string>6.0</string>
+              <key>CFBundleLocalizations</key>
+              <array>
+                  <string>zh-Hans</string>
+                  <string>zh-Hant</string>
+                  <string>en</string>
+                  <string>ja</string>
+              </array>
+              <key>CFBundleName</key>
+              <string>OneGlass</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+              <key>CFBundleShortVersionString</key>
+              <string>${APP_VERSION}</string>
+              <key>CFBundleVersion</key>
+              <string>${BUILD_NUM}</string>
+              <key>LSApplicationCategoryType</key>
+              <string>public.app-category.productivity</string>
+              <key>LSMinimumSystemVersion</key>
+              <string>14.0</string>
+              <key>NSHighResolutionCapable</key>
+              <true/>
+              <key>NSScreenCaptureUsageDescription</key>
+              <string>OneGlass captures screen frames at low latency for LAN extended display and remote control.</string>
+              <key>NSAudioCaptureUsageDescription</key>
+              <string>OneGlass routes system audio to your shared display or remote session over LAN.</string>
+          </dict>
+          </plist>
+          EOF
+
+          python3 - <<'PY'
+          from pathlib import Path
+          app_res = Path("dist/OneGlass.app/Contents/Resources")
+          info_strings = {
+              "zh-Hans": (
+                  "OneGlass 需要屏幕录制权限以在局域网内低延迟投射扩展副屏与远程画面。",
+                  "OneGlass 需要系统音频权限以在投屏或远程控制时同步电脑声音。",
+              ),
+              "zh-Hant": (
+                  "OneGlass 需要螢幕錄製權限以在區域網路內低延遲投射延伸副螢幕與遠端畫面。",
+                  "OneGlass 需要系統音訊權限以在投影或遠端控制時同步電腦聲音。",
+              ),
+              "en": (
+                  "OneGlass captures screen frames at low latency for LAN extended display and remote control.",
+                  "OneGlass routes system audio to your shared display or remote session over LAN.",
+              ),
+              "ja": (
+                  "OneGlass は LAN 拡張ディスプレイおよびリモート操作のために低遅延で画面をキャプチャします。",
+                  "OneGlass は画面共有やリモート操作中にシステム音声を LAN 経由で転送します。",
+              ),
+          }
+          for lang, (scr, aud) in info_strings.items():
+              d = app_res / f"{lang}.lproj"
+              d.mkdir(parents=True, exist_ok=True)
+              (d / "InfoPlist.strings").write_text(
+                  f'"NSScreenCaptureUsageDescription" = "{scr}";\n"NSAudioCaptureUsageDescription" = "{aud}";\n',
+                  encoding="utf-8",
+              )
+          PY
+
+          xattr -cr "$APP_DIR"
+          codesign --force --deep --sign - "$APP_DIR"
+          codesign --verify --deep --strict "$APP_DIR"
+          ditto -c -k --keepParent "$APP_DIR" dist/OneGlass-macOS-arm64.zip
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: dist/OneGlass-macOS-arm64.zip
+
+  build-windows:
+    name: Package Windows x64 (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo registry and target build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+
+      - name: Build & zip OneGlass.exe
+        shell: pwsh
+        run: |
+          python scripts/gen_i18n.py
+          python scripts/fetch_webview2_lib.py
+          cargo build --release --manifest-path windows/Cargo.toml --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "windows/target/x86_64-pc-windows-msvc/release/OneGlass.exe" "dist/OneGlass.exe" -Force
+          Compress-Archive -Path "dist/OneGlass.exe" -DestinationPath "dist/OneGlass-Windows-x64.zip" -CompressionLevel Optimal -Force
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/OneGlass-Windows-x64.zip
+            dist/OneGlass.exe
+
+  publish-release:
+    name: Publish GitHub Release & Sync Website
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum OneGlass-macOS-arm64.zip OneGlass-Windows-x64.zip OneGlass.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/OneGlass-macOS-arm64.zip
+            release-assets/OneGlass-Windows-x64.zip
+            release-assets/OneGlass.exe
+            release-assets/SHA256SUMS.txt
+
+      - name: Check optional Cloudflare deployment credentials
+        id: cf_check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ "${{ inputs.deploy_website }}" != "false" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js for optional Cloudflare deploy
+        if: steps.cf_check.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Deploy website & CDN downloads to Cloudflare
+        if: steps.cf_check.outputs.enabled == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          mkdir -p dist
+          cp release-assets/OneGlass-macOS-arm64.zip dist/OneGlass-macOS-arm64.zip
+          cp release-assets/OneGlass-Windows-x64.zip dist/OneGlass-Windows-x64.zip
+          python3 scripts/build_seo_pages.py --domain https://oneglass.name666.top
+          rm -rf dist/cf-pages
+          mkdir -p dist/cf-pages
+          rsync -aL website/ dist/cf-pages/
+          CI=true npx -y wrangler@4 deploy

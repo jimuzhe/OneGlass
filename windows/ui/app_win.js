@@ -825,7 +825,7 @@
     document.getElementById('muteTargetSpeakersToggle').checked = Boolean(s.config.muteTargetSpeakers);
     document.getElementById('settingsPinValue').textContent = s.config.pinCode || '0000';
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
-    document.getElementById('aboutVersionValue').textContent = '2.0.0';
+    document.getElementById('aboutVersionValue').textContent = s.version || '2.0.0';
 
     const lic = s.license || { status: 'pro', daysLeft: 14, unlocked: true };
     const licEl = document.getElementById('aboutLicenseValue');

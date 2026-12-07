@@ -553,7 +553,8 @@ struct SettingsAndAboutView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("OneGlass")
                     .font(.system(size: 15, weight: .semibold))
-                Text("\(app.t("versionLabel")) 2.0.0")
+                let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
+                Text("\(app.t("versionLabel")) \(appVer)")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.secondary)
             }

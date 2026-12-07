@@ -171,7 +171,7 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
                 "name": "OneGlass",
                 "applicationCategory": "UtilitiesApplication",
                 "operatingSystem": "macOS 14.0+, Windows 10, Windows 11",
-                "softwareVersion": "2.0.0",
+                "softwareVersion": (ROOT / "VERSION").read_text(encoding="utf-8").strip(),
                 "url": canonical,
                 "image": og_img,
                 "description": tr["metaDesc"],
@@ -591,6 +591,7 @@ def write_crawl_files(base_url: str) -> None:
 - Japanese: {base_url}/ja/
 - macOS Download: {base_url}/downloads/OneGlass-macOS-arm64.zip
 - Windows Download: {base_url}/downloads/OneGlass-Windows-x64.zip
+- Open-Source Repository: https://github.com/jimuzhe/OneGlass
 """
     (WEB / "llms.txt").write_text(llms_txt, encoding="utf-8")
 

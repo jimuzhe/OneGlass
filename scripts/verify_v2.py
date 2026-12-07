@@ -115,7 +115,8 @@ def audit_zero_hardcoded_cjk_and_privacy() -> None:
         "chatgpt",
         "copilot",
     ]
-    if env_user and len(env_user) >= 3:
+    ci_generic_users = {"runner", "root", "ubuntu", "github", "builder", "ci", "admin"}
+    if env_user and len(env_user) >= 3 and env_user.lower() not in ci_generic_users:
         banned_tokens.append(env_user)
 
     privacy_files = []

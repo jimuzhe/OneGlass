@@ -11,13 +11,15 @@ fn main() {
         println!("cargo:rustc-link-lib=version");
 
         if std::path::Path::new("../assets/icon.ico").exists() {
+            let pkg_ver = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "2.0.0".into());
+            let file_ver = format!("{}.0", pkg_ver);
             let mut res = winresource::WindowsResource::new();
             res.set_icon("../assets/icon.ico");
             res.set("ProductName", "OneGlass");
             res.set("FileDescription", "OneGlass LAN Extended Display & Remote Control");
             res.set("CompanyName", "OneGlass");
-            res.set("FileVersion", "2.0.0.0");
-            res.set("ProductVersion", "2.0.0.0");
+            res.set("FileVersion", &file_ver);
+            res.set("ProductVersion", &file_ver);
             if let Err(err) = res.compile() {
                 println!("cargo:warning=Optional icon resource skipped: {}", err);
             }

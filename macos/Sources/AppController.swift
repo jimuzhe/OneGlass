@@ -563,9 +563,10 @@ final class AppController: ObservableObject {
     }
 
     private func ensureBaseHostStacks() {
-        for m in monitors {
-            if localMonitorStacks[m.id] == nil || localMonitorStacks[m.id]?.isEmpty == true {
-                localMonitorStacks[m.id] = [
+        let ids = monitors.isEmpty ? ["1"] : monitors.map { $0.id }
+        for mid in ids {
+            if localMonitorStacks[mid] == nil || localMonitorStacks[mid]?.isEmpty == true {
+                localMonitorStacks[mid] = [
                     StackMember(deviceId: configStore.data.deviceId, deviceName: configStore.data.deviceName, platform: "darwin", role: "host")
                 ]
             }

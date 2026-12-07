@@ -1,0 +1,75 @@
+name: CI — Build & Verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-build-and-verify:
+    name: macOS 14 arm64 Build & E2E Verify
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Generate 4-locale i18n catalogs
+        run: python3 scripts/gen_i18n.py
+
+      - name: Compile macOS arm64 native binary
+        run: |
+          mkdir -p macos/.build
+          clang -c -O2 -target arm64-apple-macosx14.0 -mmacosx-version-min=14.0 \
+            -Werror=unguarded-availability-new -fobjc-arc \
+            macos/Bridge/NativeCoreBridge.m -o macos/.build/NativeCoreBridge.o
+          swiftc -O -target arm64-apple-macosx14.0 \
+            -import-objc-header macos/Bridge/NativeCoreBridge.h \
+            macos/Sources/*.swift macos/.build/NativeCoreBridge.o \
+            -framework SwiftUI -framework AppKit -framework ScreenCaptureKit \
+            -framework VideoToolbox -framework AVFoundation -framework CoreMedia \
+            -framework CoreVideo -framework CoreGraphics -framework CoreAudio -framework Carbon \
+            -o macos/.build/OneGlass
+          strip -x macos/.build/OneGlass
+
+      - name: Run full i18n, SEO, symbol, and live protocol E2E verification
+        run: python3 scripts/verify_v2.py
+
+  windows-native-build:
+    name: Windows x64 Native MSVC Build
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo registry and target build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+
+      - name: Generate 4-locale i18n & fetch WebView2 static loader
+        run: |
+          python scripts/gen_i18n.py
+          python scripts/fetch_webview2_lib.py
+
+      - name: Build OneGlass.exe (Release)
+        run: cargo build --release --manifest-path windows/Cargo.toml --target x86_64-pc-windows-msvc

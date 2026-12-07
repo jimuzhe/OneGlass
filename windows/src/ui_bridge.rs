@@ -441,6 +441,7 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
             "muteTargetSpeakers": cfg.remote_options.mute_target_speakers,
         },
         "stageFillScreen": hub.stage_fill_screen.load(Ordering::Relaxed),
+        "version": env!("CARGO_PKG_VERSION"),
         "license": {
             "status": lic.status,
             "daysLeft": lic.days_left,

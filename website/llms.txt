@@ -20,3 +20,4 @@
 - Japanese: https://oneglass.name666.top/ja/
 - macOS Download: https://oneglass.name666.top/downloads/OneGlass-macOS-arm64.zip
 - Windows Download: https://oneglass.name666.top/downloads/OneGlass-Windows-x64.zip
+- Open-Source Repository: https://github.com/jimuzhe/OneGlass
