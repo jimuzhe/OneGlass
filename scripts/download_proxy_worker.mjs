@@ -1,4 +1,5 @@
 const GITHUB_LATEST_BASE = "https://github.com/jimuzhe/OneGlass/releases/latest/download/";
+const GITHUB_LATEST_PAGE = "https://github.com/jimuzhe/OneGlass/releases/latest";
 
 const ALLOWED_ASSETS = new Map([
   ["OneGlass-macOS-arm64.zip", "application/zip"],
@@ -23,6 +24,84 @@ export default {
     }
 
     const fileName = decodeURIComponent(url.pathname.slice("/downloads/".length));
+
+    if (fileName === "version.json") {
+      try {
+        // Resolve latest tag via GitHub's 302 Location redirect (avoids api.github.com shared-IP 60/hr rate limits)
+        const redirResp = await fetch(GITHUB_LATEST_PAGE, {
+          method: "GET",
+          redirect: "manual",
+          headers: {
+            "User-Agent": "OneGlass-Edge-Proxy/2.0",
+          },
+          cf: {
+            cacheEverything: true,
+            cacheTtlByStatus: {
+              "300-399": 300,
+              "200-299": 300,
+            },
+          },
+        });
+        ctx.waitUntil(redirResp.body?.cancel() ?? Promise.resolve());
+
+        const loc = redirResp.headers.get("location") || "";
+        const tagMatch = loc.match(/\/releases\/tag\/([^/?#]+)/);
+        if (!tagMatch) {
+          return new Response(JSON.stringify({ ok: false, status: redirResp.status }), {
+            status: 502,
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+          });
+        }
+        const tag = decodeURIComponent(tagMatch[1]);
+        const version = tag.replace(/^v/i, "");
+
+        async function probeAssetSize(assetName) {
+          try {
+            const r = await fetch(GITHUB_LATEST_BASE + encodeURIComponent(assetName), {
+              method: "GET",
+              redirect: "follow",
+              headers: { "User-Agent": "OneGlass-Edge-Proxy/2.0" },
+              cf: {
+                cacheEverything: true,
+                cacheTtlByStatus: { "200-299": 300 },
+              },
+            });
+            const cl = Number(r.headers.get("content-length") || 0);
+            ctx.waitUntil(r.body?.cancel() ?? Promise.resolve());
+            return r.ok && cl > 0 ? cl : null;
+          } catch (_) {
+            return null;
+          }
+        }
+
+        const [macBytes, winBytes] = await Promise.all([
+          probeAssetSize("OneGlass-macOS-arm64.zip"),
+          probeAssetSize("OneGlass-Windows-x64.zip"),
+        ]);
+
+        const payload = JSON.stringify({
+          ok: true,
+          tag,
+          version,
+          macBytes,
+          winBytes,
+        });
+        return new Response(request.method === "HEAD" ? null : payload, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "public, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ ok: false }), {
+          status: 502,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        });
+      }
+    }
+
     const contentType = ALLOWED_ASSETS.get(fileName);
     if (!contentType) {
       return new Response("Not Found", { status: 404 });

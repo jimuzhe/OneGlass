@@ -20,6 +20,9 @@
     audioOnMonitor: false,
     muteRemoteSpeaker: true,
     requirePin: true,
+    version: "2.0.0",
+    macBytes: null,
+    winBytes: null,
     toastTimer: null,
     remoteToastTimer: null
   };
@@ -58,6 +61,35 @@
     state.toastTimer = setTimeout(() => el.classList.add("hidden"), 2200);
   }
 
+  function formatBytesLabel(bytes) {
+    if (!bytes || bytes <= 0) return null;
+    if (bytes >= 1024 * 1024) {
+      return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    }
+    return Math.round(bytes / 1024) + " KB";
+  }
+
+  function applyLiveReleaseMetadata() {
+    const verEl = document.getElementById("footerVersion");
+    if (verEl && state.version) {
+      verEl.textContent = "v" + state.version;
+    }
+    const macLabel = formatBytesLabel(state.macBytes);
+    if (macLabel) {
+      const macFoot = document.getElementById("footDlMacLink");
+      if (macFoot) {
+        macFoot.textContent = macFoot.textContent.replace(/\([^)]*\)/, "(" + macLabel + ")");
+      }
+    }
+    const winLabel = formatBytesLabel(state.winBytes);
+    if (winLabel) {
+      const winFoot = document.getElementById("footDlWinLink");
+      if (winFoot) {
+        winFoot.textContent = winFoot.textContent.replace(/\([^)]*\)/, "(" + winLabel + ")");
+      }
+    }
+  }
+
   function applyStaticCopy() {
     document.documentElement.lang = state.locale;
     document.title = t("metaTitle");
@@ -67,6 +99,7 @@
       const k = el.getAttribute("data-i18n");
       if (k) el.textContent = t(k);
     });
+    applyLiveReleaseMetadata();
   }
 
   function renderSettingsPane() {
@@ -144,7 +177,7 @@
       body.innerHTML =
         '<div class="og-sec-block">' +
         '  <div class="og-card-group">' +
-        '    <div class="og-row"><span class="og-row-title">OneGlass</span><span class="og-row-right mono">v2.0.0</span></div>' +
+        '    <div class="og-row"><span class="og-row-title">OneGlass</span><span class="og-row-right mono">v' + state.version + "</span></div>" +
         '    <div class="og-row"><span class="og-row-title">' + t("ogAboutEdition") + '</span><span class="og-row-right mono">SwiftUI + Rust</span></div>' +
         "  </div>" +
         "</div>";
@@ -374,7 +407,28 @@
     });
   }
 
+  async function syncLatestReleaseVersion() {
+    try {
+      const macBtn = document.getElementById("macDownloadBtn");
+      const versionUrl = macBtn && macBtn.href
+        ? new URL("version.json", macBtn.href).toString()
+        : "./downloads/version.json";
+      const resp = await fetch(versionUrl, { cache: "no-cache" });
+      if (!resp.ok) return;
+      const info = await resp.json();
+      if (!info || !info.ok || !info.version) return;
+      state.version = String(info.version);
+      state.macBytes = typeof info.macBytes === "number" ? info.macBytes : null;
+      state.winBytes = typeof info.winBytes === "number" ? info.winBytes : null;
+      applyLiveReleaseMetadata();
+      if (state.view === "settings" && state.settingsTab === "about") {
+        renderSettingsPane();
+      }
+    } catch (_) {}
+  }
+
   applyStaticCopy();
   bindEvents();
   renderAll();
+  syncLatestReleaseVersion();
 })();

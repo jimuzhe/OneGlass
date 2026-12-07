@@ -161,6 +161,7 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
         if lc != locale
     ]
 
+    app_version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     structured_data = {
         "@context": "https://schema.org",
         "@graph": [
@@ -176,7 +177,7 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
                 "name": "OneGlass",
                 "applicationCategory": "UtilitiesApplication",
                 "operatingSystem": "macOS 14.0+, Windows 10, Windows 11",
-                "softwareVersion": (ROOT / "VERSION").read_text(encoding="utf-8").strip(),
+                "softwareVersion": app_version,
                 "url": canonical,
                 "image": og_img,
                 "description": tr["metaDesc"],
@@ -515,11 +516,11 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
     </section>
 
     <footer class="bottom-bar frame">
-      <span class="footer-name">OneGlass <span class="mono">2.0</span></span>
+      <span class="footer-name">OneGlass <span id="footerVersion" class="mono">v{app_version}</span></span>
       <div class="footer-links">
-        <a href="{rel}downloads/OneGlass-macOS-arm64.zip" download data-i18n="footDlMac">{e("footDlMac")}</a>
+        <a id="footDlMacLink" href="{rel}downloads/OneGlass-macOS-arm64.zip" download data-i18n="footDlMac">{e("footDlMac")}</a>
         <span>·</span>
-        <a href="{rel}downloads/OneGlass-Windows-x64.zip" download data-i18n="footDlWin">{e("footDlWin")}</a>
+        <a id="footDlWinLink" href="{rel}downloads/OneGlass-Windows-x64.zip" download data-i18n="footDlWin">{e("footDlWin")}</a>
         <span>·</span>
         <a href="https://github.com/jimuzhe/OneGlass" target="_blank" rel="noopener noreferrer">GitHub</a>
       </div>
