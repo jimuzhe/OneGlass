@@ -16,8 +16,8 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
-    name: Package Windows x64 (.exe)
+  release-windows-and-publish:
+    name: Build Windows x64 & Publish GitHub Release
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -27,6 +27,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -38,51 +43,32 @@ jobs:
         with:
           workspaces: windows
 
-      - name: Build & zip OneGlass.exe
+      - name: Verify i18n/SEO & build OneGlass.exe
         shell: pwsh
         run: |
           python scripts/gen_i18n.py
+          python scripts/verify_v2.py --static-only
           python scripts/fetch_webview2_lib.py
           cargo build --release --manifest-path windows/Cargo.toml --target x86_64-pc-windows-msvc
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "windows/target/x86_64-pc-windows-msvc/release/OneGlass.exe" "dist/OneGlass.exe" -Force
-          Compress-Archive -Path "dist/OneGlass.exe" -DestinationPath "dist/OneGlass-Windows-x64.zip" -CompressionLevel Optimal -Force
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item "windows/target/x86_64-pc-windows-msvc/release/OneGlass.exe" "release-assets/OneGlass.exe" -Force
+          Compress-Archive -Path "release-assets/OneGlass.exe" -DestinationPath "release-assets/OneGlass-Windows-x64.zip" -CompressionLevel Optimal -Force
 
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64
-          path: |
-            dist/OneGlass-Windows-x64.zip
-            dist/OneGlass.exe
-
-  publish-release:
-    name: Publish GitHub Release & Sync Website
-    needs: [build-windows]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-          merge-multiple: true
-
-      - name: Check if macOS signed asset already uploaded on Release
-        id: check_existing
+      - name: Preserve signed macOS asset (if already uploaded) & compute SHA256SUMS.txt
         if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release download "$TAG" -p "OneGlass-macOS-arm64.zip" -D release-assets --clobber || true
-          fi
-          cd release-assets
-          sha256sum OneGlass-* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          $tag = "${GITHUB_REF}".Replace("refs/tags/", "")
+          gh release download $tag -p "OneGlass-macOS-arm64.zip" -D release-assets --clobber 2>$null
+          $lines = @()
+          Get-ChildItem release-assets -Filter "OneGlass*" | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            $lines += "$h  $($_.Name)"
+          }
+          [System.IO.File]::WriteAllLines("$PWD/release-assets/SHA256SUMS.txt", $lines)
+          Get-Content release-assets/SHA256SUMS.txt
 
       - name: Create or Update GitHub Release on Tag
         if: startsWith(github.ref, 'refs/tags/v')
@@ -90,36 +76,5 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            release-assets/OneGlass-*
+            release-assets/OneGlass*
             release-assets/SHA256SUMS.txt
-
-      - name: Check optional Cloudflare deployment credentials
-        id: cf_check
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          if [ -n "$CF_TOKEN" ] && [ "${{ inputs.deploy_website }}" != "false" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Setup Node.js for optional Cloudflare deploy
-        if: steps.cf_check.outputs.enabled == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Deploy website & CDN downloads to Cloudflare
-        if: steps.cf_check.outputs.enabled == 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          mkdir -p dist
-          cp release-assets/OneGlass-* dist/ || true
-          python3 scripts/build_seo_pages.py --domain https://oneglass.name666.top
-          rm -rf dist/cf-pages
-          mkdir -p dist/cf-pages
-          rsync -aL website/ dist/cf-pages/
-          CI=true npx -y wrangler@4 deploy

@@ -9,6 +9,7 @@ sitemap.xml (with xhtml:link hreflang), robots.txt, manifest.webmanifest, and ll
 import argparse
 import html
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -30,7 +31,7 @@ def load_web_i18n() -> dict:
         f"vm.runInNewContext(fs.readFileSync({json.dumps(str(WEB / 'i18n.js'))},'utf8'),ctx);"
         "process.stdout.write(JSON.stringify(ctx.window.ONEGLASS_WEB_I18N));"
     )
-    raw = subprocess.check_output(["node", "-e", script], text=True)
+    raw = subprocess.check_output(["node", "-e", script], text=True, encoding="utf-8")
     return json.loads(raw)
 
 
@@ -40,6 +41,9 @@ def generate_social_assets() -> None:
     sky_src = assets_dir / "sky-backdrop.jpg"
     touch_out = assets_dir / "apple-touch-icon.png"
     og_out = assets_dir / "og-cover.jpg"
+
+    if (shutil.which("sips") is None or shutil.which("swift") is None) and touch_out.exists() and og_out.exists():
+        return
 
     # 180x180 Apple Touch Icon
     subprocess.check_call(
