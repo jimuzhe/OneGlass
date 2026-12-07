@@ -844,7 +844,7 @@
     }
     document.getElementById('settingsPinValue').textContent = s.config.pinCode || '0000';
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
-    document.getElementById('aboutVersionValue').textContent = s.version || '2.1.0';
+    document.getElementById('aboutVersionValue').textContent = s.version || '2.1.1';
     renderUpdateRow();
 
     const lic = s.license || { status: 'pro', daysLeft: 14, unlocked: true };
