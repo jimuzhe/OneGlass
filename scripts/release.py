@@ -70,7 +70,12 @@ def main() -> None:
     parser.add_argument(
         "--publish",
         action="store_true",
-        help="Build signed macOS & Windows packages, push tag, upload GitHub Release assets, and deploy Cloudflare website",
+        help="Build signed macOS & Windows packages, push tag, and upload GitHub Release assets (website /downloads/* auto-syncs via Cloudflare Worker)",
+    )
+    parser.add_argument(
+        "--deploy-web",
+        action="store_true",
+        help="Also redeploy static HTML/SEO pages to Cloudflare",
     )
     args = parser.parse_args()
 
@@ -170,9 +175,10 @@ def main() -> None:
                     cwd=ROOT,
                     env=gh_env,
                 )
-            print(f"[release] Published signed assets to GitHub Release {tag_name}")
-            subprocess.check_call(["bash", str(ROOT / "scripts" / "deploy_web.sh")], cwd=ROOT)
-            print("[release] Synced website & CDN installers to https://oneglass.name666.top")
+            print(f"[release] Published signed assets to GitHub Release {tag_name} (oneglass.name666.top/downloads/* auto-proxies releases/latest)")
+            if args.deploy_web:
+                subprocess.check_call(["bash", str(ROOT / "scripts" / "deploy_web.sh")], cwd=ROOT)
+                print("[release] Synced static HTML/SEO pages to https://oneglass.name666.top")
 
 
 if __name__ == "__main__":

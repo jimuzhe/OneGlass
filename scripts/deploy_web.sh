@@ -10,6 +10,6 @@ python3 scripts/build_seo_pages.py --domain "$DOMAIN"
 
 rm -rf dist/cf-pages
 mkdir -p dist/cf-pages
-rsync -aL website/ dist/cf-pages/
+rsync -a --exclude 'downloads' website/ dist/cf-pages/
 
 CI=true npx --prefer-offline -y wrangler deploy
