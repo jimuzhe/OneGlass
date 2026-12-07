@@ -1,4 +1,6 @@
+use crate::hub::HubEngine;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 #[cfg(windows)]
 use std::ffi::c_void;
@@ -14,20 +16,28 @@ use windows::{
     Win32::System::LibraryLoader::GetModuleHandleW,
     Win32::UI::Controls::MARGINS,
     Win32::UI::HiDpi::GetDpiForSystem,
-    Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState,
+    Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+        MOD_SHIFT,
+    },
+    Win32::UI::Shell::{
+        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    },
     Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-        GetCursorPos, GetSystemMetrics, GetWindowPlacement, GetWindowRect, IsZoomed, KillTimer,
-        LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-        SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
-        TranslateMessage, CS_HREDRAW, CS_VREDRAW, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
-        HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST,
-        IDC_ARROW, IDI_APPLICATION, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, SM_CXFRAME,
-        SM_CXPADDEDBORDER, SM_CXSCREEN, SM_CYFRAME, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-        SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WINDOWPLACEMENT, WINDOW_STYLE, WM_APP,
-        WM_CLOSE, WM_DESTROY, WM_GETMINMAXINFO, WM_MOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
-        WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+        DispatchMessageW, GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowPlacement,
+        GetWindowRect, IsZoomed, KillTimer, LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage,
+        RegisterClassW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPlacement,
+        SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
+        GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
+        HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION,
+        MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, SM_CXFRAME, SM_CXPADDEDBORDER,
+        SM_CXSCREEN, SM_CYFRAME, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MAXIMIZE,
+        SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+        WINDOWPLACEMENT, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_GETMINMAXINFO, WM_HOTKEY,
+        WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_RBUTTONUP,
+        WM_SIZE, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
         WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     },
 };
@@ -39,7 +49,18 @@ pub const WM_APP_CLOSE: u32 = 0x8004;
 pub const WM_APP_FULLSCREEN: u32 = 0x8005;
 pub const WM_APP_STAGE_SHOW: u32 = 0x8006;
 pub const WM_APP_STAGE_HIDE: u32 = 0x8007;
+pub const WM_APP_QUIT_REAL: u32 = 0x8008;
 
+#[cfg(windows)]
+const WM_TRAYICON: u32 = 0x8010;
+#[cfg(windows)]
+const TRAY_ICON_ID: u32 = 1;
+#[cfg(windows)]
+const HOTKEY_ID_STAGE_PEEK: i32 = 0x4F44;
+#[cfg(windows)]
+const HOTKEY_ID_STAGE_QUIT: i32 = 0x4F51;
+
+static GLOBAL_HUB: OnceLock<Arc<HubEngine>> = OnceLock::new();
 static MAIN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static STAGE_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static STAGE_WANT_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -542,8 +563,38 @@ unsafe extern "system" fn main_wnd_proc(
             }
             LRESULT(0)
         }
-        WM_APP_CLOSE => {
-            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        WM_APP_CLOSE | WM_CLOSE => {
+            // Hide main window into system tray so Display Host stays ready in background
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            LRESULT(0)
+        }
+        WM_APP_QUIT_REAL => {
+            remove_tray_icon(hwnd);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_ID_STAGE_PEEK);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_ID_STAGE_QUIT);
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            if let Some(hub) = GLOBAL_HUB.get() {
+                let hk_id = wparam.0 as i32;
+                if hk_id == HOTKEY_ID_STAGE_PEEK {
+                    hub.toggle_stage_peek();
+                } else if hk_id == HOTKEY_ID_STAGE_QUIT {
+                    hub.pop_host_top(None);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TRAYICON => {
+            let ev = (lparam.0 & 0xFFFF) as u32;
+            if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+            } else if ev == WM_RBUTTONUP {
+                show_tray_context_menu(hwnd);
+            }
             LRESULT(0)
         }
         WM_APP_FULLSCREEN => {
@@ -571,6 +622,9 @@ unsafe extern "system" fn main_wnd_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            remove_tray_icon(hwnd);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_ID_STAGE_PEEK);
+            let _ = UnregisterHotKey(hwnd, HOTKEY_ID_STAGE_QUIT);
             let raw_st = STAGE_HWND_RAW.swap(0, Ordering::SeqCst);
             if raw_st != 0 {
                 let _ = DestroyWindow(HWND(raw_st as *mut c_void));
@@ -736,7 +790,120 @@ unsafe fn ensure_stage_window(show_now: bool, mon_id_num: usize) {
     );
 }
 
-pub fn run_native_webview_app(ui_port: u16) -> Result<(), String> {
+#[cfg(windows)]
+unsafe fn install_tray_icon(hwnd: HWND, hicon: windows::Win32::UI::WindowsAndMessaging::HICON) {
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+        uCallbackMessage: WM_TRAYICON,
+        hIcon: hicon,
+        ..Default::default()
+    };
+    for (i, ch) in "OneGlass".encode_utf16().enumerate() {
+        if i + 1 < nid.szTip.len() {
+            nid.szTip[i] = ch;
+        }
+    }
+    let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+#[cfg(windows)]
+unsafe fn remove_tray_icon(hwnd: HWND) {
+    let nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        ..Default::default()
+    };
+    let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+}
+
+#[cfg(windows)]
+unsafe fn show_tray_context_menu(hwnd: HWND) {
+    let Ok(hmenu) = CreatePopupMenu() else {
+        return;
+    };
+    let loc = GLOBAL_HUB
+        .get()
+        .map(|h| {
+            let l = h.config.read().language;
+            if l == "auto" || l == "system" {
+                "zh-Hans".to_string()
+            } else {
+                l
+            }
+        })
+        .unwrap_or_else(|| "en".into());
+
+    let to_w = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let open_lbl = to_w(&crate::generated_i18n::tr(&loc, "menuOpenMain", &[]));
+    let _ = AppendMenuW(hmenu, MF_STRING, 1001, PCWSTR(open_lbl.as_ptr()));
+
+    if let Some(hub) = GLOBAL_HUB.get() {
+        if hub.stage_session_hash.load(Ordering::Relaxed) != 0 {
+            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
+            let is_peeked = hub.stage_peeked.load(Ordering::Relaxed);
+            let peek_key = if is_peeked {
+                "resumeExtendBtn"
+            } else {
+                "stagePeekDesktop"
+            };
+            let peek_lbl = to_w(&crate::generated_i18n::tr(&loc, peek_key, &[]));
+            let disc_lbl = to_w(&crate::generated_i18n::tr(&loc, "stageDisconnect", &[]));
+            let _ = AppendMenuW(hmenu, MF_STRING, 1002, PCWSTR(peek_lbl.as_ptr()));
+            let _ = AppendMenuW(hmenu, MF_STRING, 1003, PCWSTR(disc_lbl.as_ptr()));
+        }
+    }
+
+    let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
+    let quit_lbl = to_w(&crate::generated_i18n::tr(&loc, "menuQuitApp", &[]));
+    let _ = AppendMenuW(hmenu, MF_STRING, 1009, PCWSTR(quit_lbl.as_ptr()));
+
+    let mut pt = windows::Win32::Foundation::POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let _ = SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenu(
+        hmenu,
+        TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_LEFTALIGN,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        None,
+    );
+    let _ = DestroyMenu(hmenu);
+
+    match cmd.0 {
+        1001 => {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        1002 => {
+            if let Some(hub) = GLOBAL_HUB.get() {
+                hub.toggle_stage_peek();
+            }
+        }
+        1003 => {
+            if let Some(hub) = GLOBAL_HUB.get() {
+                hub.pop_host_top(None);
+            }
+        }
+        1009 => {
+            let _ = PostMessageW(hwnd, WM_APP_QUIT_REAL, WPARAM(0), LPARAM(0));
+        }
+        _ => {}
+    }
+}
+
+pub fn run_native_webview_app(
+    ui_port: u16,
+    hub: Arc<HubEngine>,
+    start_hidden: bool,
+) -> Result<(), String> {
+    let _ = GLOBAL_HUB.set(hub);
     #[cfg(windows)]
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -744,13 +911,14 @@ pub fn run_native_webview_app(ui_port: u16) -> Result<(), String> {
 
         let hinst = GetModuleHandleW(None).map_err(|e| e.to_string())?;
         let cls_name: Vec<u16> = "OneGlassMainCls\0".encode_utf16().collect();
+        let app_icon = LoadIconW(hinst, PCWSTR(1 as *const u16))
+            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+            .unwrap_or_default();
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(main_wnd_proc),
             hInstance: hinst.into(),
-            hIcon: LoadIconW(hinst, PCWSTR(1 as *const u16))
-                .or_else(|_| LoadIconW(None, IDI_APPLICATION))
-                .unwrap_or_default(),
+            hIcon: app_icon,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             hbrBackground: CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00F7_F5F5)),
             lpszClassName: PCWSTR(cls_name.as_ptr()),
@@ -786,6 +954,11 @@ pub fn run_native_webview_app(ui_port: u16) -> Result<(), String> {
 
         MAIN_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
         apply_dwm_frameless_polish(hwnd);
+        install_tray_icon(hwnd, app_icon);
+        let hk_mods = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
+        let _ = RegisterHotKey(hwnd, HOTKEY_ID_STAGE_PEEK, hk_mods, 0x44); // Ctrl+Alt+Shift+D
+        let _ = RegisterHotKey(hwnd, HOTKEY_ID_STAGE_QUIT, hk_mods, 0x51); // Ctrl+Alt+Shift+Q
+
         // Trigger WM_NCCALCSIZE immediately so initial paint has zero white titlebar strip
         let _ = SetWindowPos(
             hwnd,
@@ -796,7 +969,9 @@ pub fn run_native_webview_app(ui_port: u16) -> Result<(), String> {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        if !start_hidden {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
 
         let user_data_dir = std::env::var("LOCALAPPDATA")
             .or_else(|_| std::env::var("APPDATA"))
@@ -843,7 +1018,7 @@ pub fn run_native_webview_app(ui_port: u16) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = ui_port;
+        let _ = (ui_port, start_hidden);
         Ok(())
     }
 }

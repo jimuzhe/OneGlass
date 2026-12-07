@@ -81,6 +81,7 @@ extension AppController {
         extendStatus = "connecting"
         extendHostId = host.deviceId
         extendMonitorId = chosenMon
+        extendHostPeeked = false
         extendLiveFps = 0
         extendLiveMbps = 0.0
         syncPowerAndClamshellState()
@@ -339,6 +340,7 @@ extension AppController {
         extendStatus = "idle"
         extendHostId = nil
         extendMonitorId = nil
+        extendHostPeeked = false
         extendLiveFps = 0
         extendLiveMbps = 0.0
         extendStreamW = 0
@@ -362,6 +364,37 @@ extension AppController {
                 "deviceId": configStore.data.deviceId,
                 "monitorId": prevMon ?? ""
             ])
+        }
+    }
+
+    func toggleOutboundExtendPeek() {
+        guard let hid = extendHostId, extendStatus == "active" else { return }
+        let nextPeek = !extendHostPeeked
+        extendHostPeeked = nextPeek
+        controlServer.sendToPeer(hid, message: [
+            "type": "extend_peek",
+            "peek": nextPeek
+        ])
+        if !nextPeek {
+            outboundEncoder.requestKeyframe()
+            outboundCapture.reemitLatestFrameNow()
+        }
+    }
+
+    func setLocalStagePeeked(_ peek: Bool) {
+        guard activeStageSessionHash != 0 else { return }
+        stageHostPeeked = peek
+        audioPlayer.muted = peek
+        onShowStagePeekChanged?(peek)
+        if let owner = activeStageOwnerPeerId {
+            controlServer.sendToPeer(owner, message: [
+                "type": "extend_peek_state",
+                "peeked": peek
+            ])
+            if !peek {
+                stageRenderer.flush()
+                controlServer.sendToPeer(owner, message: ["type": "request_idr"])
+            }
         }
     }
 
@@ -725,6 +758,18 @@ extension AppController {
                 stageRenderer.setScaleFitActual(fs)
             }
 
+        case "extend_peek":
+            let wantPeek = (msg["peek"] as? Bool) ?? !stageHostPeeked
+            setLocalStagePeeked(wantPeek)
+
+        case "extend_peek_state":
+            let isPeeked = (msg["peeked"] as? Bool) ?? false
+            extendHostPeeked = isPeeked
+            if !isPeeked {
+                outboundEncoder.requestKeyframe()
+                outboundCapture.reemitLatestFrameNow()
+            }
+
         case "extend_leave":
             let pid = conn.peerId ?? (msg["deviceId"] as? String) ?? ""
             handleHostStackRemove(peerId: pid)
@@ -833,9 +878,14 @@ extension AppController {
             }
 
         case "clipboard_sync":
-            if let txt = msg["text"] as? String, !txt.isEmpty {
+            if configStore.data.syncClipboard,
+               let txt = msg["text"] as? String,
+               !txt.isEmpty,
+               txt != lastSyncedClipboardText {
+                lastSyncedClipboardText = txt
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(txt, forType: .string)
+                lastPasteboardChangeCount = NSPasteboard.general.changeCount
             }
 
         case "input_event":
@@ -1091,6 +1141,7 @@ extension AppController {
         hostStackSessionHashes[peerId] = sHash
         activeStageSessionHash = sHash
         activeStageOwnerPeerId = peerId
+        stageHostPeeked = false
         audioPlayer.muted = false
         stageRenderer.flush()
         if let mon = monitors.first(where: { $0.id == monitorId }) ?? monitors.first {
@@ -1126,12 +1177,15 @@ extension AppController {
         if top.role == "extend" {
             activeStageOwnerPeerId = top.deviceId
             activeStageSessionHash = hostStackSessionHashes[top.deviceId] ?? 0
+            stageHostPeeked = false
             audioPlayer.muted = false
             stageRenderer.flush()
+            onShowStagePeekChanged?(false)
             controlServer.sendToPeer(top.deviceId, message: ["type": "extend_state", "status": "active", "monitorId": monitorId])
         } else {
             activeStageSessionHash = 0
             activeStageOwnerPeerId = nil
+            stageHostPeeked = false
             if remoteSessionId == nil || remoteAudioMuted {
                 audioPlayer.muted = true
                 audioPlayer.stop()

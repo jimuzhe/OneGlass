@@ -169,6 +169,8 @@ struct AppConfigData: Codable {
     var onboardingCompleted: Bool = false
     var isDisplayHost: Bool = false
     var hostMonitorId: String? = nil
+    var launchAtLogin: Bool = false
+    var syncClipboard: Bool = true
     var preventClamshellSleep: Bool = false
     var pinCode: String = String(Int.random(in: 1000...9999))
     var requirePinPairing: Bool = true
@@ -234,6 +236,8 @@ final class ConfigStore {
             if let v = json["onboardingCompleted"] as? Bool { cfg.onboardingCompleted = v }
             if let v = json["isDisplayHost"] as? Bool { cfg.isDisplayHost = v }
             if let v = json["hostMonitorId"] as? String { cfg.hostMonitorId = v }
+            if let v = json["launchAtLogin"] as? Bool { cfg.launchAtLogin = v }
+            if let v = json["syncClipboard"] as? Bool { cfg.syncClipboard = v }
             if let v = json["preventClamshellSleep"] as? Bool { cfg.preventClamshellSleep = v }
             if let v = json["pinCode"] as? String, v.count == 4 { cfg.pinCode = v }
             if let v = json["requirePinPairing"] as? Bool { cfg.requirePinPairing = v }

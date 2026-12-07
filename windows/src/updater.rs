@@ -391,7 +391,7 @@ fn perform_self_update_inner(hub: &Arc<HubEngine>) -> Result<(), String> {
             if fs::rename(&new_exe, &cur_exe).is_ok() {
                 let _ = Command::new(&cur_exe).arg("--after-update-wait").spawn();
                 thread::sleep(Duration::from_millis(80));
-                crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_CLOSE, 0);
+                crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_QUIT_REAL, 0);
                 return Ok(());
             } else {
                 let _ = fs::rename(&old_exe, &cur_exe);
@@ -408,7 +408,7 @@ fn perform_self_update_inner(hub: &Arc<HubEngine>) -> Result<(), String> {
         fs::write(&temp_new, &exe_bytes).map_err(|e| e.to_string())?;
         if launch_elevated_swap(&temp_new, &cur_exe) {
             thread::sleep(Duration::from_millis(80));
-            crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_CLOSE, 0);
+            crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_QUIT_REAL, 0);
             return Ok(());
         }
         let _ = fs::remove_file(&temp_new);

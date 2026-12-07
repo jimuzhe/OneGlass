@@ -59,46 +59,59 @@
       to { transform: rotate(360deg); }
     }
 
-    /* Invisible 80px corner dwell zone at top-right: zero visual clutter during normal use */
+    /* Invisible corner dwell zone at top-right: zero visual clutter during normal use */
     #cornerHotspot {
       position: fixed;
       top: 0;
       right: 0;
-      width: 90px;
-      height: 4px;
+      width: 140px;
+      height: 6px;
       z-index: 40;
     }
 
-    /* Subtle native macOS menulet button — only appears if user rests mouse in top-right corner for 0.8s */
-    #cornerExitAction {
+    #cornerActionGroup {
       position: fixed;
       top: 10px;
       right: 12px;
       z-index: 50;
+      display: flex;
+      align-items: center;
+      gap: 8px;
       opacity: 0;
       pointer-events: none;
       transform: translateY(-6px);
       transition: opacity 0.18s ease, transform 0.18s ease;
-      background: rgba(30, 30, 32, 0.86);
+    }
+
+    #cornerActionGroup.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+
+    .corner-action-btn {
+      background: rgba(30, 30, 32, 0.88);
       backdrop-filter: blur(16px);
-      border: 0.5px solid rgba(255, 255, 255, 0.18);
+      border: 0.5px solid rgba(255, 255, 255, 0.2);
       color: #f5f5f7;
       font-size: 12px;
       font-weight: 500;
       padding: 5px 12px;
       border-radius: 7px;
       box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-      cursor: default;
+      cursor: pointer;
     }
 
-    #cornerExitAction.visible {
-      opacity: 1;
-      pointer-events: auto;
-      transform: translateY(0);
+    .corner-action-btn:hover {
+      background: rgba(52, 52, 58, 0.95);
     }
 
-    #cornerExitAction:hover {
-      background: rgba(48, 48, 52, 0.94);
+    .corner-action-btn.danger {
+      background: rgba(190, 38, 42, 0.88);
+    }
+
+    .corner-action-btn.danger:hover {
+      background: rgba(215, 48, 52, 0.96);
     }
 
     .hidden {
@@ -108,7 +121,10 @@
 </head>
 <body>
   <div id="cornerHotspot"></div>
-  <button id="cornerExitAction" data-i18n="stageDisconnect" data-i18n-title="stageDisconnectTip">Disconnect</button>
+  <div id="cornerActionGroup">
+    <button id="cornerPeekAction" class="corner-action-btn" data-i18n="stagePeekDesktop" data-i18n-title="stagePeekTip">Show Desktop</button>
+    <button id="cornerExitAction" class="corner-action-btn danger" data-i18n="stageDisconnect" data-i18n-title="stageDisconnectTip">Disconnect</button>
+  </div>
 
   <div id="stageWrap">
     <canvas id="stageVideo" tabindex="0"></canvas>

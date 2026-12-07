@@ -4,6 +4,7 @@ import Combine
 import CoreGraphics
 import CryptoKit
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 final class LockedStacksCache: @unchecked Sendable {
     private let lock = NSLock()
@@ -143,6 +144,10 @@ final class AppController: ObservableObject {
     @Published var displayAudioVolume: Double = 0.75
     @Published var displayAudioMuted: Bool = false
     var lastNonZeroDisplayVolume: Double = 0.75
+    @Published var extendHostPeeked: Bool = false
+    @Published var stageHostPeeked: Bool = false
+    var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
+    var lastSyncedClipboardText: String = ""
 
     var isArmingClamshellGuard: Bool = false
     var wasPhysicalDisplayOnline: Bool = true
@@ -188,6 +193,7 @@ final class AppController: ObservableObject {
 
     var onOpenStageWindow: ((MonitorInfo) -> Void)?
     var onCloseStageWindow: (() -> Void)?
+    var onShowStagePeekChanged: ((Bool) -> Void)?
 
     var isDebugBuild: Bool {
         #if DEBUG
@@ -262,6 +268,117 @@ final class AppController: ObservableObject {
             let restore = max(0.25, lastNonZeroDisplayVolume)
             setDisplayAudioVolume(restore)
         }
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        let agentsDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+        let plistURL = agentsDir.appendingPathComponent("com.oneglass.app.plist")
+        if enabled {
+            try? FileManager.default.createDirectory(at: agentsDir, withIntermediateDirectories: true)
+            let execPath = Bundle.main.executablePath ?? "/Applications/OneGlass.app/Contents/MacOS/OneGlass"
+            let plistDict: [String: Any] = [
+                "Label": "com.oneglass.app",
+                "ProgramArguments": [execPath, "--background"],
+                "RunAtLoad": true,
+                "ProcessType": "Interactive"
+            ]
+            if let data = try? PropertyListSerialization.data(fromPropertyList: plistDict, format: .xml, options: 0) {
+                try? data.write(to: plistURL, options: .atomic)
+            }
+        } else {
+            try? FileManager.default.removeItem(at: plistURL)
+        }
+        configStore.data.launchAtLogin = enabled
+        configStore.save()
+        showToast(t(enabled ? "launchAtLoginOnToast" : "launchAtLoginOffToast"))
+        objectWillChange.send()
+    }
+
+    func pollAndBroadcastClipboardIfNeeded() {
+        let curCount = NSPasteboard.general.changeCount
+        guard curCount != lastPasteboardChangeCount else { return }
+        lastPasteboardChangeCount = curCount
+        guard configStore.data.syncClipboard else { return }
+
+        var targets = Set<String>()
+        if let hid = extendHostId, extendStatus == "active" || extendStatus == "parked" {
+            targets.insert(hid)
+        }
+        if let owner = activeStageOwnerPeerId, activeStageSessionHash != 0 {
+            targets.insert(owner)
+        }
+        if let rem = remoteTarget, remoteSessionId != nil {
+            targets.insert(rem.deviceId)
+        }
+        if let inPid = inboundRemoteConn?.peerId, inboundRemoteSessionId != nil, !inPid.isEmpty {
+            targets.insert(inPid)
+        }
+        guard !targets.isEmpty else { return }
+        guard let txt = NSPasteboard.general.string(forType: .string),
+              !txt.isEmpty,
+              txt.utf8.count <= 262_144,
+              txt != lastSyncedClipboardText else { return }
+
+        lastSyncedClipboardText = txt
+        for pid in targets {
+            controlServer.sendToPeer(pid, message: ["type": "clipboard_sync", "text": txt])
+        }
+    }
+
+    func pickAndSendFiles(to peer: PeerSnapshot) {
+        if peer.requirePin && !peer.trusted {
+            promptPin(for: peer) { [weak self] in
+                Task { @MainActor [weak self] in
+                    if let updated = self?.peers.first(where: { $0.deviceId == peer.deviceId }) {
+                        self?.pickAndSendFiles(to: updated)
+                    }
+                }
+            }
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.title = t("dialogPickFilesTitle")
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let urls = panel.urls
+            Task {
+                await fileTransfer.sendFiles(to: peer, fileURLs: urls)
+            }
+        }
+    }
+
+    func sendDroppedProviders(_ providers: [NSItemProvider], to peer: PeerSnapshot) -> Bool {
+        if !licenseState.isProActive {
+            showBuyoutSheet = true
+            return false
+        }
+        if peer.requirePin && !peer.trusted {
+            promptPin(for: peer) { [weak self] in
+                Task { @MainActor [weak self] in
+                    if let updated = self?.peers.first(where: { $0.deviceId == peer.deviceId }) {
+                        _ = self?.sendDroppedProviders(providers, to: updated)
+                    }
+                }
+            }
+            return true
+        }
+        Task {
+            var urls: [URL] = []
+            for prov in providers {
+                if let item = try? await prov.loadItem(forTypeIdentifier: UTType.fileURL.identifier),
+                   let data = item as? Data,
+                   let u = URL(dataRepresentation: data, relativeTo: nil) {
+                    urls.append(u)
+                }
+            }
+            if !urls.isEmpty {
+                await fileTransfer.sendFiles(to: peer, fileURLs: urls)
+            }
+        }
+        return true
     }
 
     var hasActiveStreamingOrControlSession: Bool {
@@ -961,6 +1078,7 @@ final class AppController: ObservableObject {
             || inboundRemoteSessionId != nil)
         discovery.setStreamingActive(isStreamingNow)
         syncPowerAndClamshellState()
+        pollAndBroadcastClipboardIfNeeded()
 
         if remoteSessionId != nil {
             let nextMbps = (Double(rxBytesAccum * 8) / 1_000_000.0 * 10).rounded() / 10

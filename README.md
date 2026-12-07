@@ -23,10 +23,10 @@ Free, open-source, ultra-lightweight (~1 MB) native wireless extended display, m
    - **macOS** 原生调用 `CGVirtualDisplay` 动态生成与目标显示器物理分辨率匹配的 HiDPI 虚拟屏幕（支持扩展副屏、设为主屏、仅第二屏幕、镜像复制四种模式），自动适应比例消除黑边。
 2. **受控端物理鼠标不消失、画面零重影的沉浸式全屏远控**
    - **Windows** 基于 `Windows.Graphics.Capture` 原生设置 `IsCursorCaptureEnabled(false)`；**macOS** 基于 `ScreenCaptureKit` 设置 `showsCursor = false`。受控电脑显示器上的物理鼠标始终正常可见，远控端支持自动隐藏暗色顶栏、Command / Ctrl 智能映射与局域网拖拽直传大文件。
-3. **多机 LIFO 显示器接力栈（Multi-PC Display Handoff）**
-   - 多台笔记本共享桌面同一块大屏时支持随时抢占接管；当前设备断开或合盖后，大屏自动无缝恢复至上一台电脑的画面与系统声音。
-4. **笔记本合盖不休眠与虚拟屏自动接管（Session-Scoped Clamshell Awake Mode）**
-   - **macOS**（电池与外接电源均支持）与 **Windows 10/11** 双端支持「笔记本合盖不休眠」：仅在投屏或远控连接期间生效，macOS 内置屏幕合盖下线时自动由 `OneGlass Display` 虚拟屏无缝接管画面与键鼠，断开、退出或进程异常终止后 1 秒内自动恢复系统默认休眠策略（放回背包不发热）。
+3. **多机 LIFO 显示器接力栈与「不断连一键暂切主机桌面」（Multi-PC Handoff & Instant Host Desktop Peek）**
+   - 多台笔记本共享桌面同一块大屏时支持随时抢占接管；连接期间支持一键或按 `Ctrl + Alt + Shift + D` 临时切回主机原生桌面（保留副屏虚拟显示器与窗口布局不断连，再按秒切回扩展画面）。
+4. **笔记本合盖不休眠、开机静默常驻与应用内一键自更新**
+   - **macOS** 与 **Windows 10/11** 双端支持「笔记本合盖不休眠」（仅连接期间生效，断连/强杀 1 秒内自动恢复系统休眠）；支持开机自启并静默驻留 macOS 菜单栏 / Windows 系统托盘，支持扩展副屏下双向剪贴板自动同步、主界面直接拖拽传文件与 `SHA-256` 校验的应用内自动更新重启。
 5. **纯内网点对点硬件直连（100% Local LAN P2P）**
    - 双端采用无 B 帧低延迟 H.264 硬件编解码（macOS `VideoToolbox` + `AVSampleBufferDisplayLayer`；Windows `Media Foundation` + WebCodecs D3D11VA）与 48kHz 系统音频同步（macOS `CoreAudio Process Tap` / Windows `WASAPI Loopback`）。
    - 首次输入一次 4 位连接码完成 `HMAC-SHA256` 配对，后续同网秒连；画面、音频与文件全程不经过任何云服务器。

@@ -235,11 +235,22 @@ fn handle_dropped_file_stream(
         write_json(ui_stream, "403 Forbidden", &json!({"ok": false, "needPro": true}));
         return;
     }
-    let Some(peer) = hub.remote_target.read().unwrap().clone() else {
+    let q = parse_query_map(query);
+    let target_peer = q
+        .get("peerId")
+        .and_then(|pid| hub.peers.read().unwrap().get(pid).cloned())
+        .or_else(|| hub.remote_target.read().unwrap().clone())
+        .or_else(|| {
+            hub.extend_host_id
+                .read()
+                .unwrap()
+                .as_ref()
+                .and_then(|hid| hub.peers.read().unwrap().get(hid).cloned())
+        });
+    let Some(peer) = target_peer else {
         write_json(ui_stream, "400 Bad Request", &json!({"ok": false}));
         return;
     };
-    let q = parse_query_map(query);
     let fname = q
         .get("name")
         .cloned()
@@ -432,7 +443,9 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
             "deviceName": cfg.device_name,
             "language": cfg.language,
             "isDisplayHost": cfg.is_display_host,
+            "launchAtLogin": cfg.launch_at_login,
             "preventClamshellSleep": cfg.prevent_clamshell_sleep,
+            "syncClipboard": cfg.remote_options.sync_clipboard,
             "pinCode": cfg.pin_code,
             "requirePinPairing": cfg.require_pin_pairing,
             "onboardingCompleted": cfg.onboarding_completed,
@@ -445,6 +458,8 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
             "muteTargetSpeakers": cfg.remote_options.mute_target_speakers,
         },
         "stageFillScreen": hub.stage_fill_screen.load(Ordering::Relaxed),
+        "stagePeeked": hub.stage_peeked.load(Ordering::Relaxed),
+        "extendHostPeeked": hub.extend_host_peeked.load(Ordering::Relaxed),
         "clamshellAwakeActive": hub.clamshell_awake_active.load(Ordering::Relaxed),
         "selfUpdateState": *hub.self_update_state.read().unwrap(),
         "selfUpdatePct": hub.self_update_pct.load(Ordering::Relaxed),
@@ -593,6 +608,12 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                 if let Some(pcs) = req.get("preventClamshellSleep").and_then(|v| v.as_bool()) {
                     c.prevent_clamshell_sleep = pcs;
                 }
+                if let Some(lal) = req.get("launchAtLogin").and_then(|v| v.as_bool()) {
+                    c.launch_at_login = lal;
+                }
+                if let Some(sc) = req.get("syncClipboard").and_then(|v| v.as_bool()) {
+                    c.remote_options.sync_clipboard = sc;
+                }
                 if let Some(fps) = req.get("fps").and_then(|v| v.as_u64()) {
                     c.display.fps = fps as u32;
                 }
@@ -648,6 +669,20 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                     p.set_volume_percent(vol);
                 }
             }
+            if let Some(lal) = req.get("launchAtLogin").and_then(|v| v.as_bool()) {
+                let _ = crate::input_win32::set_launch_at_login(lal);
+                hub.show_toast(
+                    tr(
+                        locale,
+                        if lal {
+                            "launchAtLoginOnToast"
+                        } else {
+                            "launchAtLoginOffToast"
+                        },
+                    )
+                    .to_string(),
+                );
+            }
             if let Some(pcs) = req.get("preventClamshellSleep").and_then(|v| v.as_bool()) {
                 hub.sync_power_state();
                 hub.show_toast(
@@ -690,6 +725,12 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             let mid = req.get("monitorId").and_then(|v| v.as_str());
             hub.pop_host_top(mid);
         }
+        "toggle_stage_peek" => {
+            hub.toggle_stage_peek();
+        }
+        "toggle_outbound_peek" => {
+            hub.toggle_outbound_extend_peek();
+        }
         "start_remote" => {
             let pid = req.get("peerId").and_then(|v| v.as_str()).unwrap_or("");
             let mid = req
@@ -716,7 +757,7 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                                 .map(|m| m.id.clone())
                                 .unwrap_or_else(|| "1".into());
                             hub.initiate_extend(&peer, &mid);
-                        } else {
+                        } else if act == "remote" {
                             hub.initiate_remote(&peer, None);
                         }
                         return json!({"ok": true});
@@ -861,9 +902,27 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             return json!({"ok": false, "entries": []});
         }
         "pick_and_send_files" => {
-            let Some(peer) = hub.remote_target.read().unwrap().clone() else {
+            let target_peer = req
+                .get("peerId")
+                .and_then(|v| v.as_str())
+                .and_then(|pid| hub.peers.read().unwrap().get(pid).cloned())
+                .or_else(|| hub.remote_target.read().unwrap().clone())
+                .or_else(|| {
+                    hub.extend_host_id
+                        .read()
+                        .unwrap()
+                        .as_ref()
+                        .and_then(|hid| hub.peers.read().unwrap().get(hid).cloned())
+                });
+            let Some(peer) = target_peer else {
                 return json!({"ok": false});
             };
+            let cfg_snap = hub.config.read();
+            if peer.require_pin && !cfg_snap.trusted_peers.contains_key(&peer.device_id) {
+                *hub.pin_error_code.write().unwrap() = None;
+                *hub.pending_pin_peer.write().unwrap() = Some((peer, "send_files".into()));
+                return json!({"ok": false, "needPin": true});
+            }
             let Ok(addr) = format!("{}:{}", peer.ip, peer.ctrl_port).parse::<SocketAddr>() else {
                 return json!({"ok": false});
             };

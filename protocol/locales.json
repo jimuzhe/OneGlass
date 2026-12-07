@@ -305,7 +305,21 @@
       "updateInstallNowBtn": "立即更新至 v{ver}",
       "updateDownloadingStatus": "正在下载 {pct}%…",
       "updateInstallingStatus": "正在校验并重启…",
-      "updateInstallFailedToast": "自动更新受阻，已为你打开官网手动下载"
+      "updateInstallFailedToast": "自动更新受阻，已为你打开官网手动下载",
+      "launchAtLoginTitle": "开机自动启动",
+      "launchAtLoginSub": "开机后静默驻留菜单栏或系统托盘，随时准备连接",
+      "launchAtLoginOnToast": "已开启开机静默自启",
+      "launchAtLoginOffToast": "已关闭开机自动启动",
+      "menuOpenMain": "打开主窗口",
+      "menuQuitApp": "退出 OneGlass",
+      "peekHostDesktopBtn": "暂切主机桌面",
+      "resumeExtendBtn": "恢复扩展画面",
+      "stagePeekDesktop": "暂切回桌面",
+      "stagePeekTip": "快捷键 Ctrl+Alt+Shift+D（不断连保留副屏窗口）",
+      "peekedEyebrow": "已暂切回主机桌面",
+      "syncClipboardTitle": "跨机剪贴板自动同步",
+      "syncClipboardSub": "扩展副屏或远程控制连接期间，两台电脑复制文字直接互通",
+      "sendFilesShortBtn": "传文件"
     },
     "zh-Hant": {
       "appName": "OneGlass",
@@ -600,7 +614,21 @@
       "updateInstallNowBtn": "立即更新至 v{ver}",
       "updateDownloadingStatus": "正在下載 {pct}%…",
       "updateInstallingStatus": "正在校驗並重啟…",
-      "updateInstallFailedToast": "自動更新受阻，已為你開啟官網手動下載"
+      "updateInstallFailedToast": "自動更新受阻，已為你開啟官網手動下載",
+      "launchAtLoginTitle": "開機自動啟動",
+      "launchAtLoginSub": "開機後靜默常駐選單列或系統匣，隨時準備連線",
+      "launchAtLoginOnToast": "已開啟開機靜默自啟",
+      "launchAtLoginOffToast": "已關閉開機自動啟動",
+      "menuOpenMain": "打開主視窗",
+      "menuQuitApp": "結束 OneGlass",
+      "peekHostDesktopBtn": "暫切主機桌面",
+      "resumeExtendBtn": "恢復延伸畫面",
+      "stagePeekDesktop": "暫切回桌面",
+      "stagePeekTip": "快速鍵 Ctrl+Alt+Shift+D（不斷線保留副屏視窗）",
+      "peekedEyebrow": "已暫切回主機桌面",
+      "syncClipboardTitle": "跨機剪貼簿自動同步",
+      "syncClipboardSub": "延伸副屏或遠端控制連線期間，兩台電腦複製文字直接互通",
+      "sendFilesShortBtn": "傳檔案"
     },
     "en": {
       "appName": "OneGlass",
@@ -895,7 +923,21 @@
       "updateInstallNowBtn": "Update to v{ver}",
       "updateDownloadingStatus": "Downloading {pct}%…",
       "updateInstallingStatus": "Verifying & restarting…",
-      "updateInstallFailedToast": "Auto-update blocked — opening direct download"
+      "updateInstallFailedToast": "Auto-update blocked — opening direct download",
+      "launchAtLoginTitle": "Launch at Login",
+      "launchAtLoginSub": "Start quietly in menu bar or system tray on sign-in",
+      "launchAtLoginOnToast": "Launch at login enabled",
+      "launchAtLoginOffToast": "Launch at login disabled",
+      "menuOpenMain": "Open OneGlass",
+      "menuQuitApp": "Quit OneGlass",
+      "peekHostDesktopBtn": "Peek Host",
+      "resumeExtendBtn": "Resume Screen",
+      "stagePeekDesktop": "Show Desktop",
+      "stagePeekTip": "Shortcut Ctrl+Alt+Shift+D (keeps extended windows intact)",
+      "peekedEyebrow": "Showing Host Desktop",
+      "syncClipboardTitle": "Sync Clipboard Across Devices",
+      "syncClipboardSub": "Copy and paste text seamlessly between connected computers",
+      "sendFilesShortBtn": "Send File"
     },
     "ja": {
       "appName": "OneGlass",
@@ -1190,7 +1232,21 @@
       "updateInstallNowBtn": "v{ver} に今すぐ更新",
       "updateDownloadingStatus": "ダウンロード中 {pct}%…",
       "updateInstallingStatus": "検証して再起動中…",
-      "updateInstallFailedToast": "自動更新に失敗したため、手動ダウンロードを開きます"
+      "updateInstallFailedToast": "自動更新に失敗したため、手動ダウンロードを開きます",
+      "launchAtLoginTitle": "ログイン時に自動起動",
+      "launchAtLoginSub": "サインイン時にメニューバー／トレイへ常駐し即座に接続待機",
+      "launchAtLoginOnToast": "ログイン時の自動起動を有効にしました",
+      "launchAtLoginOffToast": "ログイン時の自動起動をオフにしました",
+      "menuOpenMain": "OneGlass を開く",
+      "menuQuitApp": "OneGlass を終了",
+      "peekHostDesktopBtn": "ホスト画面へ切替",
+      "resumeExtendBtn": "拡張画面を再表示",
+      "stagePeekDesktop": "デスクトップ表示",
+      "stagePeekTip": "ショートカット Ctrl+Alt+Shift+D（接続を維持したまま切替）",
+      "peekedEyebrow": "ホストのデスクトップを表示中",
+      "syncClipboardTitle": "デバイス間でクリップボードを自動同期",
+      "syncClipboardSub": "拡張画面やリモート操作中、テキストのコピー＆ペーストを自動共有",
+      "sendFilesShortBtn": "ファイル送信"
     }
   }
 }

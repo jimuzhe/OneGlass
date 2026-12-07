@@ -231,6 +231,8 @@ pub struct AppConfig {
     pub language: String,
     #[serde(rename = "isDisplayHost", default = "default_true")]
     pub is_display_host: bool,
+    #[serde(rename = "launchAtLogin", default)]
+    pub launch_at_login: bool,
     #[serde(rename = "preventClamshellSleep", default)]
     pub prevent_clamshell_sleep: bool,
     #[serde(
@@ -336,6 +338,7 @@ impl ConfigStore {
             device_name: format!("Windows PC {}", suffix),
             language: "auto".to_string(),
             is_display_host: true,
+            launch_at_login: false,
             prevent_clamshell_sleep: false,
             saved_lid_action: None,
             pin_code: format!("{:04}", rng.gen_range(1000..=9999)),

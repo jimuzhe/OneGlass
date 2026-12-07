@@ -306,6 +306,19 @@ struct SettingsAndAboutView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
             }
+            Divider()
+
+            InsetSettingsRow(title: app.t("launchAtLoginTitle"), subtitle: app.t("launchAtLoginSub")) {
+                Toggle("", isOn: Binding(
+                    get: { app.configStore.data.launchAtLogin },
+                    set: { val in
+                        app.setLaunchAtLogin(val)
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
         }
 
         InsetSettingsSection(title: nil) {
@@ -316,6 +329,22 @@ struct SettingsAndAboutView: View {
                         app.configStore.data.extendOptions.swapCtrlCmd = v
                         app.configStore.data.remoteOptions.swapCmdCtrl = v
                         app.remoteSwapCmdCtrl = v
+                        app.configStore.save()
+                        app.objectWillChange.send()
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+
+            Divider()
+
+            InsetSettingsRow(title: app.t("syncClipboardTitle"), subtitle: app.t("syncClipboardSub")) {
+                Toggle("", isOn: Binding(
+                    get: { app.configStore.data.syncClipboard },
+                    set: { v in
+                        app.configStore.data.syncClipboard = v
                         app.configStore.save()
                         app.objectWillChange.send()
                     }

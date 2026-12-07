@@ -149,6 +149,7 @@ struct TopChromeBar: View {
 
 struct HomeStageView: View {
     @ObservedObject var app: AppController
+    @State private var isStageDropTargeted: Bool = false
 
     private var remoteHosts: [PeerSnapshot] {
         app.peers.filter { $0.isDisplayHost }
@@ -261,12 +262,20 @@ struct HomeStageView: View {
         )
 
         if occupied {
-            Button(role: .destructive, action: { app.popHostTopExternal(monitorId: monId) }) {
-                Text(app.t("switchBackPrev"))
+            HStack(spacing: 10) {
+                Button(action: { app.setLocalStagePeeked(!app.stageHostPeeked) }) {
+                    Text(app.stageHostPeeked ? app.t("resumeExtendBtn") : app.t("stagePeekDesktop"))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+
+                Button(role: .destructive, action: { app.popHostTopExternal(monitorId: monId) }) {
+                    Text(app.t("switchBackPrev"))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.large)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .controlSize(.large)
         }
     }
 
@@ -303,7 +312,9 @@ struct HomeStageView: View {
             eyebrow: isConnecting
                 ? app.t("connectingEyebrow")
                 : (isConnected
-                    ? (app.extendStatus == "parked" ? app.t("parkedEyebrow") : app.t(activeModeKey(mode)))
+                    ? (app.extendStatus == "parked"
+                        ? app.t("parkedEyebrow")
+                        : (app.extendHostPeeked ? app.t("peekedEyebrow") : app.t(activeModeKey(mode))))
                     : app.t("availableDisplay")),
             headline: host.deviceName,
             pinCode: nil,
@@ -316,6 +327,17 @@ struct HomeStageView: View {
             isActive: isConnecting || isConnected,
             onCopyPin: nil
         )
+        .overlay {
+            if isStageDropTargeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [7, 4]))
+                    .foregroundStyle(Color.accentColor)
+                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isStageDropTargeted) { providers in
+            app.sendDroppedProviders(providers, to: host)
+        }
 
         HStack(spacing: 10) {
             if isConnecting {
@@ -336,11 +358,27 @@ struct HomeStageView: View {
                     Task { await app.stopExtendSession(notifyHost: true) }
                 }) {
                     Text(app.t(leaveBtnKey(mode)))
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 4)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .controlSize(.large)
+
+                if app.extendStatus == "active" {
+                    if app.extendHostPeeked {
+                        Button(action: { app.toggleOutboundExtendPeek() }) {
+                            Text(app.t("resumeExtendBtn"))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                    } else {
+                        Button(action: { app.toggleOutboundExtendPeek() }) {
+                            Text(app.t("peekHostDesktopBtn"))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                    }
+                }
 
                 Button(action: {
                     app.configStore.data.extendOptions.playAudioOnDisplay.toggle()
@@ -356,6 +394,18 @@ struct HomeStageView: View {
                         Image(systemName: app.configStore.data.extendOptions.playAudioOnDisplay ? "tv.and.hifispeaker.fill" : "laptopcomputer")
                             .font(.system(size: 11.5))
                         Text(app.configStore.data.extendOptions.playAudioOnDisplay ? app.t("audioDisplay") : app.t("audioLocal"))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+
+                Button(action: {
+                    app.pickAndSendFiles(to: host)
+                }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.doc")
+                            .font(.system(size: 11.5))
+                        Text(app.t("sendFilesShortBtn"))
                     }
                 }
                 .buttonStyle(.bordered)
@@ -1173,10 +1223,11 @@ struct FileTransferHudView: View {
 }
 
 @MainActor
-final class OneGlassAppDelegate: NSObject, NSApplicationDelegate {
+final class OneGlassAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let appController = AppController()
     let stageManager = StageWindowManager()
     var mainWindow: NSWindow?
+    var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         appController.onOpenStageWindow = { [weak self] mon in
@@ -1186,7 +1237,11 @@ final class OneGlassAppDelegate: NSObject, NSApplicationDelegate {
         appController.onCloseStageWindow = { [weak self] in
             self?.stageManager.closeStage()
         }
+        appController.onShowStagePeekChanged = { [weak self] hidden in
+            self?.stageManager.setTemporarilyHidden(hidden)
+        }
         appController.startServices()
+        setupStatusBarItem()
 
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
@@ -1200,9 +1255,13 @@ final class OneGlassAppDelegate: NSObject, NSApplicationDelegate {
         win.minSize = NSSize(width: 620, height: 460)
         win.center()
         win.contentView = NSHostingView(rootView: RootContainerView(app: appController))
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         self.mainWindow = win
+
+        let startInBackground = CommandLine.arguments.contains("--background")
+        if !startInBackground {
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         if CommandLine.arguments.contains("--prompt-ax") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self = self else { return }
@@ -1213,6 +1272,107 @@ final class OneGlassAppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    private func setupStatusBarItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let btn = item.button {
+            if let img = NSImage(systemSymbolName: "display.2", accessibilityDescription: "OneGlass") {
+                img.isTemplate = true
+                btn.image = img
+            } else {
+                btn.title = "OG"
+            }
+        }
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        self.statusItem = item
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let openItem = NSMenuItem(title: appController.t("menuOpenMain"), action: #selector(onMenuOpenMain), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+
+        if appController.extendStatus == "active" {
+            menu.addItem(.separator())
+            let peekTitle = appController.extendHostPeeked ? appController.t("resumeExtendBtn") : appController.t("peekHostDesktopBtn")
+            let peekItem = NSMenuItem(title: peekTitle, action: #selector(onMenuToggleOutboundPeek), keyEquivalent: "")
+            peekItem.target = self
+            menu.addItem(peekItem)
+
+            let leaveItem = NSMenuItem(title: appController.t("leaveExtend"), action: #selector(onMenuDisconnectExtend), keyEquivalent: "")
+            leaveItem.target = self
+            menu.addItem(leaveItem)
+        } else if appController.activeStageSessionHash != 0 {
+            menu.addItem(.separator())
+            let peekTitle = appController.stageHostPeeked ? appController.t("resumeExtendBtn") : appController.t("stagePeekDesktop")
+            let peekItem = NSMenuItem(title: peekTitle, action: #selector(onMenuToggleLocalStagePeek), keyEquivalent: "")
+            peekItem.target = self
+            menu.addItem(peekItem)
+
+            let popItem = NSMenuItem(title: appController.t("stageDisconnect"), action: #selector(onMenuPopStage), keyEquivalent: "")
+            popItem.target = self
+            menu.addItem(popItem)
+        }
+
+        menu.addItem(.separator())
+        let shareItem = NSMenuItem(title: appController.t("shareConnectedDisplay"), action: #selector(onMenuToggleShareDisplay), keyEquivalent: "")
+        shareItem.target = self
+        shareItem.state = appController.configStore.data.isDisplayHost ? .on : .off
+        menu.addItem(shareItem)
+
+        let pin = appController.configStore.data.pinCode
+        let pinItem = NSMenuItem(title: "\(appController.t("connectionCode")): \(pin)", action: #selector(onMenuCopyPin), keyEquivalent: "")
+        pinItem.target = self
+        menu.addItem(pinItem)
+
+        menu.addItem(.separator())
+        let quitItem = NSMenuItem(title: appController.t("menuQuitApp"), action: #selector(onMenuQuit), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+    }
+
+    @objc private func onMenuOpenMain() {
+        mainWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func onMenuToggleOutboundPeek() {
+        appController.toggleOutboundExtendPeek()
+    }
+
+    @objc private func onMenuDisconnectExtend() {
+        Task { await appController.stopExtendSession(notifyHost: true) }
+    }
+
+    @objc private func onMenuToggleLocalStagePeek() {
+        appController.setLocalStagePeeked(!appController.stageHostPeeked)
+    }
+
+    @objc private func onMenuPopStage() {
+        appController.popHostTopExternal()
+    }
+
+    @objc private func onMenuToggleShareDisplay() {
+        appController.configStore.data.isDisplayHost.toggle()
+        appController.configStore.save()
+        appController.discovery.broadcastNow()
+        appController.objectWillChange.send()
+    }
+
+    @objc private func onMenuCopyPin() {
+        let pin = appController.configStore.data.pinCode
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(pin, forType: .string)
+        appController.showToast(appController.t("copiedPinToast", ["pin": pin]))
+    }
+
+    @objc private func onMenuQuit() {
+        NSApp.terminate(nil)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

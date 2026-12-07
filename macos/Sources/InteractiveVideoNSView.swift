@@ -371,6 +371,14 @@ final class StageWindowManager {
         stageWindow?.orderOut(nil)
         stageWindow = nil
     }
+
+    func setTemporarilyHidden(_ hidden: Bool) {
+        if hidden {
+            stageWindow?.orderOut(nil)
+        } else {
+            stageWindow?.makeKeyAndOrderFront(nil)
+        }
+    }
 }
 
 struct StageOverlayRootView: View {
@@ -450,14 +458,28 @@ struct StageOverlayRootView: View {
                     }
 
                 if showExitButton {
-                    Button(action: { app.popHostTopExternal() }) {
-                        Text(app.t("stageDisconnect"))
-                            .font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                    HStack(spacing: 8) {
+                        Button(action: {
+                            showExitButton = false
+                            app.setLocalStagePeeked(true)
+                        }) {
+                            Text(app.t("stagePeekDesktop"))
+                                .font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(white: 0.22))
+
+                        Button(action: { app.popHostTopExternal() }) {
+                            Text(app.t("stageDisconnect"))
+                                .font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.red.opacity(0.85))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(white: 0.18))
                     .padding(.trailing, 12)
                     .onHover { inside in
                         if !inside {

@@ -193,6 +193,7 @@ pub struct HubEngine {
     pub stack_session_hashes: RwLock<HashMap<String, u32>>,
     pub stage_session_hash: AtomicU32,
     pub stage_fill_screen: AtomicBool,
+    pub stage_peeked: AtomicBool,
     pub stage_owner_peer: RwLock<Option<String>>,
     pub stage_monitor_id: RwLock<Option<String>>,
     pub stage_latest_frame: Mutex<Option<DecodedRgbaFrame>>,
@@ -206,6 +207,7 @@ pub struct HubEngine {
     pub extend_status: RwLock<String>, // "idle" | "connecting" | "active" | "parked"
     pub extend_host_id: RwLock<Option<String>>,
     pub extend_monitor_id: RwLock<Option<String>>,
+    pub extend_host_peeked: AtomicBool,
     pub outbound_extend_hash: AtomicU32,
     pub outbound_extend_dest: RwLock<Option<SocketAddr>>,
     pub outbound_extend_conn: RwLock<Option<Arc<PeerConnHandle>>>,
@@ -259,6 +261,8 @@ pub struct HubEngine {
     lid_override_state: Mutex<bool>,
     pub self_update_state: RwLock<String>,
     pub self_update_pct: AtomicU32,
+    last_clip_seq: AtomicU32,
+    last_synced_clip: Mutex<String>,
     running: AtomicBool,
 }
 
@@ -277,6 +281,7 @@ impl HubEngine {
             stack_session_hashes: RwLock::new(HashMap::new()),
             stage_session_hash: AtomicU32::new(0),
             stage_fill_screen: AtomicBool::new(true),
+            stage_peeked: AtomicBool::new(false),
             stage_owner_peer: RwLock::new(None),
             stage_monitor_id: RwLock::new(None),
             stage_latest_frame: Mutex::new(None),
@@ -288,6 +293,7 @@ impl HubEngine {
             extend_status: RwLock::new("idle".into()),
             extend_host_id: RwLock::new(None),
             extend_monitor_id: RwLock::new(None),
+            extend_host_peeked: AtomicBool::new(false),
             outbound_extend_hash: AtomicU32::new(0),
             outbound_extend_dest: RwLock::new(None),
             outbound_extend_conn: RwLock::new(None),
@@ -338,6 +344,8 @@ impl HubEngine {
             lid_override_state: Mutex::new(false),
             self_update_state: RwLock::new("idle".into()),
             self_update_pct: AtomicU32::new(0),
+            last_clip_seq: AtomicU32::new(input_win32::get_clipboard_seq_num()),
+            last_synced_clip: Mutex::new(String::new()),
             running: AtomicBool::new(false),
         })
     }
@@ -410,6 +418,7 @@ impl HubEngine {
                         .unwrap()
                         .retain(|_, p| p.last_seen_ms >= cutoff);
                     eng_tick.sync_power_state();
+                    eng_tick.poll_and_sync_clipboard();
                 }
                 input_win32::set_prevent_display_sleep(false);
             });
@@ -420,6 +429,115 @@ impl HubEngine {
             || self.outbound_extend_hash.load(Ordering::Relaxed) != 0
             || self.inbound_remote_hash.load(Ordering::Relaxed) != 0
             || self.remote_session_hash.load(Ordering::Relaxed) != 0
+    }
+
+    pub fn poll_and_sync_clipboard(&self) {
+        let cur_seq = input_win32::get_clipboard_seq_num();
+        let prev_seq = self.last_clip_seq.swap(cur_seq, Ordering::Relaxed);
+        if cur_seq == prev_seq || !self.config.read().remote_options.sync_clipboard {
+            return;
+        }
+
+        let mut targets: Vec<String> = Vec::new();
+        if self.stage_session_hash.load(Ordering::Relaxed) != 0 {
+            if let Some(ref owner) = *self.stage_owner_peer.read().unwrap() {
+                targets.push(owner.clone());
+            }
+        }
+        if self.outbound_extend_hash.load(Ordering::Relaxed) != 0 {
+            if let Some(ref hid) = *self.extend_host_id.read().unwrap() {
+                if !targets.contains(hid) {
+                    targets.push(hid.clone());
+                }
+            }
+        }
+        if self.remote_session_hash.load(Ordering::Relaxed) != 0 {
+            if let Some(ref rem) = *self.remote_target.read().unwrap() {
+                if !targets.contains(&rem.device_id) {
+                    targets.push(rem.device_id.clone());
+                }
+            }
+        }
+        if self.inbound_remote_hash.load(Ordering::Relaxed) != 0 {
+            if let Some(ref conn) = *self.inbound_remote_conn.read().unwrap() {
+                let pid = conn.peer_id.lock().unwrap().clone();
+                if !pid.is_empty() && !targets.contains(&pid) {
+                    targets.push(pid);
+                }
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+
+        let Some(txt) = input_win32::read_clipboard_text() else {
+            return;
+        };
+        if txt.is_empty() || txt.len() > 262_144 {
+            return;
+        }
+        {
+            let mut last = self.last_synced_clip.lock().unwrap();
+            if *last == txt {
+                return;
+            }
+            *last = txt.clone();
+        }
+        let payload = json!({"type": "clipboard_sync", "text": txt});
+        for pid in targets {
+            self.send_to_peer(&pid, &payload);
+        }
+    }
+
+    pub fn set_stage_peeked(&self, peek: bool) {
+        if self.stage_session_hash.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        self.stage_peeked.store(peek, Ordering::SeqCst);
+        if peek {
+            if let Ok(player) = self.audio_player.lock() {
+                player.set_muted(true);
+            }
+            crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_STAGE_HIDE, 0);
+        } else {
+            if let Ok(player) = self.audio_player.lock() {
+                player.set_muted(false);
+            }
+            let mon_num = self
+                .stage_monitor_id
+                .read()
+                .unwrap()
+                .as_deref()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(1);
+            crate::webview_host::post_window_cmd(crate::webview_host::WM_APP_STAGE_SHOW, mon_num);
+        }
+        if let Some(ref owner) = *self.stage_owner_peer.read().unwrap() {
+            self.send_to_peer(owner, &json!({"type": "extend_peek_state", "peeked": peek}));
+            if !peek {
+                self.send_to_peer(owner, &json!({"type": "request_idr"}));
+            }
+        }
+    }
+
+    pub fn toggle_stage_peek(&self) {
+        if self.stage_session_hash.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let next = !self.stage_peeked.load(Ordering::Relaxed);
+        self.set_stage_peeked(next);
+    }
+
+    pub fn toggle_outbound_extend_peek(&self) {
+        let Some(hid) = self.extend_host_id.read().unwrap().clone() else {
+            return;
+        };
+        let next = !self.extend_host_peeked.load(Ordering::Relaxed);
+        self.extend_host_peeked.store(next, Ordering::Relaxed);
+        self.send_to_peer(&hid, &json!({"type": "extend_peek", "peek": next}));
+        if !next {
+            self.outbound_force_idr.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn sync_power_state(&self) {
@@ -1473,6 +1591,20 @@ impl HubEngine {
                     self.stage_fill_screen.store(fs, Ordering::Relaxed);
                 }
             }
+            "extend_peek" => {
+                let p = msg
+                    .get("peek")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or_else(|| !self.stage_peeked.load(Ordering::Relaxed));
+                self.set_stage_peeked(p);
+            }
+            "extend_peek_state" => {
+                let p = msg.get("peeked").and_then(|v| v.as_bool()).unwrap_or(false);
+                self.extend_host_peeked.store(p, Ordering::Relaxed);
+                if !p {
+                    self.outbound_force_idr.store(true, Ordering::Relaxed);
+                }
+            }
             "extend_leave" => {
                 let pid = conn.peer_id.lock().unwrap().clone();
                 let fallback = msg.get("deviceId").and_then(|v| v.as_str()).unwrap_or("");
@@ -1604,8 +1736,15 @@ impl HubEngine {
                 }
             }
             "clipboard_sync" => {
-                if let Some(txt) = msg.get("text").and_then(|v| v.as_str()) {
-                    input_win32::write_clipboard_text(txt);
+                if self.config.read().remote_options.sync_clipboard {
+                    if let Some(txt) = msg.get("text").and_then(|v| v.as_str()) {
+                        if !txt.is_empty() {
+                            *self.last_synced_clip.lock().unwrap() = txt.to_string();
+                            input_win32::write_clipboard_text(txt);
+                            self.last_clip_seq
+                                .store(input_win32::get_clipboard_seq_num(), Ordering::Relaxed);
+                        }
+                    }
                 }
             }
             "input_event" => {
@@ -1713,6 +1852,7 @@ impl HubEngine {
             .unwrap()
             .insert(peer_id.clone(), s_hash);
         self.stage_session_hash.store(s_hash, Ordering::SeqCst);
+        self.stage_peeked.store(false, Ordering::SeqCst);
         *self.stage_owner_peer.write().unwrap() = Some(peer_id.clone());
         *self.stage_monitor_id.write().unwrap() = Some(monitor_id.clone());
         *self.stage_latest_frame.lock().unwrap() = None;
@@ -1805,6 +1945,7 @@ impl HubEngine {
                     .copied()
                     .unwrap_or(0);
                 self.stage_session_hash.store(h, Ordering::SeqCst);
+                self.stage_peeked.store(false, Ordering::SeqCst);
                 *self.stage_owner_peer.write().unwrap() = Some(top.device_id.clone());
                 self.stage_wait_idr.store(true, Ordering::Relaxed);
                 if let Ok(mut d) = self.stage_decoder.lock() {
@@ -1828,6 +1969,7 @@ impl HubEngine {
             }
         }
         self.stage_session_hash.store(0, Ordering::SeqCst);
+        self.stage_peeked.store(false, Ordering::SeqCst);
         *self.stage_owner_peer.write().unwrap() = None;
         *self.stage_monitor_id.write().unwrap() = None;
         *self.stage_latest_frame.lock().unwrap() = None;
@@ -2016,6 +2158,7 @@ impl HubEngine {
         *self.outbound_extend_conn.write().unwrap() = Some(conn.clone());
         *self.extend_host_id.write().unwrap() = Some(peer.device_id.clone());
         *self.extend_monitor_id.write().unwrap() = Some(monitor_id.to_string());
+        self.extend_host_peeked.store(false, Ordering::Relaxed);
         *self.extend_status.write().unwrap() = "connecting".into();
         self.sync_power_state();
 
@@ -2133,6 +2276,7 @@ impl HubEngine {
         }
         *self.extend_status.write().unwrap() = "idle".into();
         *self.extend_host_id.write().unwrap() = None;
+        self.extend_host_peeked.store(false, Ordering::Relaxed);
         *self.outbound_extend_conn.write().unwrap() = None;
         self.outbound_extend_hash.store(0, Ordering::SeqCst);
         if let Ok(mut c) = self.outbound_capture.lock() {

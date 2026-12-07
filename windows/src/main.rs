@@ -68,8 +68,9 @@ fn main() {
     let hub = HubEngine::new(store);
     hub.start(42890, 42891, true);
 
+    let start_in_background = args.iter().any(|a| a == "--background");
     if let Ok(ui_port) = ui_bridge::start_local_ui_server(hub.clone()) {
-        let _ = webview_host::run_native_webview_app(ui_port);
+        let _ = webview_host::run_native_webview_app(ui_port, hub.clone(), start_in_background);
     }
 
     hub.shutdown();

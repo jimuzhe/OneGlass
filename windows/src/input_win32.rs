@@ -109,6 +109,105 @@ extern "system" {
     fn LocalFree(hmem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
 }
 
+#[cfg(windows)]
+#[link(name = "user32")]
+extern "system" {
+    fn GetClipboardSequenceNumber() -> u32;
+}
+
+#[cfg(windows)]
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegCreateKeyExW(
+        hkey: usize,
+        lpsubkey: *const u16,
+        reserved: u32,
+        lpclass: *const u16,
+        dwoptions: u32,
+        samdesired: u32,
+        lpsecurityattributes: *const core::ffi::c_void,
+        phkresult: *mut usize,
+        lpdwdisposition: *mut u32,
+    ) -> i32;
+    fn RegSetValueExW(
+        hkey: usize,
+        lpvaluename: *const u16,
+        reserved: u32,
+        dwtype: u32,
+        lpdata: *const u8,
+        cbdata: u32,
+    ) -> i32;
+    fn RegDeleteValueW(hkey: usize, lpvaluename: *const u16) -> i32;
+    fn RegCloseKey(hkey: usize) -> i32;
+}
+
+pub fn get_clipboard_seq_num() -> u32 {
+    #[cfg(windows)]
+    unsafe {
+        GetClipboardSequenceNumber()
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+pub fn set_launch_at_login(enabled: bool) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        const HKEY_CURRENT_USER_RAW: usize = 0x8000_0001;
+        const KEY_SET_VALUE_RAW: u32 = 0x0002;
+        const REG_SZ_RAW: u32 = 1;
+
+        let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+            .encode_utf16()
+            .collect();
+        let val_name: Vec<u16> = "OneGlass\0".encode_utf16().collect();
+        let mut hkey: usize = 0;
+        if RegCreateKeyExW(
+            HKEY_CURRENT_USER_RAW,
+            subkey.as_ptr(),
+            0,
+            core::ptr::null(),
+            0,
+            KEY_SET_VALUE_RAW,
+            core::ptr::null(),
+            &mut hkey,
+            core::ptr::null_mut(),
+        ) != 0
+            || hkey == 0
+        {
+            return false;
+        }
+        let ok = if enabled {
+            if let Ok(exe) = std::env::current_exe() {
+                let cmd = format!("\"{}\" --background\0", exe.display());
+                let wide: Vec<u16> = cmd.encode_utf16().collect();
+                RegSetValueExW(
+                    hkey,
+                    val_name.as_ptr(),
+                    0,
+                    REG_SZ_RAW,
+                    wide.as_ptr() as *const u8,
+                    (wide.len() * 2) as u32,
+                ) == 0
+            } else {
+                false
+            }
+        } else {
+            let rc = RegDeleteValueW(hkey, val_name.as_ptr());
+            rc == 0 || rc == 2 // ERROR_FILE_NOT_FOUND = 2
+        };
+        let _ = RegCloseKey(hkey);
+        ok
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        false
+    }
+}
+
 pub fn set_prevent_display_sleep(active: bool) {
     #[cfg(windows)]
     unsafe {

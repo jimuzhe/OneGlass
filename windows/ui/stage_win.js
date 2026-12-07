@@ -4,6 +4,8 @@
   const canvas = document.getElementById('stageVideo');
   const spinner = document.getElementById('waitingSpinner');
   const hotspot = document.getElementById('cornerHotspot');
+  const actionGroup = document.getElementById('cornerActionGroup');
+  const peekBtn = document.getElementById('cornerPeekAction');
   const exitBtn = document.getElementById('cornerExitAction');
 
   let dwellTimer = null;
@@ -110,6 +112,8 @@
         const loc = st.locale || 'en';
         const catalogs = bundle.locales || bundle.strings || {};
         const tbl = catalogs[loc] || catalogs.en || {};
+        if (tbl.stagePeekDesktop && peekBtn) peekBtn.textContent = tbl.stagePeekDesktop;
+        if (tbl.stagePeekTip && peekBtn) peekBtn.setAttribute('title', tbl.stagePeekTip);
         if (tbl.stageDisconnect) exitBtn.textContent = tbl.stageDisconnect;
         if (tbl.stageDisconnectTip) exitBtn.setAttribute('title', tbl.stageDisconnectTip);
       }
@@ -335,20 +339,28 @@
   hotspot.addEventListener('mouseenter', () => {
     clearTimeout(hideTimer);
     dwellTimer = setTimeout(() => {
-      exitBtn.classList.add('visible');
-    }, 650);
+      if (actionGroup) actionGroup.classList.add('visible');
+    }, 500);
   });
   hotspot.addEventListener('mouseleave', () => {
     clearTimeout(dwellTimer);
     hideTimer = setTimeout(() => {
-      if (!exitBtn.matches(':hover')) exitBtn.classList.remove('visible');
+      if (actionGroup && !actionGroup.matches(':hover')) actionGroup.classList.remove('visible');
     }, 600);
   });
-  exitBtn.addEventListener('mouseleave', () => {
-    hideTimer = setTimeout(() => exitBtn.classList.remove('visible'), 400);
-  });
+  if (actionGroup) {
+    actionGroup.addEventListener('mouseleave', () => {
+      hideTimer = setTimeout(() => actionGroup.classList.remove('visible'), 400);
+    });
+  }
+  if (peekBtn) {
+    peekBtn.addEventListener('click', () => {
+      if (actionGroup) actionGroup.classList.remove('visible');
+      rpc('toggle_stage_peek', {});
+    });
+  }
   exitBtn.addEventListener('click', () => {
-    exitBtn.classList.remove('visible');
+    if (actionGroup) actionGroup.classList.remove('visible');
     rpc('pop_host_top', {});
   });
 
@@ -398,6 +410,11 @@
     if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyQ') {
       e.preventDefault();
       rpc('pop_host_top', {});
+      return;
+    }
+    if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyD') {
+      e.preventDefault();
+      rpc('toggle_stage_peek', {});
       return;
     }
     e.preventDefault();

@@ -656,15 +656,23 @@
       const topOwner = stack[stack.length - 1] || {};
       const isOccupied = topOwner.role === 'extend';
 
+      monitorScreen.removeAttribute('data-drop-peer-id');
       monitorScreen.className = 'monitor-screen' + (isOccupied ? ' is-extending' : '');
       if (isOccupied) {
         screenPinHero.classList.add('hidden');
-        screenEyebrow.textContent = t('extendingEyebrow');
+        screenEyebrow.textContent = s.stagePeeked ? t('peekedEyebrow') : t('extendingEyebrow');
         screenHeadline.textContent = topOwner.deviceName || '';
         screenCaption.textContent = t('returnAfterExit', { w: sel.chosen.width, h: sel.chosen.height });
         queueCapsule.classList.remove('hidden');
         queueText.textContent = formatQueueChain(stack);
+        const peekLabel = s.stagePeeked ? t('resumeExtendBtn') : t('stagePeekDesktop');
+        const peekClass = s.stagePeeked ? 'btn-primary' : 'btn-secondary';
         primaryActions.innerHTML =
+          '<button class="' +
+          peekClass +
+          '" data-stage-action="host-peek">' +
+          escapeHtml(peekLabel) +
+          '</button>' +
           '<button class="btn-destructive" data-stage-action="host-pop" data-monitor-id="' +
           escapeHtml(sel.chosen.id) +
           '">' +
@@ -688,6 +696,7 @@
 
     screenPinHero.classList.add('hidden');
     const host = hostItem.peer;
+    monitorScreen.setAttribute('data-drop-peer-id', host.deviceId);
     const sel = getSelectedMonitorForHost(host.deviceId, host.monitors);
     renderMonitorSelectorBar(host.deviceId, sel.ordered, sel.chosen.id, host.monitorStacks);
 
@@ -712,7 +721,12 @@
       screenHeadline.textContent = host.deviceName;
       screenCaption.textContent = t('connectingCaption');
     } else if (isOccupiedByMe) {
-      screenEyebrow.textContent = s.extendStatus === 'parked' ? t('parkedEyebrow') : t('activeMirror');
+      screenEyebrow.textContent =
+        s.extendStatus === 'parked'
+          ? t('parkedEyebrow')
+          : s.extendHostPeeked
+          ? t('peekedEyebrow')
+          : t('activeMirror');
       screenHeadline.textContent =
         s.extendStatus === 'parked' ? t('showingDevice', { name: topOwner.deviceName }) : host.deviceName;
       screenCaption.textContent = t('liveConnectedCaption', {
@@ -750,8 +764,26 @@
           escapeHtml(t('joinMirror')) +
           '</button>';
 
+    const peekOutBtn =
+      isOccupiedByMe && s.extendStatus === 'active'
+        ? '<button class="' +
+          (s.extendHostPeeked ? 'btn-primary' : 'btn-secondary') +
+          '" data-stage-action="outbound-peek">' +
+          escapeHtml(s.extendHostPeeked ? t('resumeExtendBtn') : t('peekHostDesktopBtn')) +
+          '</button>'
+        : '';
+
+    const sendFileBtn =
+      '<button class="btn-secondary" data-stage-action="send-files" data-peer-id="' +
+      escapeHtml(host.deviceId) +
+      '">' +
+      escapeHtml(t('sendFilesShortBtn')) +
+      '</button>';
+
     primaryActions.innerHTML =
       joinBtn +
+      peekOutBtn +
+      sendFileBtn +
       '<button class="btn-secondary" data-stage-action="remote-control" data-peer-id="' +
       escapeHtml(host.deviceId) +
       '" data-monitor-id="' +
@@ -823,6 +855,10 @@
       langSel.value = s.config.language || 'system';
     }
     document.getElementById('isDisplayHostToggle').checked = Boolean(s.config.isDisplayHost);
+    const lalToggle = document.getElementById('launchAtLoginToggle');
+    if (lalToggle) lalToggle.checked = Boolean(s.config.launchAtLogin);
+    const scToggle = document.getElementById('syncClipboardToggle');
+    if (scToggle) scToggle.checked = Boolean(s.config.syncClipboard !== false);
     document.getElementById('localIpSummary').textContent =
       s.lanIps && s.lanIps.length > 0 ? s.lanIps.join(', ') : t('noLan');
 
@@ -1310,11 +1346,12 @@
       .join('');
   }
 
-  async function uploadDroppedFiles(fileList) {
+  async function uploadDroppedFiles(fileList, peerIdOpt) {
     if (!isProUnlocked()) {
       openBuyoutSheet();
       return;
     }
+    const peerParam = peerIdOpt ? '&peerId=' + encodeURIComponent(peerIdOpt) : '';
     for (let i = 0; i < fileList.length; i++) {
       const f = fileList[i];
       if (!f) continue;
@@ -1322,7 +1359,8 @@
         '/ui-upload-drop?name=' +
         encodeURIComponent(f.name) +
         '&size=' +
-        encodeURIComponent(String(f.size || 0));
+        encodeURIComponent(String(f.size || 0)) +
+        peerParam;
       try {
         await fetch(q, {
           method: 'POST',
@@ -1408,7 +1446,13 @@
           switchPageView('settings', 'security');
           setTimeout(() => document.getElementById('manualIpInput').focus(), 50);
         } else if (act === 'host-pop') {
-          rpc('pop_host_top', { monitorId: mid });
+          rpc('pop_host_top', { monitorId: mid }).then(pollState);
+        } else if (act === 'host-peek') {
+          rpc('toggle_stage_peek').then(pollState);
+        } else if (act === 'outbound-peek') {
+          rpc('toggle_outbound_peek').then(pollState);
+        } else if (act === 'send-files') {
+          rpc('pick_and_send_files', { peerId: pid }).then(pollState);
         } else if (act === 'join-extend') {
           rpc('start_extend', { peerId: pid, monitorId: mid }).then(pollState);
         } else if (act === 'leave-extend') {
@@ -1442,6 +1486,18 @@
     document.getElementById('isDisplayHostToggle').addEventListener('change', (e) => {
       rpc('update_config', { isDisplayHost: e.target.checked }).then(pollState);
     });
+    const lalEl = document.getElementById('launchAtLoginToggle');
+    if (lalEl) {
+      lalEl.addEventListener('change', (e) => {
+        rpc('update_config', { launchAtLogin: e.target.checked }).then(pollState);
+      });
+    }
+    const scEl = document.getElementById('syncClipboardToggle');
+    if (scEl) {
+      scEl.addEventListener('change', (e) => {
+        rpc('update_config', { syncClipboard: e.target.checked }).then(pollState);
+      });
+    }
     document.getElementById('fpsSelect').addEventListener('change', (e) => {
       const val = Number(e.target.value);
       if (val > 60 && !isProUnlocked()) {
@@ -1832,6 +1888,23 @@
         rpc('remote_input', { event: { kind: 'reset_modifiers' } });
       }
     });
+
+    const stageScreenEl = document.getElementById('monitorScreen');
+    if (stageScreenEl) {
+      stageScreenEl.addEventListener('dragover', (e) => {
+        if (stageScreenEl.getAttribute('data-drop-peer-id')) {
+          e.preventDefault();
+        }
+      });
+      stageScreenEl.addEventListener('drop', (e) => {
+        const targetPid = stageScreenEl.getAttribute('data-drop-peer-id');
+        if (!targetPid) return;
+        e.preventDefault();
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          uploadDroppedFiles(e.dataTransfer.files, targetPid);
+        }
+      });
+    }
 
     remoteOverlay.addEventListener('dragenter', (e) => {
       if (!ui.server || !ui.server.remoteTarget) return;
