@@ -158,6 +158,7 @@ export default {
         headers.set("ETag", etag);
       }
       headers.set("Cache-Control", "public, max-age=300");
+      headers.set("Access-Control-Allow-Origin", "*");
       headers.set("X-Content-Type-Options", "nosniff");
       headers.set("X-OneGlass-Source", "github-releases-latest");
 

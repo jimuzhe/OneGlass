@@ -10,6 +10,7 @@ fn main() {
         println!("cargo:rustc-link-lib=ole32");
         println!("cargo:rustc-link-lib=powrprof");
         println!("cargo:rustc-link-lib=version");
+        println!("cargo:rustc-link-lib=winhttp");
 
         if std::path::Path::new("../assets/icon.ico").exists() {
             let pkg_ver = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "2.0.0".into());

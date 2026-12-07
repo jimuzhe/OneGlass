@@ -886,13 +886,25 @@
     const btnEl = document.getElementById('checkUpdatesBtn');
     if (!statusEl || !btnEl) return;
 
-    if (ui.updateCheckState === 'checking') {
+    const s = ui.server;
+    const selfSt = (s && s.selfUpdateState) || 'idle';
+    const selfPct = (s && s.selfUpdatePct) || 0;
+
+    if (selfSt === 'downloading') {
+      statusEl.textContent = t('updateDownloadingStatus', { pct: selfPct });
+      statusEl.classList.remove('hidden');
+      btnEl.classList.add('hidden');
+    } else if (selfSt === 'installing') {
+      statusEl.textContent = t('updateInstallingStatus');
+      statusEl.classList.remove('hidden');
+      btnEl.classList.add('hidden');
+    } else if (ui.updateCheckState === 'checking') {
       statusEl.textContent = t('checkingUpdates');
       statusEl.classList.remove('hidden');
       btnEl.classList.add('hidden');
     } else if (ui.updateCheckState === 'available' && ui.latestAvailableVersion) {
       statusEl.classList.add('hidden');
-      btnEl.textContent = t('updateAvailableBtn', { ver: ui.latestAvailableVersion });
+      btnEl.textContent = t('updateInstallNowBtn', { ver: ui.latestAvailableVersion });
       btnEl.classList.remove('hidden');
     } else {
       if (ui.updateCheckState === 'upToDate') {
@@ -907,9 +919,10 @@
   }
 
   async function checkForUpdates(manual) {
-    if (ui.updateCheckState === 'checking') return;
+    const selfSt = (ui.server && ui.server.selfUpdateState) || 'idle';
+    if (ui.updateCheckState === 'checking' || selfSt === 'downloading' || selfSt === 'installing') return;
     if (ui.updateCheckState === 'available' && ui.latestAvailableVersion && manual) {
-      rpc('open_link', { key: 'winDownload' });
+      rpc('start_self_update').then(pollState);
       return;
     }
     if (manual) {

@@ -622,9 +622,25 @@ struct SettingsAndAboutView: View {
                     Text(app.t("checkingUpdates"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
+                } else if app.updateCheckState == "downloading" {
+                    HStack(spacing: 7) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(app.t("updateDownloadingStatus", ["pct": String(app.updateDownloadPercent)]))
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if app.updateCheckState == "installing" {
+                    HStack(spacing: 7) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(app.t("updateInstallingStatus"))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                    }
                 } else if app.updateCheckState == "available", let ver = app.latestAvailableVersion {
-                    Button(app.t("updateAvailableBtn", ["ver": ver])) {
-                        openExternal(AppLinks.macDownload)
+                    Button(app.t("updateInstallNowBtn", ["ver": ver])) {
+                        app.performInAppUpdate()
                     }
                     .buttonStyle(.link)
                     .font(.system(size: 12.5, weight: .semibold))

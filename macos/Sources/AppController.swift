@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import Combine
 import CoreGraphics
+import CryptoKit
 import ScreenCaptureKit
 
 final class LockedStacksCache: @unchecked Sendable {
@@ -135,7 +136,8 @@ final class AppController: ObservableObject {
     @Published var showPermissionsSheet: Bool = false
     @Published var requireAxInSheet: Bool = false
     @Published var toastMessage: String? = nil
-    @Published var updateCheckState: String = "idle" // "idle" | "checking" | "upToDate" | "available"
+    @Published var updateCheckState: String = "idle" // "idle" | "checking" | "upToDate" | "available" | "downloading" | "installing"
+    @Published var updateDownloadPercent: Int = 0
     @Published var latestAvailableVersion: String? = nil
     @Published var clamshellAwakeActive: Bool = false
     @Published var displayAudioVolume: Double = 0.75
@@ -1017,7 +1019,7 @@ final class AppController: ObservableObject {
     }
 
     func checkForUpdates(manual: Bool) {
-        if updateCheckState == "checking" { return }
+        if updateCheckState == "checking" || updateCheckState == "downloading" || updateCheckState == "installing" { return }
         guard let url = URL(string: AppLinks.versionApi) else { return }
         if manual {
             updateCheckState = "checking"
@@ -1055,6 +1057,226 @@ final class AppController: ObservableObject {
                 if manual {
                     self.updateCheckState = "idle"
                     self.showToast(self.t("updateCheckFailed"))
+                }
+            }
+        }
+    }
+
+    nonisolated private static func shSingleQuote(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    nonisolated private static func fetchExpectedSha256(assetName: String) async -> String? {
+        let urls = [
+            AppLinks.sha256Sums,
+            "https://github.com/jimuzhe/OneGlass/releases/latest/download/SHA256SUMS.txt"
+        ]
+        for raw in urls {
+            guard let u = URL(string: raw) else { continue }
+            var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8.0)
+            req.httpMethod = "GET"
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let text = String(data: data, encoding: .utf8) {
+                for line in text.split(whereSeparator: \.isNewline) {
+                    let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+                    if parts.count >= 2 {
+                        let hash = String(parts[0]).lowercased()
+                        let file = String(parts[1]).trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+                        if file == assetName && hash.count == 64 {
+                            return hash
+                        }
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func runProcessStatus(_ execPath: String, _ args: [String]) -> Int32 {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: execPath)
+        proc.arguments = args
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus
+        } catch {
+            return -1
+        }
+    }
+
+    func performInAppUpdate() {
+        guard updateCheckState == "available", let targetVer = latestAvailableVersion else { return }
+        updateCheckState = "downloading"
+        updateDownloadPercent = 1
+
+        let updatesRoot = configStore.fileURL.deletingLastPathComponent().appendingPathComponent("updates", isDirectory: true)
+        let stagingDir = updatesRoot.appendingPathComponent("v\(targetVer)-\(Int(Date().timeIntervalSince1970))", isDirectory: true)
+        let zipURL = stagingDir.appendingPathComponent("OneGlass-macOS-arm64.zip")
+
+        Task {
+            do {
+                try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+                guard let expectedSha = await Self.fetchExpectedSha256(assetName: "OneGlass-macOS-arm64.zip") else {
+                    throw NSError(domain: "OneGlassUpdate", code: 1)
+                }
+
+                let downloadCandidates = [
+                    AppLinks.macDownload,
+                    "https://github.com/jimuzhe/OneGlass/releases/latest/download/OneGlass-macOS-arm64.zip"
+                ]
+                var downloaded = false
+                var computedSha = ""
+
+                for rawURL in downloadCandidates {
+                    guard let dlURL = URL(string: rawURL) else { continue }
+                    try? FileManager.default.removeItem(at: zipURL)
+                    FileManager.default.createFile(atPath: zipURL.path, contents: nil)
+                    guard let fh = try? FileHandle(forWritingTo: zipURL) else { continue }
+
+                    var req = URLRequest(url: dlURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30.0)
+                    req.httpMethod = "GET"
+                    do {
+                        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+                        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+                            try? fh.close()
+                            continue
+                        }
+                        let totalExpected = max(resp.expectedContentLength, 1_550_000)
+                        var received: Int64 = 0
+                        var hasher = SHA256()
+                        var chunk = Data()
+                        chunk.reserveCapacity(32_768)
+                        var lastReportedPct = 1
+
+                        for try await b in bytes {
+                            chunk.append(b)
+                            if chunk.count >= 32_768 {
+                                hasher.update(data: chunk)
+                                try fh.write(contentsOf: chunk)
+                                received += Int64(chunk.count)
+                                chunk.removeAll(keepingCapacity: true)
+                                let pct = min(99, max(1, Int((received * 100) / totalExpected)))
+                                if pct >= lastReportedPct + 2 {
+                                    lastReportedPct = pct
+                                    self.updateDownloadPercent = pct
+                                }
+                            }
+                        }
+                        if !chunk.isEmpty {
+                            hasher.update(data: chunk)
+                            try fh.write(contentsOf: chunk)
+                            received += Int64(chunk.count)
+                        }
+                        try fh.close()
+                        if received > 200_000 {
+                            computedSha = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+                            downloaded = true
+                            break
+                        }
+                    } catch {
+                        try? fh.close()
+                        continue
+                    }
+                }
+
+                guard downloaded, computedSha == expectedSha else {
+                    throw NSError(domain: "OneGlassUpdate", code: 2)
+                }
+
+                self.updateDownloadPercent = 100
+                self.updateCheckState = "installing"
+
+                let stagedApp = stagingDir.appendingPathComponent("OneGlass.app", isDirectory: true)
+                let verifiedOK = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    guard Self.runProcessStatus("/usr/bin/ditto", ["-x", "-k", zipURL.path, stagingDir.path]) == 0 else {
+                        return false
+                    }
+                    let execPath = stagedApp.appendingPathComponent("Contents/MacOS/OneGlass").path
+                    guard FileManager.default.isExecutableFile(atPath: execPath) else {
+                        return false
+                    }
+                    _ = Self.runProcessStatus("/usr/bin/xattr", ["-cr", stagedApp.path])
+                    guard Self.runProcessStatus("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedApp.path]) == 0 else {
+                        return false
+                    }
+                    let plistURL = stagedApp.appendingPathComponent("Contents/Info.plist")
+                    if let dict = NSDictionary(contentsOf: plistURL),
+                       let bid = dict["CFBundleIdentifier"] as? String,
+                       bid == "com.oneglass.app" {
+                        return true
+                    }
+                    return false
+                }.value
+
+                guard verifiedOK else {
+                    throw NSError(domain: "OneGlassUpdate", code: 3)
+                }
+
+                let currentBundlePath = Bundle.main.bundleURL.standardizedFileURL.path
+                let targetAppPath: String
+                if currentBundlePath.hasSuffix(".app")
+                    && !currentBundlePath.hasPrefix("/Volumes/")
+                    && !currentBundlePath.contains("/AppTranslocation/") {
+                    targetAppPath = currentBundlePath
+                } else {
+                    targetAppPath = "/Applications/OneGlass.app"
+                }
+
+                let parentDir = (targetAppPath as NSString).deletingLastPathComponent
+                let directWritable = FileManager.default.isWritableFile(atPath: parentDir)
+                    && (!FileManager.default.fileExists(atPath: targetAppPath) || FileManager.default.isWritableFile(atPath: targetAppPath))
+
+                let myPid = ProcessInfo.processInfo.processIdentifier
+                let qTarget = Self.shSingleQuote(targetAppPath)
+                let qBackup = Self.shSingleQuote(targetAppPath + ".old")
+                let qStaged = Self.shSingleQuote(stagedApp.path)
+                let qStageDir = Self.shSingleQuote(stagingDir.path)
+
+                let innerSwap =
+                    "i=0; while kill -0 \(myPid) 2>/dev/null && [ $i -lt 60 ]; do /bin/sleep 0.1; i=$((i+1)); done; " +
+                    "/bin/rm -rf \(qBackup); " +
+                    "/bin/mv \(qTarget) \(qBackup) 2>/dev/null || /bin/rm -rf \(qTarget); " +
+                    "if /usr/bin/ditto \(qStaged) \(qTarget); then " +
+                    "/bin/rm -rf \(qBackup) \(qStageDir); " +
+                    "/usr/bin/xattr -cr \(qTarget) 2>/dev/null || true; " +
+                    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \(qTarget) 2>/dev/null || true; " +
+                    "/usr/bin/open \(qTarget); " +
+                    "else /bin/mv \(qBackup) \(qTarget) 2>/dev/null || true; /usr/bin/open \(qTarget); fi"
+                let detachedCmd = "( \(innerSwap) ) </dev/null >/dev/null 2>&1 &"
+
+                let launchedHelper = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    if directWritable {
+                        return Self.runProcessStatus("/bin/sh", ["-c", detachedCmd]) == 0
+                    } else {
+                        let esc = detachedCmd
+                            .replacingOccurrences(of: "\\", with: "\\\\")
+                            .replacingOccurrences(of: "\"", with: "\\\"")
+                        let script = "do shell script \"\(esc)\" with administrator privileges"
+                        return Self.runProcessStatus("/usr/bin/osascript", ["-e", script]) == 0
+                    }
+                }.value
+
+                guard launchedHelper else {
+                    try? FileManager.default.removeItem(at: stagingDir)
+                    self.updateCheckState = "available"
+                    return
+                }
+
+                self.shutdownAll()
+                NSApplication.shared.terminate(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    Darwin.exit(0)
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: stagingDir)
+                self.updateCheckState = "available"
+                self.showToast(self.t("updateInstallFailedToast"))
+                if let fallbackURL = URL(string: AppLinks.macDownload) {
+                    NSWorkspace.shared.open(fallbackURL)
                 }
             }
         }

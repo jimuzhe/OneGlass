@@ -257,6 +257,8 @@ pub struct HubEngine {
 
     pub clamshell_awake_active: AtomicBool,
     lid_override_state: Mutex<bool>,
+    pub self_update_state: RwLock<String>,
+    pub self_update_pct: AtomicU32,
     running: AtomicBool,
 }
 
@@ -334,6 +336,8 @@ impl HubEngine {
             pair_waiters: Mutex::new(HashMap::new()),
             clamshell_awake_active: AtomicBool::new(false),
             lid_override_state: Mutex::new(false),
+            self_update_state: RwLock::new("idle".into()),
+            self_update_pct: AtomicU32::new(0),
             running: AtomicBool::new(false),
         })
     }

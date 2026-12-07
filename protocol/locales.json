@@ -4,6 +4,8 @@
     "versionApi": "https://oneglass.name666.top/downloads/version.json",
     "macDownload": "https://oneglass.name666.top/downloads/OneGlass-macOS-arm64.zip",
     "winDownload": "https://oneglass.name666.top/downloads/OneGlass-Windows-x64.zip",
+    "winExeDownload": "https://oneglass.name666.top/downloads/OneGlass.exe",
+    "sha256Sums": "https://oneglass.name666.top/downloads/SHA256SUMS.txt",
     "privacy": "https://oneglass.name666.top/#faqTitle",
     "support": "https://github.com/jimuzhe/OneGlass/issues",
     "feedbackMail": "https://github.com/jimuzhe/OneGlass/issues",
@@ -299,7 +301,11 @@
       "clamshellDisabledToast": "已恢复默认合盖休眠",
       "clamshellAuthCancelledToast": "未完成系统授权，已保持默认合盖休眠",
       "displayVolumeTitle": "拓展屏音量",
-      "displayVolumeSub": "Mac 投屏时直接支持键盘音量键（F10 / F11 / F12）实时调节"
+      "displayVolumeSub": "Mac 投屏时直接支持键盘音量键（F10 / F11 / F12）实时调节",
+      "updateInstallNowBtn": "立即更新至 v{ver}",
+      "updateDownloadingStatus": "正在下载 {pct}%…",
+      "updateInstallingStatus": "正在校验并重启…",
+      "updateInstallFailedToast": "自动更新受阻，已为你打开官网手动下载"
     },
     "zh-Hant": {
       "appName": "OneGlass",
@@ -590,7 +596,11 @@
       "clamshellDisabledToast": "已恢復預設闔蓋休眠",
       "clamshellAuthCancelledToast": "未完成系統授權，已保持預設闔蓋休眠",
       "displayVolumeTitle": "延伸螢幕音量",
-      "displayVolumeSub": "Mac 投影時直接支援鍵盤音量鍵（F10 / F11 / F12）即時調節"
+      "displayVolumeSub": "Mac 投影時直接支援鍵盤音量鍵（F10 / F11 / F12）即時調節",
+      "updateInstallNowBtn": "立即更新至 v{ver}",
+      "updateDownloadingStatus": "正在下載 {pct}%…",
+      "updateInstallingStatus": "正在校驗並重啟…",
+      "updateInstallFailedToast": "自動更新受阻，已為你開啟官網手動下載"
     },
     "en": {
       "appName": "OneGlass",
@@ -881,7 +891,11 @@
       "clamshellDisabledToast": "Restored default lid-close sleep",
       "clamshellAuthCancelledToast": "Authorization canceled — keeping default lid-close sleep",
       "displayVolumeTitle": "Display Audio Volume",
-      "displayVolumeSub": "Syncs live with Mac keyboard volume keys (F10 / F11 / F12)"
+      "displayVolumeSub": "Syncs live with Mac keyboard volume keys (F10 / F11 / F12)",
+      "updateInstallNowBtn": "Update to v{ver}",
+      "updateDownloadingStatus": "Downloading {pct}%…",
+      "updateInstallingStatus": "Verifying & restarting…",
+      "updateInstallFailedToast": "Auto-update blocked — opening direct download"
     },
     "ja": {
       "appName": "OneGlass",
@@ -1172,7 +1186,11 @@
       "clamshellDisabledToast": "通常の閉蓋スリープ設定に戻しました",
       "clamshellAuthCancelledToast": "認証がキャンセルされたため、通常のスリープ設定を維持します",
       "displayVolumeTitle": "拡張ディスプレイ音量",
-      "displayVolumeSub": "Mac 投影時はキーボードの音量キー（F10 / F11 / F12）とリアルタイム連動"
+      "displayVolumeSub": "Mac 投影時はキーボードの音量キー（F10 / F11 / F12）とリアルタイム連動",
+      "updateInstallNowBtn": "v{ver} に今すぐ更新",
+      "updateDownloadingStatus": "ダウンロード中 {pct}%…",
+      "updateInstallingStatus": "検証して再起動中…",
+      "updateInstallFailedToast": "自動更新に失敗したため、手動ダウンロードを開きます"
     }
   }
 }

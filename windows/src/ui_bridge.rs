@@ -446,6 +446,8 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
         },
         "stageFillScreen": hub.stage_fill_screen.load(Ordering::Relaxed),
         "clamshellAwakeActive": hub.clamshell_awake_active.load(Ordering::Relaxed),
+        "selfUpdateState": *hub.self_update_state.read().unwrap(),
+        "selfUpdatePct": hub.self_update_pct.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
         "license": {
             "status": lic.status,
@@ -537,6 +539,9 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
         "regen_pin" => {
             let new_pin = hub.config.regenerate_pin();
             return json!({"ok": true, "pinCode": new_pin});
+        }
+        "start_self_update" => {
+            crate::updater::spawn_self_update(hub.clone());
         }
         "rescan" => {
             hub.refresh_hardware();

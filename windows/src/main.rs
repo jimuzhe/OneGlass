@@ -10,6 +10,7 @@ mod hub;
 mod input_win32;
 mod media_udp;
 mod ui_bridge;
+mod updater;
 mod webview_host;
 
 use crate::config::ConfigStore;
@@ -23,6 +24,9 @@ fn main() {
     input_win32::enable_per_monitor_dpi_v2();
 
     let args: Vec<String> = std::env::args().collect();
+    let after_update = args.iter().any(|a| a == "--after-update-wait");
+    updater::cleanup_stale_old_binary_on_boot(after_update);
+
     if let Some(pos) = args.iter().position(|a| a == "--headless-server") {
         if pos + 3 < args.len() {
             let cfg_dir = PathBuf::from(&args[pos + 1]);

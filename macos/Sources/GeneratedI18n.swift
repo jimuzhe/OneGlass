@@ -6,6 +6,8 @@ enum AppLinks {
     static let versionApi = "https://oneglass.name666.top/downloads/version.json"
     static let macDownload = "https://oneglass.name666.top/downloads/OneGlass-macOS-arm64.zip"
     static let winDownload = "https://oneglass.name666.top/downloads/OneGlass-Windows-x64.zip"
+    static let winExeDownload = "https://oneglass.name666.top/downloads/OneGlass.exe"
+    static let sha256Sums = "https://oneglass.name666.top/downloads/SHA256SUMS.txt"
     static let privacy = "https://oneglass.name666.top/#faqTitle"
     static let support = "https://github.com/jimuzhe/OneGlass/issues"
     static let feedbackMail = "https://github.com/jimuzhe/OneGlass/issues"
@@ -284,7 +286,11 @@ enum I18nCatalog {
             "upToDateToast": "当前 v{ver} 已是最新版本",
             "updateAvailableBtn": "下载 v{ver}",
             "updateCheckFailed": "检查更新失败，请检查网络连接",
+            "updateDownloadingStatus": "正在下载 {pct}%…",
             "updateFoundToast": "发现新版本 v{ver}",
+            "updateInstallFailedToast": "自动更新受阻，已为你打开官网手动下载",
+            "updateInstallNowBtn": "立即更新至 v{ver}",
+            "updateInstallingStatus": "正在校验并重启…",
             "versionLabel": "当前版本",
             "waitingConnect": "{w} × {h} · 等待设备接入",
             "wifiBoostOpenBtn": "查看指南",
@@ -575,7 +581,11 @@ enum I18nCatalog {
             "upToDateToast": "目前 v{ver} 已是最新版本",
             "updateAvailableBtn": "下載 v{ver}",
             "updateCheckFailed": "檢查更新失敗，請檢查網路連線",
+            "updateDownloadingStatus": "正在下載 {pct}%…",
             "updateFoundToast": "發現新版本 v{ver}",
+            "updateInstallFailedToast": "自動更新受阻，已為你開啟官網手動下載",
+            "updateInstallNowBtn": "立即更新至 v{ver}",
+            "updateInstallingStatus": "正在校驗並重啟…",
             "versionLabel": "目前版本",
             "waitingConnect": "{w} × {h} · 等待裝置接入",
             "wifiBoostOpenBtn": "查看指南",
@@ -866,7 +876,11 @@ enum I18nCatalog {
             "upToDateToast": "OneGlass v{ver} is up to date",
             "updateAvailableBtn": "Download v{ver}",
             "updateCheckFailed": "Could not check for updates",
+            "updateDownloadingStatus": "Downloading {pct}%…",
             "updateFoundToast": "New version v{ver} is available",
+            "updateInstallFailedToast": "Auto-update blocked — opening direct download",
+            "updateInstallNowBtn": "Update to v{ver}",
+            "updateInstallingStatus": "Verifying & restarting…",
             "versionLabel": "Version",
             "waitingConnect": "{w} × {h} · Waiting for connection",
             "wifiBoostOpenBtn": "View Guide",
@@ -1157,7 +1171,11 @@ enum I18nCatalog {
             "upToDateToast": "OneGlass v{ver} は最新です",
             "updateAvailableBtn": "v{ver} をダウンロード",
             "updateCheckFailed": "アップデートの確認に失敗しました",
+            "updateDownloadingStatus": "ダウンロード中 {pct}%…",
             "updateFoundToast": "新しいバージョン v{ver} が利用可能です",
+            "updateInstallFailedToast": "自動更新に失敗したため、手動ダウンロードを開きます",
+            "updateInstallNowBtn": "v{ver} に今すぐ更新",
+            "updateInstallingStatus": "検証して再起動中…",
             "versionLabel": "バージョン",
             "waitingConnect": "{w} × {h} · 接続待機中",
             "wifiBoostOpenBtn": "手順を見る",
