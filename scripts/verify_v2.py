@@ -527,6 +527,22 @@ def run_live_protocol_e2e(bin_path: Path) -> None:
         hc.close()
         ok("16-byte 'OG' UDP video/pointer datagram framing verified")
 
+        # 7. AI Agent Bridge security gate (disabled by default -> 403)
+        ts_ai = int(time.time() * 1000)
+        ai_h = {
+            "Content-Type": "application/json",
+            "x-oneglass-peer": "peer_mac_a",
+            "x-oneglass-ts": str(ts_ai),
+            "x-oneglass-sig": sign_hmac(secret_a, "peer_mac_a", ts_ai),
+        }
+        hc = http.client.HTTPConnection("127.0.0.1", ctrl_port, timeout=4)
+        hc.request("POST", "/agent/exec", body=json.dumps({"command": "echo nope"}), headers=ai_h)
+        r_dis = hc.getresponse()
+        r_dis_body = json.loads(r_dis.read().decode())
+        hc.close()
+        assert r_dis.status == 403 and r_dis_body.get("errorCode") == "ERR_AI_CONTROL_DISABLED"
+        ok("AI Agent Bridge opt-in 403 guard verified when disabled")
+
     finally:
         for f in created_downloads:
             try:
@@ -539,6 +555,121 @@ def run_live_protocol_e2e(bin_path: Path) -> None:
         except Exception:
             proc.kill()
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    # 8. Live AI Agent Bridge E2E (enabled target + paired controller CLI exec + MCP stdio JSON-RPC)
+    srv_dir = Path(tempfile.mkdtemp(prefix="og_v2_ai_srv_"))
+    cli_dir = Path(tempfile.mkdtemp(prefix="og_v2_ai_cli_"))
+    ai_proc = subprocess.Popen(
+        [str(bin_path), "--headless-server", str(srv_dir), "0", "0", "--enable-ai"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        ai_ready = None
+        deadline = time.time() + 8.0
+        while time.time() < deadline:
+            line = ai_proc.stdout.readline()
+            if line.startswith("HEADLESS_READY:"):
+                ai_ready = json.loads(line[len("HEADLESS_READY:") :].strip())
+                break
+        if not ai_ready:
+            fail("Headless AI-enabled server did not emit HEADLESS_READY")
+
+        ai_port = int(ai_ready["ctrlPort"])
+        ai_pin = str(ai_ready["pin"])
+        srv_dev_id = str(ai_ready["deviceId"])
+
+        pair_cli = ControlClient(ai_port)
+        pair_cli.send({
+            "type": "pair_request",
+            "requestId": "req-ai-pair",
+            "pin": ai_pin,
+            "deviceId": "controller_ai_a",
+            "deviceName": "Controller A",
+            "platform": "darwin",
+        })
+        pair_res = pair_cli.recv()
+        assert pair_res["ok"] is True
+        shared_sec = pair_res["sharedSecret"]
+        pair_cli.close()
+
+        # Write controller config with trusted peer record
+        (cli_dir / "lanscreen-config.json").write_text(
+            json.dumps({
+                "schemaVersion": 6,
+                "deviceId": "controller_ai_a",
+                "deviceName": "Controller A",
+                "trustedPeers": {
+                    srv_dev_id: {
+                        "deviceId": srv_dev_id,
+                        "deviceName": "Target B",
+                        "platform": "darwin",
+                        "sharedSecret": shared_sec,
+                        "pairedAt": int(time.time() * 1000),
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+
+        # 8a. Verify OneGlass cli exec
+        cli_out = subprocess.check_output(
+            [
+                str(bin_path),
+                "cli",
+                "--config-dir",
+                str(cli_dir),
+                "exec",
+                f"127.0.0.1:{ai_port}",
+                "echo ONEGLASS_CLI_OK",
+                "--json",
+            ],
+            text=True,
+            timeout=15,
+        )
+        cli_json = json.loads(cli_out)
+        assert cli_json.get("ok") is True and cli_json.get("exitCode") == 0
+        assert "ONEGLASS_CLI_OK" in cli_json.get("stdout", "")
+
+        # 8b. Verify OneGlass --mcp stdio JSON-RPC (initialize -> tools/list -> tools/call run_command)
+        mcp_reqs = "\n".join([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+            json.dumps({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "run_command",
+                    "arguments": {"peer": f"127.0.0.1:{ai_port}", "command": "echo ONEGLASS_MCP_OK"},
+                },
+            }),
+        ]) + "\n"
+        mcp_proc = subprocess.run(
+            [str(bin_path), "--mcp", "--config-dir", str(cli_dir)],
+            input=mcp_reqs,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=True,
+        )
+        mcp_lines = [json.loads(l) for l in mcp_proc.stdout.splitlines() if l.strip()]
+        assert len(mcp_lines) == 3
+        assert mcp_lines[0]["result"]["serverInfo"]["name"] == "oneglass"
+        tool_names = {t["name"] for t in mcp_lines[1]["result"]["tools"]}
+        assert {"list_peers", "run_command", "take_screenshot", "mouse_action", "keyboard_action"}.issubset(tool_names)
+        call_txt = mcp_lines[2]["result"]["content"][0]["text"]
+        assert "ONEGLASS_MCP_OK" in call_txt and mcp_lines[2]["result"]["isError"] is False
+        ok("AI Agent Bridge E2E verified (OneGlass cli exec + OneGlass --mcp stdio JSON-RPC)")
+    finally:
+        ai_proc.terminate()
+        try:
+            ai_proc.wait(timeout=3)
+        except Exception:
+            ai_proc.kill()
+        shutil.rmtree(srv_dir, ignore_errors=True)
+        shutil.rmtree(cli_dir, ignore_errors=True)
 
 
 def audit_windows_js_syntax() -> None:

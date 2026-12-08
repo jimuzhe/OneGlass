@@ -425,6 +425,19 @@ final class ControlServer {
             return
         }
 
+        if fullPath.hasPrefix("/agent/") {
+            AgentBridgeServer.handleAgentHttp(
+                fd: fd,
+                method: method,
+                fullPath: fullPath,
+                headers: headers,
+                bodyPrefix: bodyPrefix,
+                configStore: configStore
+            )
+            close(fd)
+            return
+        }
+
         sendHttpJson(fd: fd, status: "404 Not Found", dict: ["ok": false])
         close(fd)
     }

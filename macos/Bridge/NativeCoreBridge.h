@@ -49,6 +49,7 @@ void OGInjectMouseMove(uint32_t targetDisplayID, BOOL useVirtualDisplay, double 
 void OGInjectMouseButton(uint32_t targetDisplayID, BOOL useVirtualDisplay, double nx, double ny, int button, BOOL isDown, int clickCount);
 void OGInjectScrollWheel(int32_t dx, int32_t dy);
 void OGInjectKeyCode(NSString *domCode, BOOL isDown, BOOL swapCtrlCmd);
+void OGInjectUnicodeText(NSString *text);
 void OGResetInputModifiers(void);
 
 NSArray<NSDictionary<NSString *, id> *> *OGListFormattedMonitors(NSString *builtInLabel, NSString *externalLabel);

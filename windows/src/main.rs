@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod agent_bridge;
 mod audio_wasapi;
 mod capture_wgc;
 mod config;
@@ -24,6 +25,21 @@ fn main() {
     input_win32::enable_per_monitor_dpi_v2();
 
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--mcp") {
+        let cfg_dir = args
+            .iter()
+            .position(|a| a == "--config-dir")
+            .and_then(|i| args.get(i + 1))
+            .map(PathBuf::from);
+        agent_bridge::run_mcp_server(cfg_dir);
+        return;
+    }
+    if let Some(pos) = args.iter().position(|a| a == "cli") {
+        input_win32::attach_parent_console_if_available();
+        let code = agent_bridge::run_cli(&args[pos + 1..]);
+        std::process::exit(code);
+    }
+
     let after_update = args.iter().any(|a| a == "--after-update-wait");
     updater::cleanup_stale_old_binary_on_boot(after_update);
 

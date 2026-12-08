@@ -33,6 +33,7 @@ pub struct PeerSnapshot {
     pub media_port: u16,
     pub is_display_host: bool,
     pub require_pin: bool,
+    pub ai_control_enabled: bool,
     pub monitors: Vec<MonitorInfo>,
     pub monitor_stacks: HashMap<String, Vec<StackMember>>,
     pub last_seen_ms: u64,
@@ -637,6 +638,7 @@ impl HubEngine {
             "mediaPort": m_port,
             "isDisplayHost": cfg.is_display_host,
             "requirePin": cfg.require_pin_pairing,
+            "aiControlEnabled": cfg.allow_remote_ai_control,
             "monitors": *self.monitors.read().unwrap(),
             "monitorStacks": *self.local_stacks.read().unwrap(),
         })
@@ -953,14 +955,52 @@ impl HubEngine {
                 .get("requirePin")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
+            ai_control_enabled: val
+                .get("aiControlEnabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             monitors: mons,
             monitor_stacks: stacks,
             last_seen_ms: now_ms(),
         };
-        self.peers
-            .write()
+        {
+            let mut peers = self.peers.write().unwrap();
+            peers.insert(dev_id.to_string(), snap);
+        }
+        self.persist_live_peers_cache();
+    }
+
+    pub fn persist_live_peers_cache(&self) {
+        let cfg = self.config.read();
+        let peers_vec: Vec<Value> = self
+            .peers
+            .read()
             .unwrap()
-            .insert(dev_id.to_string(), snap);
+            .values()
+            .map(|p| {
+                json!({
+                    "deviceId": p.device_id,
+                    "deviceName": p.device_name,
+                    "platform": p.platform,
+                    "ip": p.ip,
+                    "ctrlPort": p.ctrl_port,
+                    "trusted": cfg.trusted_peers.contains_key(&p.device_id),
+                    "aiControlEnabled": p.ai_control_enabled,
+                    "monitors": p.monitors,
+                })
+            })
+            .collect();
+        let doc = json!({
+            "updatedAt": now_ms(),
+            "peers": peers_vec,
+        });
+        if let Ok(raw) = serde_json::to_string_pretty(&doc) {
+            let path = self.config.live_peers_path();
+            let tmp = path.with_extension("json.tmp");
+            if fs::write(&tmp, raw).is_ok() {
+                let _ = fs::rename(&tmp, &path);
+            }
+        }
     }
 
     pub fn send_to_peer(&self, peer_id: &str, msg: &Value) {
@@ -1084,6 +1124,17 @@ impl HubEngine {
         }
         if full_path.starts_with("/file/") {
             self.serve_file_http(&mut stream, method, full_path, &headers, &body_prefix);
+            return;
+        }
+        if full_path.starts_with("/agent/") {
+            crate::agent_bridge::serve_agent_http(
+                self,
+                &mut stream,
+                method,
+                full_path,
+                &headers,
+                &body_prefix,
+            );
             return;
         }
         write_http_json(&mut stream, "404 Not Found", &json!({"ok": false}));

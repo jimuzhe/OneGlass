@@ -865,6 +865,8 @@
     }
     document.getElementById('settingsPinValue').textContent = s.config.pinCode || '0000';
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
+    const aiToggle = document.getElementById('allowAiControlToggle');
+    if (aiToggle) aiToggle.checked = Boolean(s.config.allowRemoteAiControl);
     document.getElementById('aboutVersionValue').textContent = s.version || '2.3.3';
     renderUpdateRow();
     document.getElementById('reopenOnboardingRow').classList.add('hidden');
@@ -1493,6 +1495,24 @@
     document.getElementById('requirePinToggle').addEventListener('change', (e) => {
       rpc('update_config', { requirePinPairing: e.target.checked }).then(pollState);
     });
+    const aiToggleEl = document.getElementById('allowAiControlToggle');
+    if (aiToggleEl) {
+      aiToggleEl.addEventListener('change', (e) => {
+        rpc('update_config', { allowRemoteAiControl: e.target.checked }).then(pollState);
+      });
+    }
+    const copyMcpBtn = document.getElementById('copyMcpConfigBtn');
+    if (copyMcpBtn) {
+      copyMcpBtn.addEventListener('click', () => {
+        rpc('copy_mcp_config');
+      });
+    }
+    const copyCliBtn = document.getElementById('copyCliBtn');
+    if (copyCliBtn) {
+      copyCliBtn.addEventListener('click', () => {
+        rpc('copy_cli_example');
+      });
+    }
     const chkUpdBtn = document.getElementById('checkUpdatesBtn');
     if (chkUpdBtn) {
       chkUpdBtn.addEventListener('click', () => {

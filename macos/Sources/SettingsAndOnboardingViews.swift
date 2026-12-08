@@ -588,6 +588,43 @@ struct SettingsAndAboutView: View {
             }
         }
 
+        InsetSettingsSection(title: app.t("secAiBridge")) {
+            InsetSettingsRow(title: app.t("aiControlTitle"), subtitle: app.t("aiControlSub")) {
+                Toggle("", isOn: Binding(
+                    get: { app.configStore.data.allowRemoteAiControl },
+                    set: { v in
+                        app.configStore.data.allowRemoteAiControl = v
+                        app.configStore.save()
+                        app.discovery.broadcastNow()
+                        app.objectWillChange.send()
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+
+            Divider()
+
+            InsetSettingsRow(title: app.t("aiMcpConfigTitle"), subtitle: app.t("aiMcpConfigSub")) {
+                Button(app.t("copyMcpConfigBtn")) {
+                    app.copyMcpConfigToClipboard()
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 12.5, weight: .medium))
+            }
+
+            Divider()
+
+            InsetSettingsRow(title: app.t("aiCliTitle"), subtitle: app.t("aiCliSub")) {
+                Button(app.t("copyCliBtn")) {
+                    app.copyCliExampleToClipboard()
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 12.5, weight: .medium))
+            }
+        }
+
         InsetSettingsSection(title: app.t("secPermissions")) {
             InsetSettingsRow(title: app.t("permScreenTitle"), subtitle: app.t("permScreenSub")) {
                 if app.screenGranted {

@@ -211,6 +211,8 @@ pub struct AppConfig {
     pub launch_at_login: bool,
     #[serde(rename = "preventClamshellSleep", default)]
     pub prevent_clamshell_sleep: bool,
+    #[serde(rename = "allowRemoteAiControl", default)]
+    pub allow_remote_ai_control: bool,
     #[serde(
         rename = "savedLidAction",
         default,
@@ -296,6 +298,7 @@ impl ConfigStore {
             is_display_host: true,
             launch_at_login: false,
             prevent_clamshell_sleep: false,
+            allow_remote_ai_control: false,
             saved_lid_action: None,
             pin_code: format!("{:04}", rng.gen_range(1000..=9999)),
             require_pin_pairing: true,
@@ -335,6 +338,10 @@ impl ConfigStore {
         let ret = pin.clone();
         self.update(|c| c.pin_code = pin);
         ret
+    }
+
+    pub fn live_peers_path(&self) -> PathBuf {
+        self.file_path.with_file_name("live-peers.json")
     }
 }
 

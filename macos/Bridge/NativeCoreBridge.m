@@ -1153,6 +1153,30 @@ void OGInjectKeyCode(NSString *domCode, BOOL isDown, BOOL swapCtrlCmd) {
     }
 }
 
+void OGInjectUnicodeText(NSString *text) {
+    if (!text || text.length == 0) return;
+    NSUInteger len = text.length;
+    NSUInteger offset = 0;
+    while (offset < len) {
+        NSUInteger chunkLen = MIN((NSUInteger)16, len - offset);
+        UniChar buf[16];
+        [text getCharacters:buf range:NSMakeRange(offset, chunkLen)];
+        CGEventRef down = CGEventCreateKeyboardEvent(NULL, 0, true);
+        if (down) {
+            CGEventKeyboardSetUnicodeString(down, (UniCharCount)chunkLen, buf);
+            CGEventPost(kCGHIDEventTap, down);
+            CFRelease(down);
+        }
+        CGEventRef up = CGEventCreateKeyboardEvent(NULL, 0, false);
+        if (up) {
+            CGEventKeyboardSetUnicodeString(up, (UniCharCount)chunkLen, buf);
+            CGEventPost(kCGHIDEventTap, up);
+            CFRelease(up);
+        }
+        offset += chunkLen;
+    }
+}
+
 void OGResetInputModifiers(void) {
     gLeftDown = NO;
     gRightDown = NO;

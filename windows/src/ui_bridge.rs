@@ -438,6 +438,7 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
             "isDisplayHost": cfg.is_display_host,
             "launchAtLogin": cfg.launch_at_login,
             "preventClamshellSleep": cfg.prevent_clamshell_sleep,
+            "allowRemoteAiControl": cfg.allow_remote_ai_control,
             "syncClipboard": cfg.remote_options.sync_clipboard,
             "pinCode": cfg.pin_code,
             "requirePinPairing": cfg.require_pin_pairing,
@@ -505,6 +506,29 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
             if let Some(toast) = req.get("toast").and_then(|v| v.as_str()) {
                 hub.show_toast(toast.to_string());
             }
+        }
+        "copy_mcp_config" => {
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| "OneGlass.exe".into());
+            let snippet = serde_json::to_string_pretty(&json!({
+                "mcpServers": {
+                    "oneglass": {
+                        "command": exe,
+                        "args": ["--mcp"]
+                    }
+                }
+            }))
+            .unwrap_or_default();
+            write_clipboard_text(&snippet);
+            hub.show_toast(tr(locale, "copiedMcpConfigToast").to_string());
+        }
+        "copy_cli_example" => {
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| "OneGlass.exe".into());
+            write_clipboard_text(&format!("\"{}\" cli peers", exe));
+            hub.show_toast(tr(locale, "copiedCliExampleToast").to_string());
         }
         "open_link" => {
             let key = req.get("key").and_then(|v| v.as_str()).unwrap_or("");
@@ -595,6 +619,9 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                 }
                 if let Some(pcs) = req.get("preventClamshellSleep").and_then(|v| v.as_bool()) {
                     c.prevent_clamshell_sleep = pcs;
+                }
+                if let Some(ai) = req.get("allowRemoteAiControl").and_then(|v| v.as_bool()) {
+                    c.allow_remote_ai_control = ai;
                 }
                 if let Some(lal) = req.get("launchAtLogin").and_then(|v| v.as_bool()) {
                     c.launch_at_login = lal;

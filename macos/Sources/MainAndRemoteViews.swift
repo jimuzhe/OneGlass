@@ -1378,6 +1378,18 @@ final class OneGlassAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 enum OneGlassMainEntry {
     static func main() {
         let args = CommandLine.arguments
+        if args.contains("--mcp") {
+            var cfgDir: URL? = nil
+            if let idx = args.firstIndex(of: "--config-dir"), idx + 1 < args.count {
+                cfgDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
+            }
+            OneGlassMcpServer.run(configDir: cfgDir)
+            return
+        }
+        if let idx = args.firstIndex(of: "cli") {
+            let code = OneGlassCliRunner.run(args: Array(args.dropFirst(idx + 1)))
+            exit(code)
+        }
         if let idx = args.firstIndex(of: "--headless-server"), idx + 3 < args.count {
             let cfgDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
             let cPort = UInt16(args[idx + 2]) ?? 45890
@@ -1385,6 +1397,9 @@ enum OneGlassMainEntry {
             let headlessController = AppController(customConfigDir: cfgDir)
             headlessController.configStore.data.isDisplayHost = true
             headlessController.configStore.data.requirePinPairing = true
+            if args.contains("--enable-ai") {
+                headlessController.configStore.data.allowRemoteAiControl = true
+            }
             headlessController.configStore.save()
             headlessController.startServices(ctrlPort: cPort, mediaPort: mPort, enableDiscovery: false)
             let info: [String: Any] = [

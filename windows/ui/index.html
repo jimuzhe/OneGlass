@@ -344,6 +344,36 @@
               </div>
             </div>
           </section>
+
+          <section class="group-section">
+            <div class="group-caption" data-i18n="secAiBridge">AI &amp; Remote Terminal</div>
+            <div class="inset-group">
+              <div class="group-row">
+                <div class="row-copy">
+                  <div class="row-title" data-i18n="aiControlTitle">Allow Paired AI &amp; Terminal Control</div>
+                  <div class="row-sub" data-i18n="aiControlSub">Let paired computers run shell commands, capture screenshots, and control input via MCP or CLI</div>
+                </div>
+                <label class="apple-switch">
+                  <input type="checkbox" id="allowAiControlToggle" />
+                  <span class="apple-slider"></span>
+                </label>
+              </div>
+              <div class="group-row">
+                <div class="row-copy">
+                  <div class="row-title" data-i18n="aiMcpConfigTitle">MCP Server Config</div>
+                  <div class="row-sub" data-i18n="aiMcpConfigSub">Paste into any MCP-compatible AI client</div>
+                </div>
+                <button class="row-action-link" id="copyMcpConfigBtn" data-i18n="copyMcpConfigBtn">Copy Config</button>
+              </div>
+              <div class="group-row">
+                <div class="row-copy">
+                  <div class="row-title" data-i18n="aiCliTitle">Command-Line CLI</div>
+                  <div class="row-sub" data-i18n="aiCliSub">Call cli peers / exec / screenshot / click / type directly</div>
+                </div>
+                <button class="row-action-link" id="copyCliBtn" data-i18n="copyCliBtn">Copy Example</button>
+              </div>
+            </div>
+          </section>
         </div>
 
         <!-- SUB-TAB 4: About & Support -->

@@ -107,6 +107,60 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn LocalFree(hmem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    fn AttachConsole(dw_process_id: u32) -> i32;
+    fn GlobalSize(hmem: *mut core::ffi::c_void) -> usize;
+}
+
+#[cfg(windows)]
+#[link(name = "ole32")]
+extern "system" {
+    fn CreateStreamOnHGlobal(
+        hglobal: *mut core::ffi::c_void,
+        f_delete_on_release: i32,
+        ppstm: *mut *mut core::ffi::c_void,
+    ) -> i32;
+    fn GetHGlobalFromStream(
+        pstm: *mut core::ffi::c_void,
+        phglobal: *mut *mut core::ffi::c_void,
+    ) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "gdiplus")]
+extern "system" {
+    fn GdiplusStartup(
+        token: *mut usize,
+        input: *const GdiplusStartupInput,
+        output: *mut core::ffi::c_void,
+    ) -> i32;
+    fn GdipCreateBitmapFromHBITMAP(
+        hbm: *mut core::ffi::c_void,
+        hpal: *mut core::ffi::c_void,
+        bitmap: *mut *mut core::ffi::c_void,
+    ) -> i32;
+    fn GdipSaveImageToStream(
+        image: *mut core::ffi::c_void,
+        stream: *mut core::ffi::c_void,
+        clsid_encoder: *const RawGuid,
+        encoder_params: *const core::ffi::c_void,
+    ) -> i32;
+    fn GdipDisposeImage(image: *mut core::ffi::c_void) -> i32;
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct GdiplusStartupInput {
+    gdiplus_version: u32,
+    debug_event_callback: *mut core::ffi::c_void,
+    suppress_background_thread: i32,
+    suppress_external_codecs: i32,
+}
+
+pub fn attach_parent_console_if_available() {
+    #[cfg(windows)]
+    unsafe {
+        let _ = AttachConsole(0xFFFF_FFFF);
+    }
 }
 
 #[cfg(windows)]
@@ -628,5 +682,160 @@ pub fn open_external_target(target: &str) {
     #[cfg(not(windows))]
     {
         let _ = target;
+    }
+}
+
+pub fn inject_unicode_text(text: &str) {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::KEYEVENTF_UNICODE;
+        let mut inputs: Vec<INPUT> = Vec::with_capacity(text.len() * 2);
+        for unit in text.encode_utf16() {
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0),
+                        wScan: unit,
+                        dwFlags: KEYEVENTF_UNICODE,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            });
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0),
+                        wScan: unit,
+                        dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            });
+        }
+        if !inputs.is_empty() {
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+    }
+}
+
+pub fn capture_monitor_jpeg(monitor_id: &str, max_width: u32) -> Option<(Vec<u8>, u32, u32)> {
+    #[cfg(windows)]
+    unsafe {
+        use std::sync::Once;
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+            SelectObject, SetStretchBltMode, StretchBlt, HALFTONE, SRCCOPY,
+        };
+
+        static GDIPLUS_INIT: Once = Once::new();
+        GDIPLUS_INIT.call_once(|| {
+            let mut token: usize = 0;
+            let input = GdiplusStartupInput {
+                gdiplus_version: 1,
+                debug_event_callback: core::ptr::null_mut(),
+                suppress_background_thread: 0,
+                suppress_external_codecs: 0,
+            };
+            let _ = GdiplusStartup(&mut token, &input, core::ptr::null_mut());
+        });
+
+        let (sx, sy, sw, sh) = if let Some((_hm, r)) = crate::capture_wgc::resolve_monitor_handle(monitor_id) {
+            (r.left, r.top, (r.right - r.left).max(1), (r.bottom - r.top).max(1))
+        } else {
+            (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+            )
+        };
+
+        let max_w = max_width.clamp(320, 3840) as i32;
+        let (dw, dh) = if sw > max_w {
+            let h = ((sh as i64 * max_w as i64) / sw as i64).max(2) as i32;
+            (max_w & !1, h & !1)
+        } else {
+            (sw, sh)
+        };
+
+        let screen_dc = GetDC(HWND::default());
+        if screen_dc.is_invalid() {
+            return None;
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let hbm = CreateCompatibleBitmap(screen_dc, dw, dh);
+        let old = SelectObject(mem_dc, hbm);
+        let _ = SetStretchBltMode(mem_dc, HALFTONE);
+        let _ = StretchBlt(mem_dc, 0, 0, dw, dh, screen_dc, sx, sy, sw, sh, SRCCOPY);
+        let _ = SelectObject(mem_dc, old);
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(HWND::default(), screen_dc);
+
+        let mut gp_bmp: *mut core::ffi::c_void = core::ptr::null_mut();
+        let st = GdipCreateBitmapFromHBITMAP(hbm.0, core::ptr::null_mut(), &mut gp_bmp);
+        let _ = DeleteObject(hbm);
+        if st != 0 || gp_bmp.is_null() {
+            return None;
+        }
+
+        // JPEG encoder CLSID: {557CF401-1A04-11D3-9A73-0000F81EF32E}
+        let jpeg_clsid = RawGuid {
+            data1: 0x557C_F401,
+            data2: 0x1A04,
+            data3: 0x11D3,
+            data4: [0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E],
+        };
+
+        let mut stream_ptr: *mut core::ffi::c_void = core::ptr::null_mut();
+        if CreateStreamOnHGlobal(core::ptr::null_mut(), 1, &mut stream_ptr) != 0 || stream_ptr.is_null() {
+            let _ = GdipDisposeImage(gp_bmp);
+            return None;
+        }
+
+        let save_st = GdipSaveImageToStream(gp_bmp, stream_ptr, &jpeg_clsid, core::ptr::null());
+        let _ = GdipDisposeImage(gp_bmp);
+        if save_st != 0 {
+            // Release IStream (vtable index 2)
+            let vtbl = *(stream_ptr as *const *const *const core::ffi::c_void);
+            let release: extern "system" fn(*mut core::ffi::c_void) -> u32 =
+                core::mem::transmute(*vtbl.add(2));
+            release(stream_ptr);
+            return None;
+        }
+
+        let mut hglob_raw: *mut core::ffi::c_void = core::ptr::null_mut();
+        let mut jpeg_bytes = Vec::new();
+        if GetHGlobalFromStream(stream_ptr, &mut hglob_raw) == 0 && !hglob_raw.is_null() {
+            let sz = GlobalSize(hglob_raw);
+            let ptr = GlobalLock(HGLOBAL(hglob_raw)) as *const u8;
+            if !ptr.is_null() && sz > 0 {
+                jpeg_bytes.extend_from_slice(std::slice::from_raw_parts(ptr, sz));
+                let _ = GlobalUnlock(HGLOBAL(hglob_raw));
+            }
+        }
+
+        let vtbl = *(stream_ptr as *const *const *const core::ffi::c_void);
+        let release: extern "system" fn(*mut core::ffi::c_void) -> u32 =
+            core::mem::transmute(*vtbl.add(2));
+        release(stream_ptr);
+
+        if jpeg_bytes.is_empty() {
+            None
+        } else {
+            Some((jpeg_bytes, dw as u32, dh as u32))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (monitor_id, max_width);
+        None
     }
 }

@@ -112,6 +112,7 @@ struct PeerSnapshot: Identifiable, Equatable {
     var isDisplayHost: Bool
     var requirePin: Bool
     var trusted: Bool
+    var aiControlEnabled: Bool = false
     var latencyMs: Int?
     var monitors: [MonitorInfo]
     var monitorStacks: [String: [StackMember]]
@@ -165,6 +166,7 @@ struct AppConfigData: Codable {
     var launchAtLogin: Bool = false
     var syncClipboard: Bool = true
     var preventClamshellSleep: Bool = false
+    var allowRemoteAiControl: Bool = false
     var pinCode: String = String(Int.random(in: 1000...9999))
     var requirePinPairing: Bool = true
     var trustedPeers: [String: TrustedPeerRecord] = [:]
@@ -202,6 +204,10 @@ final class ConfigStore {
         fileURL.deletingLastPathComponent().appendingPathComponent("clamshell", isDirectory: true).path
     }
 
+    var livePeersURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("live-peers.json")
+    }
+
     init(customDir: URL? = nil) {
         let baseDir: URL
         if let customDir = customDir {
@@ -225,6 +231,7 @@ final class ConfigStore {
             if let v = json["launchAtLogin"] as? Bool { cfg.launchAtLogin = v }
             if let v = json["syncClipboard"] as? Bool { cfg.syncClipboard = v }
             if let v = json["preventClamshellSleep"] as? Bool { cfg.preventClamshellSleep = v }
+            if let v = json["allowRemoteAiControl"] as? Bool { cfg.allowRemoteAiControl = v }
             if let v = json["pinCode"] as? String, v.count == 4 { cfg.pinCode = v }
             if let v = json["requirePinPairing"] as? Bool { cfg.requirePinPairing = v }
 
@@ -295,6 +302,10 @@ final class ConfigStore {
 
     func verifyPeerHmac(peerId: String, timestampMs: Int64, sigHex: String) -> Bool {
         if !data.requirePinPairing { return true }
+        return verifyTrustedPeerHmacStrict(peerId: peerId, timestampMs: timestampMs, sigHex: sigHex)
+    }
+
+    func verifyTrustedPeerHmacStrict(peerId: String, timestampMs: Int64, sigHex: String) -> Bool {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         if abs(nowMs - timestampMs) > 600_000 { return false }
         guard let rec = data.trustedPeers[peerId], !rec.sharedSecret.isEmpty else { return false }

@@ -300,7 +300,19 @@
       "peekedEyebrow": "已暂切回主机桌面",
       "syncClipboardTitle": "跨机剪贴板自动同步",
       "syncClipboardSub": "扩展副屏或远程控制连接期间，两台电脑复制文字直接互通",
-      "sendFilesShortBtn": "传文件"
+      "sendFilesShortBtn": "传文件",
+      "secAiBridge": "AI 与远程终端操控",
+      "aiControlTitle": "允许已配对设备 AI / 终端操控",
+      "aiControlSub": "开启后，已配对的电脑可通过 MCP 或命令行执行终端命令、截屏与操控键鼠",
+      "aiMcpConfigTitle": "MCP 服务配置",
+      "aiMcpConfigSub": "复制配置到支持 MCP 的 AI 客户端，即可免装代理直接操控对方电脑",
+      "copyMcpConfigBtn": "复制配置",
+      "aiCliTitle": "命令行 CLI 接入",
+      "aiCliSub": "支持通过 cli peers / exec / screenshot / click / type 直接调用",
+      "copyCliBtn": "复制示例",
+      "copiedMcpConfigToast": "已复制 OneGlass MCP 配置 JSON",
+      "copiedCliExampleToast": "已复制 OneGlass 命令行调用示例",
+      "ERR_AI_CONTROL_DISABLED": "对方未开启「允许已配对设备 AI / 终端操控」开关"
     },
     "zh-Hant": {
       "appName": "OneGlass",
@@ -590,7 +602,19 @@
       "peekedEyebrow": "已暫切回主機桌面",
       "syncClipboardTitle": "跨機剪貼簿自動同步",
       "syncClipboardSub": "延伸副屏或遠端控制連線期間，兩台電腦複製文字直接互通",
-      "sendFilesShortBtn": "傳檔案"
+      "sendFilesShortBtn": "傳檔案",
+      "secAiBridge": "AI 與遠端終端機操控",
+      "aiControlTitle": "允許已配對裝置 AI / 終端機操控",
+      "aiControlSub": "開啟後，已配對的電腦可透過 MCP 或命令列執行終端機指令、擷圖與操控鍵鼠",
+      "aiMcpConfigTitle": "MCP 服務設定",
+      "aiMcpConfigSub": "複製設定到支援 MCP 的 AI 用戶端，即可免裝代理直接操控對方電腦",
+      "copyMcpConfigBtn": "複製設定",
+      "aiCliTitle": "命令列 CLI 接入",
+      "aiCliSub": "支援透過 cli peers / exec / screenshot / click / type 直接呼叫",
+      "copyCliBtn": "複製範例",
+      "copiedMcpConfigToast": "已複製 OneGlass MCP 設定 JSON",
+      "copiedCliExampleToast": "已複製 OneGlass 命令列呼叫範例",
+      "ERR_AI_CONTROL_DISABLED": "對方未開啟「允許已配對裝置 AI / 終端機操控」開關"
     },
     "en": {
       "appName": "OneGlass",
@@ -880,7 +904,19 @@
       "peekedEyebrow": "Showing Host Desktop",
       "syncClipboardTitle": "Sync Clipboard Across Devices",
       "syncClipboardSub": "Copy and paste text seamlessly between connected computers",
-      "sendFilesShortBtn": "Send File"
+      "sendFilesShortBtn": "Send File",
+      "secAiBridge": "AI & Remote Terminal",
+      "aiControlTitle": "Allow Paired AI & Terminal Control",
+      "aiControlSub": "Let paired computers run shell commands, capture screenshots, and control input via MCP or CLI",
+      "aiMcpConfigTitle": "MCP Server Config",
+      "aiMcpConfigSub": "Paste into any MCP-compatible AI client to control paired computers without installing an agent there",
+      "copyMcpConfigBtn": "Copy Config",
+      "aiCliTitle": "Command-Line CLI",
+      "aiCliSub": "Call cli peers / exec / screenshot / click / type directly from any terminal",
+      "copyCliBtn": "Copy Example",
+      "copiedMcpConfigToast": "Copied OneGlass MCP config JSON",
+      "copiedCliExampleToast": "Copied OneGlass CLI example",
+      "ERR_AI_CONTROL_DISABLED": "Remote AI & Terminal Control is disabled on target computer"
     },
     "ja": {
       "appName": "OneGlass",
@@ -1170,7 +1206,19 @@
       "peekedEyebrow": "ホストのデスクトップを表示中",
       "syncClipboardTitle": "デバイス間でクリップボードを自動同期",
       "syncClipboardSub": "拡張画面やリモート操作中、テキストのコピー＆ペーストを自動共有",
-      "sendFilesShortBtn": "ファイル送信"
+      "sendFilesShortBtn": "ファイル送信",
+      "secAiBridge": "AI・リモート端末操作",
+      "aiControlTitle": "ペアリング済みの AI・端末操作を許可",
+      "aiControlSub": "オンにすると、ペアリング済みPCから MCP や CLI でコマンド実行・画面取得・操作が可能になります",
+      "aiMcpConfigTitle": "MCP サーバー設定",
+      "aiMcpConfigSub": "MCP 対応の AI クライアントに貼り付けるだけで、相手PCにエージェント不要で操作できます",
+      "copyMcpConfigBtn": "設定をコピー",
+      "aiCliTitle": "コマンドライン CLI",
+      "aiCliSub": "cli peers / exec / screenshot / click / type を端末から直接実行できます",
+      "copyCliBtn": "例をコピー",
+      "copiedMcpConfigToast": "OneGlass MCP 設定 JSON をコピーしました",
+      "copiedCliExampleToast": "OneGlass CLI 実行例をコピーしました",
+      "ERR_AI_CONTROL_DISABLED": "相手PCで「AI・端末操作を許可」がオフになっています"
     }
   }
 }

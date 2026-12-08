@@ -859,6 +859,7 @@ final class AppController: ObservableObject {
             "mediaPort": Int(mediaUDP.boundPort),
             "isDisplayHost": data.isDisplayHost,
             "requirePin": data.requirePinPairing,
+            "aiControlEnabled": data.allowRemoteAiControl,
             "monitors": rawMons,
             "monitorStacks": stacksCache.snapshot()
         ]
@@ -875,6 +876,7 @@ final class AppController: ObservableObject {
         let mPort = UInt16((dict["mediaPort"] as? Int) ?? 42891)
         let isHost = (dict["isDisplayHost"] as? Bool) ?? false
         let reqPin = (dict["requirePin"] as? Bool) ?? true
+        let aiEnabled = (dict["aiControlEnabled"] as? Bool) ?? false
 
         var mons: [MonitorInfo] = []
         if let rawMons = dict["monitors"],
@@ -903,6 +905,7 @@ final class AppController: ObservableObject {
                 || cur.isDisplayHost != isHost
                 || cur.requirePin != reqPin
                 || cur.trusted != trusted
+                || cur.aiControlEnabled != aiEnabled
                 || cur.monitors != nextMons
                 || cur.monitorStacks != nextStacks
             if changed {
@@ -915,11 +918,13 @@ final class AppController: ObservableObject {
                 updated.isDisplayHost = isHost
                 updated.requirePin = reqPin
                 updated.trusted = trusted
+                updated.aiControlEnabled = aiEnabled
                 updated.monitors = nextMons
                 updated.monitorStacks = nextStacks
                 updated.lastSeen = now
                 peers[idx] = updated
                 stacksCache.updatePeerIPs(peers.map { $0.ip })
+                persistLivePeersCache()
             }
         } else {
             let snap = PeerSnapshot(
@@ -932,6 +937,7 @@ final class AppController: ObservableObject {
                 isDisplayHost: isHost,
                 requirePin: reqPin,
                 trusted: trusted,
+                aiControlEnabled: aiEnabled,
                 latencyMs: nil,
                 monitors: mons,
                 monitorStacks: stacks,
@@ -939,8 +945,54 @@ final class AppController: ObservableObject {
             )
             peers.append(snap)
             stacksCache.updatePeerIPs(peers.map { $0.ip })
+            persistLivePeersCache()
             probePeerRTT(snap, nowSec: ProcessInfo.processInfo.systemUptime)
         }
+    }
+
+    func persistLivePeersCache() {
+        let items: [[String: Any]] = peers.map { p in
+            [
+                "deviceId": p.deviceId,
+                "deviceName": p.deviceName,
+                "platform": p.platform,
+                "ip": p.ip,
+                "ctrlPort": Int(p.ctrlPort),
+                "trusted": p.trusted,
+                "aiControlEnabled": p.aiControlEnabled,
+                "monitors": p.monitors.map { m in
+                    ["id": m.id, "name": m.name, "width": m.width, "height": m.height, "physW": m.physW, "physH": m.physH]
+                }
+            ]
+        }
+        if let d = try? JSONSerialization.data(withJSONObject: ["updatedAt": Int64(Date().timeIntervalSince1970 * 1000), "peers": items], options: [.prettyPrinted]) {
+            try? d.write(to: configStore.livePeersURL, options: .atomic)
+        }
+    }
+
+    func copyMcpConfigToClipboard() {
+        let execPath = Bundle.main.executablePath ?? "/Applications/OneGlass.app/Contents/MacOS/OneGlass"
+        let snippet = """
+        {
+          "mcpServers": {
+            "oneglass": {
+              "command": "\(execPath)",
+              "args": ["--mcp"]
+            }
+          }
+        }
+        """
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(snippet, forType: .string)
+        showToast(t("copiedMcpConfigToast"))
+    }
+
+    func copyCliExampleToClipboard() {
+        let execPath = Bundle.main.executablePath ?? "/Applications/OneGlass.app/Contents/MacOS/OneGlass"
+        let cmd = "\"\(execPath)\" cli peers"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(cmd, forType: .string)
+        showToast(t("copiedCliExampleToast"))
     }
 
     func applyPeerLatency(deviceId: String, rttMs: Int) {
