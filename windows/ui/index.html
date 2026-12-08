@@ -366,20 +366,13 @@
                   <button class="row-action-link" id="checkUpdatesBtn" data-i18n="checkUpdatesBtn">Check for Updates</button>
                 </div>
               </div>
-              <div class="group-row">
-                <span class="row-title" data-i18n="licenseStatusLabel">Edition</span>
-                <div class="row-trailing-group">
-                  <span class="row-trailing-value" id="aboutLicenseValue">Lifetime Pro</span>
-                  <button class="row-action-link hidden" id="openBuyoutBtn" data-i18n="unlockProLink">Unlock…</button>
-                </div>
-              </div>
               <div class="group-row hidden" id="reopenOnboardingRow">
                 <span class="row-title" data-i18n="reopenOnboarding">Permissions Setup Guide</span>
                 <button class="row-action-link" id="reopenOnboardingBtn" data-i18n="reopenAction">Open Guide</button>
               </div>
               <div class="group-row">
-                <span class="row-title" data-i18n="rateApp">Rate OneGlass</span>
-                <button class="row-action-link" data-open-link="appStoreReview" data-i18n="rateAction">Rate</button>
+                <span class="row-title" data-i18n="rateApp">Open Source on GitHub</span>
+                <button class="row-action-link" data-open-link="appStoreReview" data-i18n="rateAction">Star on GitHub</button>
               </div>
               <div class="group-row">
                 <span class="row-title" data-i18n="feedbackTitle">Support &amp; Feedback</span>
@@ -388,21 +381,6 @@
               <div class="group-row">
                 <span class="row-title" data-i18n="privacyTitle">Privacy Policy</span>
                 <button class="row-action-link" data-open-link="privacy" data-i18n="privacyAction">View</button>
-              </div>
-            </div>
-          </section>
-
-          <!-- DEBUG-ONLY License State Switcher (Automatically hidden in packaged Release builds) -->
-          <section class="group-section hidden" id="debugLicenseSection">
-            <div class="group-caption" data-i18n="debugSectionTitle">DEBUG License State</div>
-            <div class="inset-group">
-              <div class="group-row">
-                <span class="row-title">DEBUG</span>
-                <div class="debug-seg-bar" id="debugLicenseSeg">
-                  <button class="debug-seg-btn" data-debug-tier="pro" data-i18n="debugStatePro">Lifetime Pro</button>
-                  <button class="debug-seg-btn" data-debug-tier="trial" data-i18n="debugStateTrial">In Trial</button>
-                  <button class="debug-seg-btn" data-debug-tier="expired" data-i18n="debugStateExpired">Expired</button>
-                </div>
               </div>
             </div>
           </section>
@@ -622,32 +600,6 @@
     </div>
   </div>
 
-  <!-- Gentle Lifetime Buyout Sheet (Single Primary CTA + Restore / Privacy / Support Links) -->
-  <div class="sheet-backdrop hidden" id="proBuyoutModal">
-    <div class="sheet-card buyout-sheet-card">
-      <img src="/assets/icon.png" alt="OneGlass" class="buyout-app-icon" />
-      <div class="sheet-title" data-i18n="proSheetTitle">Unlock OneGlass Lifetime Pro</div>
-      <div class="row-sub buyout-sub" data-i18n="proSheetSub">One-time purchase, yours forever.</div>
-
-      <ul class="buyout-feature-list">
-        <li data-i18n="proFeat1">120Hz high-refresh streaming</li>
-        <li data-i18n="proFeat2">Main Display &amp; Second Screen Only modes</li>
-        <li data-i18n="proFeat3">High-speed LAN file transfer</li>
-      </ul>
-
-      <button class="btn-primary buyout-primary-btn" id="confirmBuyoutBtn" data-i18n="proBuyBtn">Unlock Lifetime Pro</button>
-
-      <div class="buyout-footer-links">
-        <button class="text-quiet-link" id="restorePurchaseBtn" data-i18n="proRestoreBtn">Restore Purchase</button>
-        <span class="inline-meta-dot">·</span>
-        <button class="text-quiet-link" data-open-link="privacy" data-i18n="privacyTitle">Privacy Policy</button>
-        <span class="inline-meta-dot">·</span>
-        <button class="text-quiet-link" data-open-link="support" data-i18n="feedbackTitle">Support</button>
-      </div>
-      <button class="text-quiet-link" id="closeBuyoutBtn" data-i18n="proLaterBtn">Continue with Free Basic Features</button>
-    </div>
-  </div>
-
   <!-- 5GHz 80MHz Router Bandwidth & Login Guide Sheet (Single Surface, Single Primary CTA) -->
   <div class="sheet-backdrop hidden" id="wifiGuideModal">
     <div class="sheet-card wifi-sheet-card">
@@ -667,7 +619,7 @@
       </div>
 
       <div class="sheet-title" data-i18n="wifiSheetTitle">Unlock Full 5GHz 80MHz Clarity</div>
-      <div class="row-sub buyout-sub" data-i18n="wifiSheetSub">Widening 5GHz channel width from 40MHz to 80MHz doubles LAN throughput.</div>
+      <div class="row-sub sheet-sub" data-i18n="wifiSheetSub">Widening 5GHz channel width from 40MHz to 80MHz doubles LAN throughput.</div>
 
       <ul class="wifi-note-list">
         <li data-i18n="wifiNote1">Set 5GHz Channel Width to 80MHz.</li>
@@ -675,7 +627,7 @@
         <li data-i18n="wifiNote3">ISP optical gateway standard accounts note.</li>
       </ul>
 
-      <button class="btn-primary buyout-primary-btn" id="openGatewayUrlBtn">Open Router Admin</button>
+      <button class="btn-primary sheet-primary-btn" id="openGatewayUrlBtn">Open Router Admin</button>
       <button class="text-quiet-link" id="closeWifiGuideBtn" data-i18n="wifiDoneBtn">Got It</button>
     </div>
   </div>

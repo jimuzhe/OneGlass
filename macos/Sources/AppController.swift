@@ -132,7 +132,6 @@ final class AppController: ObservableObject {
     var pendingPairContinuations: [String: CheckedContinuation<(Bool, String?, String?), Never>] = [:]
     var pendingExtendJoinContinuation: CheckedContinuation<(Bool, Bool, String?), Never>? = nil
 
-    @Published var showBuyoutSheet: Bool = false
     @Published var showWifiGuideSheet: Bool = false
     @Published var showPermissionsSheet: Bool = false
     @Published var requireAxInSheet: Bool = false
@@ -194,14 +193,6 @@ final class AppController: ObservableObject {
     var onOpenStageWindow: ((MonitorInfo) -> Void)?
     var onCloseStageWindow: (() -> Void)?
     var onShowStagePeekChanged: ((Bool) -> Void)?
-
-    var isDebugBuild: Bool {
-        #if DEBUG
-        return true
-        #else
-        return false
-        #endif
-    }
 
     init(customConfigDir: URL? = nil) {
         OGInstallSignalCleanupHandlers()
@@ -351,10 +342,6 @@ final class AppController: ObservableObject {
     }
 
     func sendDroppedProviders(_ providers: [NSItemProvider], to peer: PeerSnapshot) -> Bool {
-        if !licenseState.isProActive {
-            showBuyoutSheet = true
-            return false
-        }
         if peer.requirePin && !peer.trusted {
             promptPin(for: peer) { [weak self] in
                 Task { @MainActor [weak self] in
@@ -481,10 +468,6 @@ final class AppController: ObservableObject {
 
     func t(_ key: String, _ vars: [String: String] = [:]) -> String {
         I18nCatalog.tr(locale, key, vars)
-    }
-
-    var licenseState: EffectiveLicense {
-        configStore.effectiveLicense(isDebug: isDebugBuild)
     }
 
     var likelyGatewayIP: String {

@@ -231,10 +231,6 @@ fn handle_dropped_file_stream(
     headers: &HashMap<String, String>,
     body_prefix: &[u8],
 ) {
-    if !hub.config.effective_license().unlocked {
-        write_json(ui_stream, "403 Forbidden", &json!({"ok": false, "needPro": true}));
-        return;
-    }
     let q = parse_query_map(query);
     let target_peer = q
         .get("peerId")
@@ -361,8 +357,6 @@ fn handle_dropped_file_stream(
 fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
     let cfg = hub.config.read();
     let locale = resolve_locale(&cfg.language);
-    let lic = hub.config.effective_license();
-    let is_debug = cfg!(debug_assertions);
 
     let mut peers: Vec<_> = hub.peers.read().unwrap().values().cloned().collect();
     peers.sort_by(|a, b| a.device_name.cmp(&b.device_name));
@@ -434,7 +428,6 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
     json!({
         "ok": true,
         "platform": "win32",
-        "isDebug": is_debug,
         "isMaximized": is_main_maximized(),
         "isFullscreen": is_main_fullscreen(),
         "locale": locale,
@@ -464,11 +457,6 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
         "selfUpdateState": *hub.self_update_state.read().unwrap(),
         "selfUpdatePct": hub.self_update_pct.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
-        "license": {
-            "status": lic.status,
-            "daysLeft": lic.days_left,
-            "unlocked": lic.unlocked,
-        },
         "monitors": *hub.monitors.read().unwrap(),
         "lanIps": *hub.lan_ips.read().unwrap(),
         "peers": peers_json,
@@ -645,17 +633,6 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                 if let Some(ob) = req.get("onboardingCompleted").and_then(|v| v.as_bool()) {
                     c.onboarding_completed = ob;
                 }
-                if req.get("buyoutPro").and_then(|v| v.as_bool()) == Some(true) {
-                    c.license.tier = "pro".into();
-                    c.license.debug_override = None;
-                }
-                if req.get("restorePurchase").and_then(|v| v.as_bool()) == Some(true) {
-                    c.license.debug_override = None;
-                }
-                #[cfg(debug_assertions)]
-                if let Some(dbg) = req.get("debugOverride").and_then(|v| v.as_str()) {
-                    c.license.debug_override = Some(dbg.to_string());
-                }
             });
             hub.refresh_hardware();
             if stop_host {
@@ -705,12 +682,6 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                 hub.show_toast(
                     tr(locale, if af { "fillModeOnToast" } else { "fillModeOffToast" }).to_string(),
                 );
-            }
-            if req.get("buyoutPro").and_then(|v| v.as_bool()) == Some(true) {
-                hub.show_toast(tr(locale, "proUnlockedToast").to_string());
-            }
-            if req.get("restorePurchase").and_then(|v| v.as_bool()) == Some(true) {
-                hub.show_toast(tr(locale, "proRestoredToast").to_string());
             }
         }
         "start_extend" => {

@@ -48,9 +48,6 @@ struct RootContainerView: View {
         .sheet(isPresented: $app.showPinSheet) {
             PinPairingSheetView(app: app)
         }
-        .sheet(isPresented: $app.showBuyoutSheet) {
-            BuyoutProSheetView(app: app)
-        }
         .sheet(isPresented: $app.showWifiGuideSheet) {
             WifiBandwidthGuideSheetView(app: app)
         }
@@ -471,10 +468,6 @@ struct HomeStageView: View {
             Picker("", selection: Binding(
                 get: { app.configStore.data.extendOptions.displayMode },
                 set: { nextMode in
-                    if !app.licenseState.isProActive && (nextMode == "main" || nextMode == "second_only") {
-                        app.showBuyoutSheet = true
-                        return
-                    }
                     app.configStore.data.extendOptions.displayMode = nextMode
                     app.configStore.save()
                     app.objectWillChange.send()
@@ -857,10 +850,6 @@ struct RemoteWorkspaceView: View {
                 .help(app.remoteFitActual ? app.t("fillModeOnTip") : app.t("fillModeOffTip"))
 
                 Button(action: {
-                    if !app.licenseState.isProActive {
-                        app.showBuyoutSheet = true
-                        return
-                    }
                     showFilePopover.toggle()
                     if showFilePopover { reloadRemoteFiles() }
                 }) {
@@ -958,10 +947,6 @@ struct RemoteWorkspaceView: View {
 
     private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
         guard let p = peer else { return false }
-        if !app.licenseState.isProActive {
-            app.showBuyoutSheet = true
-            return false
-        }
         Task {
             var urls: [URL] = []
             for prov in providers {
@@ -999,10 +984,6 @@ struct RemoteQualityPopover: View {
             Picker("", selection: Binding(
                 get: { app.configStore.data.remoteOptions.fps },
                 set: { fps in
-                    if !app.licenseState.isProActive && fps > 60 {
-                        app.showBuyoutSheet = true
-                        return
-                    }
                     app.reconfigureRemoteQuality(fps: fps, bitrateMbps: app.configStore.data.remoteOptions.bitrateMbps)
                 }
             )) {
@@ -1018,10 +999,6 @@ struct RemoteQualityPopover: View {
             Picker("", selection: Binding(
                 get: { app.configStore.data.remoteOptions.bitrateMbps },
                 set: { br in
-                    if !app.licenseState.isProActive && br > 60 {
-                        app.showBuyoutSheet = true
-                        return
-                    }
                     app.reconfigureRemoteQuality(fps: app.configStore.data.remoteOptions.fps, bitrateMbps: br)
                 }
             )) {

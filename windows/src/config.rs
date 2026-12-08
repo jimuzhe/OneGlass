@@ -196,30 +196,6 @@ impl Default for RemoteOptions {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct LicenseData {
-    #[serde(default = "default_trial")]
-    pub tier: String,
-    #[serde(rename = "trialStartedAt", default = "now_ms")]
-    pub trial_started_at: u64,
-    #[serde(rename = "debugOverride")]
-    pub debug_override: Option<String>,
-}
-
-fn default_trial() -> String {
-    "pro".to_string()
-}
-
-impl Default for LicenseData {
-    fn default() -> Self {
-        Self {
-            tier: "pro".to_string(),
-            trial_started_at: now_ms(),
-            debug_override: None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default = "default_version")]
     pub version: u32,
@@ -251,8 +227,6 @@ pub struct AppConfig {
     pub display: DisplaySettings,
     #[serde(rename = "remoteOptions", default)]
     pub remote_options: RemoteOptions,
-    #[serde(default)]
-    pub license: LicenseData,
     #[serde(rename = "trustedPeers", default)]
     pub trusted_peers: HashMap<String, TrustedPeer>,
     #[serde(rename = "manualPeers", default)]
@@ -264,13 +238,6 @@ fn default_version() -> u32 {
 }
 fn default_auto() -> String {
     "auto".to_string()
-}
-
-#[derive(Clone, Debug)]
-pub struct EffectiveLicense {
-    pub status: String, // "pro" | "trial" | "expired"
-    pub days_left: u32,
-    pub unlocked: bool,
 }
 
 pub struct ConfigStore {
@@ -290,23 +257,12 @@ impl ConfigStore {
         let _ = fs::create_dir_all(&base_dir);
         let file_path = base_dir.join("lanscreen-config.json");
 
-        let mut loaded_from_v5 = false;
         let mut cfg = if let Ok(raw) = fs::read_to_string(&file_path) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if val.get("version").and_then(|v| v.as_u64()).unwrap_or(6) < 6
-                    && val.get("license").is_none()
-                {
-                    loaded_from_v5 = true;
-                }
-            }
             serde_json::from_str::<AppConfig>(&raw).unwrap_or_else(|_| Self::fresh_default())
         } else {
             Self::fresh_default()
         };
 
-        if loaded_from_v5 {
-            cfg.license.tier = "pro".to_string();
-        }
         cfg.version = 6;
         if cfg.device_id.is_empty() {
             cfg.device_id = random_hex(8);
@@ -346,7 +302,6 @@ impl ConfigStore {
             onboarding_completed: true, // Windows needs zero OS TCC prompts
             display: DisplaySettings::default(),
             remote_options: RemoteOptions::default(),
-            license: LicenseData::default(),
             trusted_peers: HashMap::new(),
             manual_peers: Vec::new(),
         }
@@ -380,43 +335,6 @@ impl ConfigStore {
         let ret = pin.clone();
         self.update(|c| c.pin_code = pin);
         ret
-    }
-
-    pub fn effective_license(&self) -> EffectiveLicense {
-        let c = self.read();
-        #[cfg(debug_assertions)]
-        if let Some(ref ov) = c.license.debug_override {
-            match ov.as_str() {
-                "pro" => {
-                    return EffectiveLicense {
-                        status: "pro".into(),
-                        days_left: 0,
-                        unlocked: true,
-                    }
-                }
-                "trial" => {
-                    return EffectiveLicense {
-                        status: "trial".into(),
-                        days_left: 14,
-                        unlocked: true,
-                    }
-                }
-                "expired" => {
-                    return EffectiveLicense {
-                        status: "expired".into(),
-                        days_left: 0,
-                        unlocked: false,
-                    }
-                }
-                _ => {}
-            }
-        }
-        let _ = c;
-        EffectiveLicense {
-            status: "pro".into(),
-            days_left: 0,
-            unlocked: true,
-        }
     }
 }
 

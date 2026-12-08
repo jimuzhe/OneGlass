@@ -184,7 +184,7 @@
         '  <div class="og-card-group">' +
         '    <div class="og-row"><span class="og-row-title">OneGlass</span><span class="og-row-right mono">v' + state.version + "</span></div>" +
         '    <div class="og-row"><span class="og-row-title">' + t("ogUpdateTitle") + '</span><button type="button" class="og-link-btn" id="demoCheckUpdateBtn">' + t("ogCheckUpdate") + "</button></div>" +
-        '    <div class="og-row"><span class="og-row-title">' + t("ogAboutEdition") + '</span><span class="og-row-right mono">SwiftUI + Rust</span></div>' +
+        '    <div class="og-row"><span class="og-row-title">' + t("ogGithubTitle") + '</span><button type="button" class="og-link-btn" id="demoStarGithubBtn">' + t("ogGithubStar") + "</button></div>" +
         "  </div>" +
         "</div>";
     }
@@ -415,6 +415,8 @@
         const tEl = e.target;
         if (tEl && tEl.id === "demoCheckUpdateBtn") {
           showWindowToast(t("ogUpToDateToast") + " (v" + state.version + ")");
+        } else if (tEl && tEl.id === "demoStarGithubBtn") {
+          window.open("https://github.com/jimuzhe/OneGlass", "_blank", "noopener,noreferrer");
         }
       });
     }

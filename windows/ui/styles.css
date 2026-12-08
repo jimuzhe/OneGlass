@@ -1088,35 +1088,8 @@ body.platform-win32 .topbar {
   transform: translateX(16px);
 }
 
-/* DEBUG Segmented Switcher (Flush right) */
-.debug-seg-bar {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  background: var(--bg-pill);
-  margin-left: auto;
-}
-
-.debug-seg-btn {
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: 500;
-  padding: 3px 10px;
-  border-radius: 5.5px;
-  cursor: pointer;
-}
-
-.debug-seg-btn.active {
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-}
-
 /* =========================================================================
-   Modal Sheets: PIN & Gentle Lifetime Buyout (Single Surface, Single CTA)
+   Modal Sheets: PIN & Router Guide (Single Surface, Single CTA)
    ========================================================================= */
 .sheet-backdrop {
   position: fixed;
@@ -1187,52 +1160,14 @@ body.platform-win32 .topbar {
   min-height: 16px;
 }
 
-.buyout-sheet-card {
-  width: 376px;
-  padding: 26px 26px 20px;
-}
-
-.buyout-app-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 12px;
-}
-
-.buyout-sub {
+.sheet-sub {
   max-width: 310px;
   line-height: 1.45;
 }
 
-.buyout-feature-list {
-  list-style: none;
-  width: 100%;
-  text-align: left;
-  padding: 6px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  font-size: 12.5px;
-  color: var(--text-primary);
-}
-
-.buyout-feature-list li::before {
-  content: "✓";
-  color: var(--accent-blue);
-  font-weight: 600;
-  margin-right: 8px;
-}
-
-.buyout-primary-btn {
+.sheet-primary-btn {
   width: 100%;
   margin-top: 4px;
-}
-
-.buyout-footer-links {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 
 /* =========================================================================

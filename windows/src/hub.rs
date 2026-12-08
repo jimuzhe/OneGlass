@@ -2190,17 +2190,8 @@ impl HubEngine {
         }
         let s_hash = self.outbound_extend_hash.load(Ordering::Relaxed);
         let cfg = self.config.read();
-        let lic = self.config.effective_license();
-        let fps = if !lic.unlocked && cfg.display.fps > 60 {
-            60
-        } else {
-            cfg.display.fps
-        };
-        let br = if !lic.unlocked && cfg.display.bitrate_mbps > 60 {
-            60
-        } else {
-            cfg.display.bitrate_mbps
-        };
+        let fps = cfg.display.fps;
+        let br = cfg.display.bitrate_mbps;
         let target_mon_w = {
             let hid = self.extend_host_id.read().unwrap().clone().unwrap_or_default();
             let mid = self.extend_monitor_id.read().unwrap().clone().unwrap_or_else(|| "1".into());
@@ -2322,17 +2313,8 @@ impl HubEngine {
             .as_ref()
             .map(|u| u.bound_port())
             .unwrap_or(42891);
-        let lic = self.config.effective_license();
-        let fps = if !lic.unlocked && cfg.display.fps > 60 {
-            60
-        } else {
-            cfg.display.fps
-        };
-        let br = if !lic.unlocked && cfg.display.bitrate_mbps > 60 {
-            60
-        } else {
-            cfg.display.bitrate_mbps
-        };
+        let fps = cfg.display.fps;
+        let br = cfg.display.bitrate_mbps;
 
         if let Ok(player) = self.audio_player.lock() {
             player.set_muted(true);

@@ -150,10 +150,9 @@ extension AppController {
         guard extendLaunchGeneration == myGen, extendHostId != nil else { return }
 
         let ext = configStore.data.extendOptions
-        let pro = licenseState.isProActive
-        let mode = (!pro && (ext.displayMode == "main" || ext.displayMode == "second_only")) ? "extend" : ext.displayMode
-        let fps = (!pro && ext.fps > 60) ? 60 : ext.fps
-        let br = (!pro && ext.bitrateMbps > 60) ? 60 : ext.bitrateMbps
+        let mode = ext.displayMode
+        let fps = ext.fps
+        let br = ext.bitrateMbps
 
         let hostPeer = peers.first(where: { $0.deviceId == extendHostId })
         let targetMon = hostPeer?.monitors.first(where: { $0.id == extendMonitorId }) ?? hostPeer?.monitors.first
@@ -273,7 +272,7 @@ extension AppController {
         } else {
             safeFps = min(60, fps)
         }
-        let effectiveBr = (streamW >= 3200 && br > 15) ? max(br, pro ? 55 : 45) : br
+        let effectiveBr = (streamW >= 3200 && br > 15) ? max(br, 55) : br
 
         activeExtendMode = mode
         extendStreamW = streamW
@@ -438,9 +437,8 @@ extension AppController {
         enterImmersiveRemoteWindow()
 
         let rem = configStore.data.remoteOptions
-        let pro = licenseState.isProActive
-        let fps = (!pro && rem.fps > 60) ? 60 : rem.fps
-        let br = (!pro && rem.bitrateMbps > 60) ? 60 : rem.bitrateMbps
+        let fps = rem.fps
+        let br = rem.bitrateMbps
         // Always start Remote Control muted by default to prevent surprise desk audio feedback
         remoteAudioMuted = true
         audioPlayer.muted = true

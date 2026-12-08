@@ -154,13 +154,6 @@ struct RemoteOptionsConfig: Codable {
     var muteTargetSpeakers: Bool = true
 }
 
-struct LicenseConfig: Codable {
-    var tier: String = "pro" // Free full edition by default
-    var trialStartedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-    var trialDays: Int = 14
-    var debugOverride: String? = nil
-}
-
 struct AppConfigData: Codable {
     var schemaVersion: Int = 6
     var deviceId: String = UUID().uuidString.lowercased()
@@ -178,13 +171,6 @@ struct AppConfigData: Codable {
     var manualHosts: [ManualHostEntry] = []
     var extendOptions: ExtendOptionsConfig = ExtendOptionsConfig()
     var remoteOptions: RemoteOptionsConfig = RemoteOptionsConfig()
-    var license: LicenseConfig = LicenseConfig()
-}
-
-struct EffectiveLicense: Equatable {
-    var status: String // "pro" | "trial" | "expired"
-    var daysLeft: Int
-    var isProActive: Bool
 }
 
 struct RemoteFileEntry: Codable, Identifiable, Equatable {
@@ -276,15 +262,6 @@ final class ConfigStore {
                 if let a = rem["streamTargetAudio"] as? Bool { cfg.remoteOptions.streamTargetAudio = a }
                 if let m = rem["muteTargetSpeakers"] as? Bool { cfg.remoteOptions.muteTargetSpeakers = m }
             }
-            let oldSchema = (json["schemaVersion"] as? Int) ?? 1
-            if let lic = json["license"] as? [String: Any] {
-                if let t = lic["tier"] as? String { cfg.license.tier = t }
-                if let s = lic["trialStartedAt"] as? Int64 { cfg.license.trialStartedAt = s }
-                if let d = lic["trialDays"] as? Int { cfg.license.trialDays = d }
-                if let ov = lic["debugOverride"] as? String { cfg.license.debugOverride = ov }
-            } else if oldSchema < 6 {
-                cfg.license.tier = "pro"
-            }
             self.data = cfg
             save()
         } else {
@@ -306,18 +283,6 @@ final class ConfigStore {
         data.pinCode = pin
         save()
         return pin
-    }
-
-    func effectiveLicense(isDebug: Bool) -> EffectiveLicense {
-        if isDebug, let ov = data.license.debugOverride {
-            switch ov {
-            case "pro": return EffectiveLicense(status: "pro", daysLeft: 0, isProActive: true)
-            case "trial": return EffectiveLicense(status: "trial", daysLeft: 14, isProActive: true)
-            case "expired": return EffectiveLicense(status: "expired", daysLeft: 0, isProActive: false)
-            default: break
-            }
-        }
-        return EffectiveLicense(status: "pro", daysLeft: 0, isProActive: true)
     }
 
     func computeHmac(peerId: String, timestampMs: Int64) -> String? {

@@ -93,20 +93,6 @@
     }, 2400);
   }
 
-  function isProUnlocked() {
-    return Boolean(ui.server && ui.server.license && ui.server.license.unlocked);
-  }
-
-  function openBuyoutSheet() {
-    const modal = document.getElementById('proBuyoutModal');
-    if (modal) modal.classList.remove('hidden');
-  }
-
-  function closeBuyoutSheet() {
-    const modal = document.getElementById('proBuyoutModal');
-    if (modal) modal.classList.add('hidden');
-  }
-
   function likelyGatewayIp() {
     const ips = (ui.server && ui.server.lanIps) || [];
     if (ips.length > 0) {
@@ -561,7 +547,6 @@
   function syncModeAndProSelects() {
     const s = ui.server;
     if (!s) return;
-    const proTag = isProUnlocked() ? '' : ' \u00b7 Pro';
     const hasSecondary = (s.monitors || []).length > 1;
     const winModes = hasSecondary
       ? [
@@ -580,8 +565,8 @@
     const fpsSel = document.getElementById('fpsSelect');
     if (fpsSel && document.activeElement !== fpsSel) {
       const fpsOpts = [
-        { val: '120', text: t('fps120') + proTag },
-        { val: '90', text: t('fps90') + proTag },
+        { val: '120', text: t('fps120') },
+        { val: '90', text: t('fps90') },
         { val: '60', text: t('fps60') },
         { val: '30', text: t('fps30') }
       ];
@@ -594,7 +579,7 @@
       const brOpts = [
         { val: '35', text: t('br35') },
         { val: '60', text: t('br60') },
-        { val: '100', text: t('br100') + proTag },
+        { val: '100', text: t('br100') },
         { val: '15', text: t('br15') }
       ];
       brSel.innerHTML = brOpts.map((o) => '<option value="' + o.val + '">' + escapeHtml(o.text) + '</option>').join('');
@@ -882,27 +867,7 @@
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
     document.getElementById('aboutVersionValue').textContent = s.version || '2.3.1';
     renderUpdateRow();
-
-    const lic = s.license || { status: 'pro', daysLeft: 14, unlocked: true };
-    const licEl = document.getElementById('aboutLicenseValue');
-    if (lic.status === 'pro') {
-      licEl.textContent = t('statusPro');
-    } else if (lic.status === 'trial') {
-      licEl.textContent = t('statusTrial', { days: lic.daysLeft || 14 });
-    } else {
-      licEl.textContent = t('statusExpired');
-    }
-    document.getElementById('openBuyoutBtn').classList.toggle('hidden', lic.status === 'pro');
     document.getElementById('reopenOnboardingRow').classList.add('hidden');
-
-    const dbgSec = document.getElementById('debugLicenseSection');
-    const showDbg = Boolean(s.isDebug);
-    dbgSec.classList.toggle('hidden', !showDbg);
-    if (showDbg) {
-      document.querySelectorAll('[data-debug-tier]').forEach((btn) => {
-        btn.classList.toggle('active', btn.getAttribute('data-debug-tier') === lic.status);
-      });
-    }
   }
 
   function compareSemVer(a, b) {
@@ -1347,10 +1312,6 @@
   }
 
   async function uploadDroppedFiles(fileList, peerIdOpt) {
-    if (!isProUnlocked()) {
-      openBuyoutSheet();
-      return;
-    }
     const peerParam = peerIdOpt ? '&peerId=' + encodeURIComponent(peerIdOpt) : '';
     for (let i = 0; i < fileList.length; i++) {
       const f = fileList[i];
@@ -1466,12 +1427,6 @@
       const linkBtn = e.target.closest('[data-open-link]');
       if (linkBtn) {
         rpc('open_link', { key: linkBtn.getAttribute('data-open-link') });
-        return;
-      }
-
-      const dbgBtn = e.target.closest('[data-debug-tier]');
-      if (dbgBtn) {
-        rpc('update_config', { debugOverride: dbgBtn.getAttribute('data-debug-tier') }).then(pollState);
       }
     });
 
@@ -1500,20 +1455,10 @@
     }
     document.getElementById('fpsSelect').addEventListener('change', (e) => {
       const val = Number(e.target.value);
-      if (val > 60 && !isProUnlocked()) {
-        e.target.value = '60';
-        openBuyoutSheet();
-        return;
-      }
       rpc('update_config', { fps: val }).then(pollState);
     });
     document.getElementById('bitrateSelect').addEventListener('change', (e) => {
       const val = Number(e.target.value);
-      if (val > 60 && !isProUnlocked()) {
-        e.target.value = '35';
-        openBuyoutSheet();
-        return;
-      }
       rpc('update_config', { bitrateMbps: val }).then(pollState);
     });
     document.getElementById('adaptiveFillToggle').addEventListener('change', (e) => {
@@ -1567,28 +1512,12 @@
       if (e.key === 'Enter') submitManualIp();
     });
 
-    // Buyout Modal
-    document.getElementById('openBuyoutBtn').addEventListener('click', openBuyoutSheet);
-    document.getElementById('closeBuyoutBtn').addEventListener('click', closeBuyoutSheet);
-
     // Wi-Fi 80MHz Bandwidth & Router Login Guide Modal
     document.getElementById('openWifiGuideBtn').addEventListener('click', openWifiGuideSheet);
     document.getElementById('remoteWifiGuideBtn').addEventListener('click', openWifiGuideSheet);
     document.getElementById('closeWifiGuideBtn').addEventListener('click', closeWifiGuideSheet);
     document.getElementById('openGatewayUrlBtn').addEventListener('click', () => {
       rpc('open_gateway');
-    });
-    document.getElementById('confirmBuyoutBtn').addEventListener('click', () => {
-      rpc('update_config', { buyoutPro: true }).then(() => {
-        closeBuyoutSheet();
-        pollState();
-      });
-    });
-    document.getElementById('restorePurchaseBtn').addEventListener('click', () => {
-      rpc('update_config', { restorePurchase: true }).then(() => {
-        closeBuyoutSheet();
-        pollState();
-      });
     });
 
     // PIN Sheet
@@ -1650,10 +1579,6 @@
       toggleRemoteMenu('remoteKeysMenu')
     );
     document.getElementById('remoteFileBtn').addEventListener('click', () => {
-      if (!isProUnlocked()) {
-        openBuyoutSheet();
-        return;
-      }
       toggleRemoteMenu('remoteFileMenu');
     });
 
@@ -1706,11 +1631,6 @@
       const btn = e.target.closest('[data-remote-fps]');
       if (!btn) return;
       const fps = Number(btn.getAttribute('data-remote-fps'));
-      if (fps > 60 && !isProUnlocked()) {
-        closeAllRemoteMenus();
-        openBuyoutSheet();
-        return;
-      }
       const br = (ui.server && ui.server.config && ui.server.config.bitrateMbps) || 35;
       rpc('reconfig_quality', { fps: fps, bitrateMbps: br }).then(pollState);
     });
@@ -1719,11 +1639,6 @@
       const btn = e.target.closest('[data-remote-bitrate]');
       if (!btn) return;
       const br = Number(btn.getAttribute('data-remote-bitrate'));
-      if (br > 60 && !isProUnlocked()) {
-        closeAllRemoteMenus();
-        openBuyoutSheet();
-        return;
-      }
       const fps = (ui.server && ui.server.config && ui.server.config.fps) || 60;
       rpc('reconfig_quality', { fps: fps, bitrateMbps: br }).then(pollState);
     });

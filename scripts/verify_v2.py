@@ -566,13 +566,15 @@ def audit_windows_js_syntax() -> None:
 
 
 def audit_website_seo_and_free_tier() -> None:
-    # 1. Verify permanent free unlock in macOS & Windows config
-    swift_cfg = (ROOT / "macos" / "Sources" / "ModelsAndConfig.swift").read_text(encoding="utf-8")
-    rust_cfg = (ROOT / "windows" / "src" / "config.rs").read_text(encoding="utf-8")
-    if 'EffectiveLicense(status: "pro", daysLeft: 0, isProActive: true)' not in swift_cfg:
-        fail("macOS ModelsAndConfig.swift is not permanently unlocked as free full edition")
-    if 'status: "pro"' not in rust_cfg or "unlocked: true" not in rust_cfg:
-        fail("Windows config.rs is not permanently unlocked as free full edition")
+    # 1. Verify zero paywall / buyout gating in macOS & Windows sources
+    banned_paywall_tokens = ("BuyoutProSheetView", "EffectiveLicense", "proBuyoutModal", "isProUnlocked", "licenseStatusLabel")
+    for p in list((ROOT / "macos" / "Sources").glob("*.swift")) + list((ROOT / "windows" / "src").glob("*.rs")) + list((ROOT / "windows" / "ui").glob("*")):
+        if not p.is_file():
+            continue
+        txt = p.read_text(encoding="utf-8")
+        for tok in banned_paywall_tokens:
+            if tok in txt:
+                fail(f"Residual paywall/license token '{tok}' found in {p.relative_to(ROOT)}")
 
     # 2. Verify crawl & social files
     web = ROOT / "website"

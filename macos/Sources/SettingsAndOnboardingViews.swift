@@ -411,10 +411,9 @@ struct SettingsAndAboutView: View {
                 Divider()
 
                 InsetSettingsRow(title: app.t("refreshRate")) {
-                    let proSuffix = app.licenseState.isProActive ? "" : " · Pro"
                     Menu {
-                        Button(app.t("fps120") + proSuffix) { setFps(120) }
-                        Button(app.t("fps90") + proSuffix) { setFps(90) }
+                        Button(app.t("fps120")) { setFps(120) }
+                        Button(app.t("fps90")) { setFps(90) }
                         Button(app.t("fps60")) { setFps(60) }
                         Button(app.t("fps30")) { setFps(30) }
                     } label: {
@@ -426,9 +425,8 @@ struct SettingsAndAboutView: View {
                 Divider()
 
                 InsetSettingsRow(title: app.t("streamBitrate")) {
-                    let proSuffix = app.licenseState.isProActive ? "" : " · Pro"
                     Menu {
-                        Button(app.t("br100") + proSuffix) { setBitrate(100) }
+                        Button(app.t("br100")) { setBitrate(100) }
                         Button(app.t("br60")) { setBitrate(60) }
                         Button(app.t("br35")) { setBitrate(35) }
                         Button(app.t("br15")) { setBitrate(15) }
@@ -691,24 +689,6 @@ struct SettingsAndAboutView: View {
 
             Divider()
 
-            InsetSettingsRow(title: app.t("licenseStatusLabel")) {
-                let lic = app.licenseState
-                HStack(spacing: 10) {
-                    Text(licenseLabel(lic))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                    if lic.status != "pro" {
-                        Button(app.t("unlockProLink")) {
-                            app.showBuyoutSheet = true
-                        }
-                        .buttonStyle(.link)
-                        .font(.system(size: 12.5, weight: .medium))
-                    }
-                }
-            }
-
-            Divider()
-
             InsetSettingsRow(title: app.t("rateApp")) {
                 Button(app.t("rateAction")) {
                     openExternal(AppLinks.appStoreReview)
@@ -737,29 +717,6 @@ struct SettingsAndAboutView: View {
                 .font(.system(size: 12.5, weight: .medium))
             }
         }
-
-        #if DEBUG
-        InsetSettingsSection(title: app.t("debugSectionTitle")) {
-            InsetSettingsRow(title: "DEBUG") {
-                Picker("", selection: Binding(
-                    get: { app.licenseState.status },
-                    set: { tier in
-                        app.configStore.data.license.debugOverride = tier
-                        app.configStore.save()
-                        app.objectWillChange.send()
-                    }
-                )) {
-                    Text(app.t("debugStatePro")).tag("pro")
-                    Text(app.t("debugStateTrial")).tag("trial")
-                    Text(app.t("debugStateExpired")).tag("expired")
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .controlSize(.small)
-            }
-        }
-        #endif
     }
 
     // MARK: - Helpers
@@ -799,8 +756,7 @@ struct SettingsAndAboutView: View {
     }
 
     private var currentFpsLabel: String {
-        let f = (!app.licenseState.isProActive && app.configStore.data.extendOptions.fps > 60) ? 60 : app.configStore.data.extendOptions.fps
-        switch f {
+        switch app.configStore.data.extendOptions.fps {
         case 120: return app.t("fps120")
         case 90: return app.t("fps90")
         case 30: return app.t("fps30")
@@ -809,8 +765,7 @@ struct SettingsAndAboutView: View {
     }
 
     private var currentBitrateLabel: String {
-        let b = (!app.licenseState.isProActive && app.configStore.data.extendOptions.bitrateMbps > 60) ? 60 : app.configStore.data.extendOptions.bitrateMbps
-        switch b {
+        switch app.configStore.data.extendOptions.bitrateMbps {
         case 100: return app.t("br100")
         case 60: return app.t("br60")
         case 15: return app.t("br15")
@@ -819,10 +774,6 @@ struct SettingsAndAboutView: View {
     }
 
     private func setFps(_ fps: Int) {
-        if !app.licenseState.isProActive && fps > 60 {
-            app.showBuyoutSheet = true
-            return
-        }
         app.configStore.data.extendOptions.fps = fps
         app.configStore.data.remoteOptions.fps = fps
         app.configStore.save()
@@ -830,10 +781,6 @@ struct SettingsAndAboutView: View {
     }
 
     private func setBitrate(_ br: Int) {
-        if !app.licenseState.isProActive && br > 60 {
-            app.showBuyoutSheet = true
-            return
-        }
         app.configStore.data.extendOptions.bitrateMbps = br
         app.configStore.data.remoteOptions.bitrateMbps = br
         app.configStore.save()
@@ -884,14 +831,6 @@ struct SettingsAndAboutView: View {
         app.objectWillChange.send()
         if app.extendStatus == "active" {
             Task { await app.launchOutboundExtendCapture() }
-        }
-    }
-
-    private func licenseLabel(_ lic: EffectiveLicense) -> String {
-        switch lic.status {
-        case "pro": return app.t("statusPro")
-        case "trial": return app.t("statusTrial", ["days": String(lic.daysLeft)])
-        default: return app.t("statusExpired")
         }
     }
 
@@ -950,88 +889,6 @@ struct PinPairingSheetView: View {
             pinInput = ""
             focused = true
         }
-    }
-}
-
-struct BuyoutProSheetView: View {
-    @ObservedObject var app: AppController
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 52, height: 52)
-
-            Text(app.t("proSheetTitle"))
-                .font(.system(size: 16, weight: .semibold))
-
-            Text(app.t("proSheetSub"))
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            VStack(alignment: .leading, spacing: 7) {
-                Label(app.t("proFeat1"), systemImage: "checkmark")
-                Label(app.t("proFeat2"), systemImage: "checkmark")
-                Label(app.t("proFeat3"), systemImage: "checkmark")
-            }
-            .font(.system(size: 12.5))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
-
-            Button(action: {
-                app.configStore.data.license.tier = "pro"
-                app.configStore.data.license.debugOverride = nil
-                app.configStore.save()
-                app.showBuyoutSheet = false
-                app.showToast(app.t("proUnlockedToast"))
-                app.objectWillChange.send()
-            }) {
-                Text(app.t("proBuyBtn"))
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-
-            HStack(spacing: 12) {
-                Button(app.t("proRestoreBtn")) {
-                    app.configStore.data.license.debugOverride = nil
-                    app.configStore.save()
-                    app.showBuyoutSheet = false
-                    app.showToast(app.t("proRestoredToast"))
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-
-                Text("·").foregroundStyle(.tertiary)
-
-                Button(app.t("privacyTitle")) {
-                    if let u = URL(string: AppLinks.privacy) { NSWorkspace.shared.open(u) }
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-
-                Text("·").foregroundStyle(.tertiary)
-
-                Button(app.t("feedbackTitle")) {
-                    if let u = URL(string: AppLinks.support) { NSWorkspace.shared.open(u) }
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            }
-
-            Button(app.t("proLaterBtn")) {
-                app.showBuyoutSheet = false
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 12))
-            .foregroundStyle(.tertiary)
-        }
-        .padding(26)
-        .frame(width: 372)
     }
 }
 
