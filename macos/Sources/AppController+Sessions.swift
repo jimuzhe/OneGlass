@@ -240,6 +240,8 @@ extension AppController {
                 }
             }
 
+            let pixelCountPre = streamW * streamH
+            let targetHz = (pixelCountPre <= 2560 * 1600) ? Double(max(30, min(120, fps))) : Double(min(60, fps))
             let createdRes: (Bool, UInt32) = await withCheckedContinuation { cont in
                 let vw = UInt32(virtW)
                 let vh = UInt32(virtH)
@@ -249,7 +251,7 @@ extension AppController {
                 vdisplayQueue.async {
                     var vid: UInt32 = 0
                     var vbounds = CGRect.zero
-                    let ok = OGCreateOrUpdateVirtualDisplay(vw, vh, 60.0, vhidpi, vmode, vplace, &vid, &vbounds)
+                    let ok = OGCreateOrUpdateVirtualDisplay(vw, vh, targetHz, vhidpi, vmode, vplace, &vid, &vbounds)
                     cont.resume(returning: (ok, vid))
                 }
             }
@@ -262,17 +264,9 @@ extension AppController {
             targetDisplayID = createdRes.1
         }
 
-        // 1K runs up to 120fps anywhere; Mac-to-Mac 2K runs up to 120fps; Windows >1080p & 4K Level 5.2 run at 60fps
-        let isWinReceiver = (hostPeer?.platform == "win32")
+        // 1K and 2K (<= 2560x1600) run up to 120fps on both macOS and Windows (within H.264 Level 5.2); 4K caps at 60fps
         let pixelCount = streamW * streamH
-        let safeFps: Int
-        if pixelCount <= 1920 * 1200 {
-            safeFps = fps
-        } else if !isWinReceiver && pixelCount <= 2560 * 1600 {
-            safeFps = fps
-        } else {
-            safeFps = min(60, fps)
-        }
+        let safeFps: Int = (pixelCount <= 2560 * 1600) ? fps : min(60, fps)
         let effectiveBr = (streamW >= 3200 && br > 15) ? max(br, 55) : br
 
         activeExtendMode = mode

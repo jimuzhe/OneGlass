@@ -458,6 +458,8 @@ static void applyModeAndTopology(
     }
 }
 
+static double gVirtualRefreshRate = 0.0;
+
 BOOL OGCreateOrUpdateVirtualDisplay(
     uint32_t width,
     uint32_t height,
@@ -468,9 +470,10 @@ BOOL OGCreateOrUpdateVirtualDisplay(
     uint32_t *outDisplayID,
     CGRect *outBounds
 ) {
+    double reqRate = (refreshRate >= 24.0 && refreshRate <= 240.0) ? refreshRate : 60.0;
     if (gVirtualDisplay != nil && gVirtualDisplayID != kCGNullDirectDisplay) {
         CGRect cur = CGDisplayBounds(gVirtualDisplayID);
-        if ((uint32_t)cur.size.width == width && (uint32_t)cur.size.height == height) {
+        if ((uint32_t)cur.size.width == width && (uint32_t)cur.size.height == height && fabs(gVirtualRefreshRate - reqRate) < 1.0) {
             applyModeAndTopology(gVirtualDisplayID, width, height, hiDPI, NO, displayMode, placement);
             if (outDisplayID) *outDisplayID = gVirtualDisplayID;
             if (outBounds) *outBounds = CGDisplayBounds(gVirtualDisplayID);
@@ -479,6 +482,7 @@ BOOL OGCreateOrUpdateVirtualDisplay(
         restoreGammaIfNeeded();
         gVirtualDisplay = nil;
         gVirtualDisplayID = kCGNullDirectDisplay;
+        gVirtualRefreshRate = 0.0;
         pauseMicros(50000);
     }
 
@@ -509,20 +513,34 @@ BOOL OGCreateOrUpdateVirtualDisplay(
     if (!vd) return NO;
 
     NSMutableArray<CGVirtualDisplayMode *> *modes = [NSMutableArray array];
-    [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width height:height refreshRate:refreshRate]];
+    [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width height:height refreshRate:reqRate]];
     if (hiDPI) {
-        [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width * 2 height:height * 2 refreshRate:refreshRate]];
+        [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width * 2 height:height * 2 refreshRate:reqRate]];
     }
 
     CGVirtualDisplaySettings *settings = [[CGVirtualDisplaySettings alloc] init];
     settings.hiDPI = hiDPI ? 1 : 0;
     settings.modes = modes;
     if (![vd applySettings:settings] || vd.displayID == 0) {
-        return NO;
+        if (reqRate > 60.0) {
+            reqRate = 60.0;
+            [modes removeAllObjects];
+            [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width height:height refreshRate:60.0]];
+            if (hiDPI) {
+                [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width * 2 height:height * 2 refreshRate:60.0]];
+            }
+            settings.modes = modes;
+            if (![vd applySettings:settings] || vd.displayID == 0) {
+                return NO;
+            }
+        } else {
+            return NO;
+        }
     }
 
     gVirtualDisplay = vd;
     gVirtualDisplayID = vd.displayID;
+    gVirtualRefreshRate = reqRate;
 
     for (int i = 0; i < 20; i++) {
         if (CGDisplayBounds(gVirtualDisplayID).size.width >= 320) break;
@@ -546,6 +564,7 @@ void OGDestroyVirtualDisplay(void) {
     restoreGammaIfNeeded();
     gVirtualDisplay = nil;
     gVirtualDisplayID = kCGNullDirectDisplay;
+    gVirtualRefreshRate = 0.0;
 }
 
 uint32_t OGGetActiveVirtualDisplayID(void) {

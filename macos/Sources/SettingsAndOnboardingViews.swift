@@ -815,6 +815,9 @@ struct SettingsAndAboutView: View {
         app.configStore.data.remoteOptions.fps = fps
         app.configStore.save()
         app.objectWillChange.send()
+        if app.extendStatus == "active" {
+            Task { await app.launchOutboundExtendCapture() }
+        }
     }
 
     private func setBitrate(_ br: Int) {
@@ -822,6 +825,9 @@ struct SettingsAndAboutView: View {
         app.configStore.data.remoteOptions.bitrateMbps = br
         app.configStore.save()
         app.objectWillChange.send()
+        if app.extendStatus == "active" {
+            Task { await app.launchOutboundExtendCapture() }
+        }
     }
 
     private func commitDeviceName() {
