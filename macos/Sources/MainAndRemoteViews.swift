@@ -1226,6 +1226,7 @@ final class OneGlassAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             backing: .buffered,
             defer: false
         )
+        win.isReleasedWhenClosed = false
         win.title = "OneGlass"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
@@ -1313,9 +1314,17 @@ final class OneGlassAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(quitItem)
     }
 
-    @objc private func onMenuOpenMain() {
-        mainWindow?.makeKeyAndOrderFront(nil)
+    private func showMainWindow() {
+        guard let win = mainWindow else { return }
+        if win.isMiniaturized {
+            win.deminiaturize(nil)
+        }
+        win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func onMenuOpenMain() {
+        showMainWindow()
     }
 
     @objc private func onMenuToggleOutboundPeek() {
@@ -1353,8 +1362,8 @@ final class OneGlassAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
-            mainWindow?.makeKeyAndOrderFront(nil)
+        if let win = mainWindow, (!win.isVisible || win.isMiniaturized || !flag) {
+            showMainWindow()
         }
         return true
     }

@@ -356,6 +356,7 @@ final class StageWindowManager {
                 backing: .buffered,
                 defer: false
             )
+            win.isReleasedWhenClosed = false
             win.level = .screenSaver
             win.backgroundColor = .black
             win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]

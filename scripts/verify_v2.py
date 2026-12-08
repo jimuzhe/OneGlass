@@ -83,6 +83,14 @@ def audit_locales_and_keys() -> None:
     if missing_refs:
         fail(f"Undefined i18n keys referenced in source: {missing_refs}")
 
+    # Guard against AppKit NSWindow over-release crash under Swift ARC (every NSWindow( must set isReleasedWhenClosed = false)
+    for p in (ROOT / "macos" / "Sources").glob("*.swift"):
+        txt = p.read_text(encoding="utf-8")
+        n_win = len(re.findall(r"\bNSWindow\s*\(", txt))
+        n_rel = len(re.findall(r"\.isReleasedWhenClosed\s*=\s*false\b", txt))
+        if n_win > n_rel:
+            fail(f"{p.name} creates {n_win} NSWindow(s) without .isReleasedWhenClosed = false ({n_rel})")
+
     ok(f"4-locale parity verified ({len(base_keys)} keys x 4 languages, 0 undefined key refs)")
 
 
