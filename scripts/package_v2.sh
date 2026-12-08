@@ -124,11 +124,34 @@ if [ -z "$SIGN_ID" ]; then
   SIGN_ID="-"
 fi
 echo "==> Signing OneGlass.app (identity present: $([ "$SIGN_ID" != "-" ] && echo yes || echo adhoc))..."
-codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
+if [[ "$SIGN_ID" == Developer\ ID\ Application:* ]]; then
+  codesign --force --deep --options runtime --timestamp --sign "$SIGN_ID" "$APP_DIR"
+else
+  codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
+fi
 codesign --verify --deep --strict "$APP_DIR"
 
 rm -f dist/OneGlass-macOS-arm64.zip
 ditto -c -k --keepParent "$APP_DIR" dist/OneGlass-macOS-arm64.zip
+
+NOTARY_PROFILE="${APPLE_NOTARY_PROFILE:-OneGlassNotary}"
+if [[ "$SIGN_ID" == Developer\ ID\ Application:* ]] && [ "${SKIP_NOTARIZE:-0}" != "1" ]; then
+  if HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= ALL_PROXY= all_proxy= \
+    xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
+    echo "==> Submitting OneGlass-macOS-arm64.zip to Apple Notary Service (profile: ${NOTARY_PROFILE})..."
+    HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= ALL_PROXY= all_proxy= \
+      xcrun notarytool submit dist/OneGlass-macOS-arm64.zip --keychain-profile "$NOTARY_PROFILE" --wait
+    echo "==> Stapling Apple Notarization ticket to OneGlass.app..."
+    HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= ALL_PROXY= all_proxy= \
+      xcrun stapler staple "$APP_DIR"
+    xcrun stapler validate "$APP_DIR"
+    rm -f dist/OneGlass-macOS-arm64.zip
+    ditto -c -k --keepParent "$APP_DIR" dist/OneGlass-macOS-arm64.zip
+    echo "==> Apple Notarization & Gatekeeper stapling verified!"
+  else
+    echo "==> [Info] Keychain profile '${NOTARY_PROFILE}' not configured yet; skipping Apple Notarization."
+  fi
+fi
 
 echo "==> [4/5] Building & packaging Windows x64 single-file OneGlass.exe..."
 python3 scripts/fetch_webview2_lib.py
