@@ -426,7 +426,7 @@ extension AppController {
         remoteMonitorId = chosenMon
         syncPowerAndClamshellState()
         remoteCursorShape = "default"
-        remoteFitActual = configStore.data.remoteOptions.adaptiveAspectFill
+        remoteFitActual = configStore.data.remoteOptions.fillScreen
         remoteRenderer.setScaleFitActual(remoteFitActual)
         remoteRenderer.flush()
         enterImmersiveRemoteWindow()

@@ -16,7 +16,7 @@
     settingsSubTab: 'general',
     selectedHostId: null,
     selectedMonitorByHost: {},
-    remoteFitActual: true,
+    remoteFitActual: false,
     autoEnteredFullscreen: false,
     remoteHideLocalCursor: false,
     remoteFileRoot: 'downloads',
@@ -991,7 +991,7 @@
     const wasHidden = overlay.classList.contains('hidden');
     document.body.classList.add('in-remote');
     overlay.classList.remove('hidden');
-    ui.remoteFitActual = Boolean(s.config.adaptiveAspectFill !== false);
+    ui.remoteFitActual = Boolean(s.config.remoteFillScreen);
     if (wasHidden) {
       document.getElementById('remoteTitlebar').classList.remove('fs-visible');
       if (!s.isFullscreen) {
@@ -1464,7 +1464,6 @@
       rpc('update_config', { bitrateMbps: val }).then(pollState);
     });
     document.getElementById('adaptiveFillToggle').addEventListener('change', (e) => {
-      ui.remoteFitActual = e.target.checked;
       rpc('update_config', { adaptiveAspectFill: e.target.checked }).then(pollState);
     });
     document.getElementById('swapCtrlCmdToggle').addEventListener('change', (e) => {
@@ -1608,7 +1607,7 @@
     document.getElementById('remoteFitToggleBtn').addEventListener('click', () => {
       const next = !ui.remoteFitActual;
       ui.remoteFitActual = next;
-      rpc('update_config', { adaptiveAspectFill: next }).then(pollState);
+      rpc('update_config', { remoteFillScreen: next }).then(pollState);
       renderRemoteOverlay();
     });
     document.getElementById('remoteFullscreenBtn').addEventListener('click', () => {

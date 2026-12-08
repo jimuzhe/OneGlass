@@ -840,7 +840,7 @@ struct RemoteWorkspaceView: View {
                 .help(app.remoteAudioMuted ? app.t("audioOffTip") : app.t("audioOnTip"))
 
                 Button(action: {
-                    app.setAdaptiveAspectFill(!app.remoteFitActual, showFeedback: true)
+                    app.setRemoteFillScreen(!app.remoteFitActual, showFeedback: true)
                 }) {
                     Image(systemName: app.remoteFitActual ? "arrow.up.left.and.arrow.down.right.rectangle.fill" : "aspectratio")
                         .foregroundStyle(app.remoteFitActual ? Color(red: 0.35, green: 0.68, blue: 1.0) : Color.white.opacity(0.85))

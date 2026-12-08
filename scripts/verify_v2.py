@@ -91,6 +91,14 @@ def audit_locales_and_keys() -> None:
         if n_win > n_rel:
             fail(f"{p.name} creates {n_win} NSWindow(s) without .isReleasedWhenClosed = false ({n_rel})")
 
+    # Guard: Remote Control must default to true original aspect ratio (fillScreen = false) independent of Extend Display adaptive fill
+    mc_txt = (ROOT / "macos" / "Sources" / "ModelsAndConfig.swift").read_text(encoding="utf-8")
+    if "var fillScreen: Bool = false" not in mc_txt:
+        fail("ModelsAndConfig.swift RemoteOptionsConfig must default fillScreen to false")
+    rs_cfg_txt = (ROOT / "windows" / "src" / "config.rs").read_text(encoding="utf-8")
+    if "fill_screen: false" not in rs_cfg_txt:
+        fail("windows/src/config.rs RemoteOptions must default fill_screen to false")
+
     ok(f"4-locale parity verified ({len(base_keys)} keys x 4 languages, 0 undefined key refs)")
 
 

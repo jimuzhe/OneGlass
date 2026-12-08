@@ -447,6 +447,7 @@ fn build_ui_state(hub: &Arc<HubEngine>) -> Value {
             "bitrateMbps": cfg.display.bitrate_mbps,
             "displayVolume": cfg.display.display_volume,
             "adaptiveAspectFill": cfg.display.adaptive_aspect_fill,
+            "remoteFillScreen": cfg.remote_options.fill_screen,
             "swapCmdCtrl": cfg.remote_options.swap_cmd_ctrl,
             "streamTargetAudio": cfg.remote_options.stream_target_audio,
             "muteTargetSpeakers": cfg.remote_options.mute_target_speakers,
@@ -642,7 +643,9 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                 }
                 if let Some(af) = req.get("adaptiveAspectFill").and_then(|v| v.as_bool()) {
                     c.display.adaptive_aspect_fill = af;
-                    c.remote_options.adaptive_aspect_fill = af;
+                }
+                if let Some(rf) = req.get("remoteFillScreen").and_then(|v| v.as_bool()) {
+                    c.remote_options.fill_screen = rf;
                 }
                 if let Some(swap) = req.get("swapCmdCtrl").and_then(|v| v.as_bool()) {
                     c.remote_options.swap_cmd_ctrl = swap;
@@ -708,6 +711,11 @@ fn dispatch_ui_rpc(hub: &Arc<HubEngine>, req: &Value) -> Value {
                 }
                 hub.show_toast(
                     tr(locale, if af { "fillModeOnToast" } else { "fillModeOffToast" }).to_string(),
+                );
+            }
+            if let Some(rf) = req.get("remoteFillScreen").and_then(|v| v.as_bool()) {
+                hub.show_toast(
+                    tr(locale, if rf { "fillModeOnToast" } else { "fillModeOffToast" }).to_string(),
                 );
             }
         }

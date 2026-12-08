@@ -12,7 +12,7 @@ final class AnnexBSampleLayerRenderer {
     private var lastPPS: Data?
     private(set) var decodedWidth: Int = 0
     private(set) var decodedHeight: Int = 0
-    private(set) var fillScreen: Bool = true
+    private(set) var fillScreen: Bool = false
 
     init() {}
 
@@ -98,9 +98,19 @@ final class AnnexBSampleLayerRenderer {
                         formatDescriptionOut: &desc
                     ) == noErr, let validDesc = desc {
                         self.formatDesc = validDesc
-                        let dims = CMVideoFormatDescriptionGetDimensions(validDesc)
-                        self.decodedWidth = Int(dims.width)
-                        self.decodedHeight = Int(dims.height)
+                        let pres = CMVideoFormatDescriptionGetPresentationDimensions(
+                            validDesc,
+                            usePixelAspectRatio: true,
+                            useCleanAperture: true
+                        )
+                        if pres.width > 1 && pres.height > 1 {
+                            self.decodedWidth = Int(pres.width.rounded())
+                            self.decodedHeight = Int(pres.height.rounded())
+                        } else {
+                            let dims = CMVideoFormatDescriptionGetDimensions(validDesc)
+                            self.decodedWidth = Int(dims.width)
+                            self.decodedHeight = Int(dims.height)
+                        }
                     }
                 }
             }

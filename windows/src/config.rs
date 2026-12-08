@@ -175,8 +175,8 @@ pub struct RemoteOptions {
     pub stream_target_audio: bool,
     #[serde(rename = "muteTargetSpeakers", default)]
     pub mute_target_speakers: bool,
-    #[serde(rename = "adaptiveAspectFill", default = "default_true")]
-    pub adaptive_aspect_fill: bool,
+    #[serde(rename = "fillScreen", default)]
+    pub fill_screen: bool,
 }
 
 fn default_true() -> bool {
@@ -190,7 +190,7 @@ impl Default for RemoteOptions {
             sync_clipboard: true,
             stream_target_audio: false,
             mute_target_speakers: false,
-            adaptive_aspect_fill: true,
+            fill_screen: false,
         }
     }
 }
