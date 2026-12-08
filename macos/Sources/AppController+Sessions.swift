@@ -201,8 +201,9 @@ extension AppController {
                     virtW = streamW
                     virtH = streamH
                 } else if Int(rawW) <= 3480 {
-                    // 2K / Ultrawide: 1:1 on standard desktop monitors, scaled if high-DPI panel
-                    if monScale >= 1.45 {
+                    // External 2K / Ultrawide desktop monitors: exact 2:1 integer HiDPI downscale (zero 1.5x fractional blur)
+                    // Only shrink logical width on small built-in laptop 2K panels with high OS scaling
+                    if (targetMon?.internalScreen == true) && monScale >= 1.45 {
                         virtW = max(1920, Int((rawW / monScale).rounded()) & ~1)
                         virtH = max(720, Int((Double(virtW) / fitAspect).rounded()) & ~1)
                     } else {

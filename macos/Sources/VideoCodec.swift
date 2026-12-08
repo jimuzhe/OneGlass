@@ -31,22 +31,26 @@ final class HardwareH264Encoder {
             let w = Int32(max(640, width & ~1))
             let h = Int32(max(360, height & ~1))
             let f = Int32(max(15, min(120, fps)))
-            // Cap effective H.264 stream target by resolution so 100Mbps config never causes Wi-Fi bufferbloat on 1K/2K screens
+            // Cap effective H.264 stream target by resolution while giving 2K/4K high-bitrate modes plenty of headroom for crisp text
             let maxSensibleMbps: Int
             if w >= 3200 {
-                maxSensibleMbps = min(bitrateMbps, 65)
+                maxSensibleMbps = min(bitrateMbps, 85)
             } else if w >= 2200 {
-                maxSensibleMbps = min(bitrateMbps, 32)
+                maxSensibleMbps = min(bitrateMbps, 55)
             } else {
-                maxSensibleMbps = min(bitrateMbps, 22)
+                maxSensibleMbps = min(bitrateMbps, 30)
             }
             let br = Int32(max(6, maxSensibleMbps) * 1_000_000)
+            let qualityScalar: Double = bitrateMbps >= 60 ? 0.92 : (bitrateMbps >= 35 ? 0.85 : 0.78)
+            let maxFrameQP: Int = bitrateMbps >= 100 ? 18 : (bitrateMbps >= 60 ? 22 : (bitrateMbps >= 35 ? 26 : 32))
 
             if let existing = session, w == self.width, h == self.height {
                 self.fps = f
                 self.targetBitrateBps = br
                 self.currentBitrateBps = br
                 Self.applyBitrateProperties(existing, bps: br)
+                VTSessionSetProperty(existing, key: kVTCompressionPropertyKey_Quality, value: qualityScalar as CFNumber)
+                VTSessionSetProperty(existing, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: maxFrameQP as CFNumber)
                 VTSessionSetProperty(existing, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: f as CFNumber)
                 return
             }
@@ -80,6 +84,11 @@ final class HardwareH264Encoder {
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_Quality, value: qualityScalar as CFNumber)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: maxFrameQP as CFNumber)
             Self.applyBitrateProperties(s, bps: br)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: f as CFNumber)
             // Use a 10-second periodic GOP over reliable transport so 1Hz IDR spikes never stall Wi-Fi; on-demand IDR handles any drops immediately
