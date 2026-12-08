@@ -865,7 +865,7 @@
     }
     document.getElementById('settingsPinValue').textContent = s.config.pinCode || '0000';
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
-    document.getElementById('aboutVersionValue').textContent = s.version || '2.3.2';
+    document.getElementById('aboutVersionValue').textContent = s.version || '2.3.3';
     renderUpdateRow();
     document.getElementById('reopenOnboardingRow').classList.add('hidden');
   }
