@@ -7,6 +7,29 @@
   const WIN_SVG =
     '<path d="M3 5.55L10.95 4.4v7.15H3V5.55zm8.85-1.28L21 3v8.55h-9.15V4.27zM3 12.45h7.95v7.15L3 18.45v-6zm8.85 0H21V21l-9.15-1.27v-7.28z"/>';
 
+  const MCP_SNIPPET =
+    '{\n' +
+    '  "mcpServers": {\n' +
+    '    "oneglass": {\n' +
+    '      "command": "/Applications/OneGlass.app/Contents/MacOS/OneGlass",\n' +
+    '      "args": ["--mcp"]\n' +
+    '    }\n' +
+    '  }\n' +
+    '}';
+
+  const CLI_SNIPPET =
+    '# List paired LAN devices\n' +
+    'OneGlass cli peers\n\n' +
+    '# Run a command or inspect screen on a paired PC\n' +
+    'OneGlass cli exec "Windows Studio PC" "nvidia-smi"\n' +
+    'OneGlass cli screenshot "Windows Studio PC"';
+
+  function copySnippetText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+  }
+
   const state = {
     locale: detectInitialLocale(),
     isWindowsVisitor: /Win/i.test(navigator.platform || navigator.userAgent || ""),
@@ -18,10 +41,13 @@
     swapKeys: true,
     clamshellAwake: true,
     adaptiveFill: true,
+    remoteFill: false,
+    allowAiControl: false,
     audioOnMonitor: false,
     muteRemoteSpeaker: true,
     requirePin: true,
-    version: "2.0.0",
+    aiTab: "mcp",
+    version: "2.4.3",
     macBytes: null,
     winBytes: null,
     toastTimer: null,
@@ -172,6 +198,19 @@
         "  </div>" +
         "</div>" +
         '<div class="og-sec-block">' +
+        '  <div class="og-sec-label">' + t("ogSecAi") + "</div>" +
+        '  <div class="og-card-group">' +
+        '    <div class="og-row">' +
+        '      <div><div class="og-row-title">' + t("ogAiTitle") + '</div><div class="og-row-sub">' + t("ogAiSub") + "</div></div>" +
+        '      <button type="button" class="og-switch ' + (state.allowAiControl ? "on" : "") + '" data-sw="ai"></button>' +
+        "    </div>" +
+        '    <div class="og-row">' +
+        '      <button type="button" class="og-link-btn" id="demoCopyMcpBtn">' + t("ogCopyMcp") + "</button>" +
+        '      <button type="button" class="og-link-btn" id="demoCopyCliBtn">' + t("ogCopyCli") + "</button>" +
+        "    </div>" +
+        "  </div>" +
+        "</div>" +
+        '<div class="og-sec-block">' +
         '  <div class="og-sec-label">' + t("ogSecPerm") + "</div>" +
         '  <div class="og-card-group">' +
         '    <div class="og-row"><span class="og-row-title">' + t("ogPermScreen") + '</span><span class="og-row-right" style="color:#28cd41;font-weight:600;">✓ ' + t("ogPermGranted") + "</span></div>" +
@@ -215,9 +254,9 @@
 
       const remCanvas = document.getElementById("remDesktopCanvas");
       const fillBtn = document.getElementById("remToggleFillBtn");
-      remCanvas.classList.toggle("fill", state.adaptiveFill);
-      fillBtn.classList.toggle("active", state.adaptiveFill);
-      fillBtn.textContent = state.adaptiveFill ? t("remFillOn") : t("remFillOff");
+      remCanvas.classList.toggle("fill", state.remoteFill);
+      fillBtn.classList.toggle("active", state.remoteFill);
+      fillBtn.textContent = state.remoteFill ? t("remFillOn") : t("remFillOff");
       return;
     }
 
@@ -350,6 +389,7 @@
         if (k === "audmon") state.audioOnMonitor = !state.audioOnMonitor;
         if (k === "muterem") state.muteRemoteSpeaker = !state.muteRemoteSpeaker;
         if (k === "reqpin") state.requirePin = !state.requirePin;
+        if (k === "ai") state.allowAiControl = !state.allowAiControl;
         renderSettingsPane();
         return;
       }
@@ -417,14 +457,44 @@
           showWindowToast(t("ogUpToDateToast") + " (v" + state.version + ")");
         } else if (tEl && tEl.id === "demoStarGithubBtn") {
           window.open("https://github.com/jimuzhe/OneGlass", "_blank", "noopener,noreferrer");
+        } else if (tEl && tEl.id === "demoCopyMcpBtn") {
+          copySnippetText(MCP_SNIPPET);
+          showWindowToast(t("ogCopiedMcpToast"));
+        } else if (tEl && tEl.id === "demoCopyCliBtn") {
+          copySnippetText(CLI_SNIPPET);
+          showWindowToast(t("ogCopiedCliToast"));
         }
       });
     }
 
     document.getElementById("remToggleFillBtn").addEventListener("click", () => {
-      state.adaptiveFill = !state.adaptiveFill;
+      state.remoteFill = !state.remoteFill;
       renderAll();
     });
+
+    const aiTabs = document.getElementById("aiCodeTabs");
+    const aiCodeEl = document.getElementById("aiCodeBlock");
+    const aiCopyBtn = document.getElementById("aiCodeCopyBtn");
+    if (aiTabs && aiCodeEl) {
+      aiTabs.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-aitab]");
+        if (!btn) return;
+        state.aiTab = btn.getAttribute("data-aitab") || "mcp";
+        aiTabs.querySelectorAll("[data-aitab]").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        aiCodeEl.textContent = state.aiTab === "cli" ? CLI_SNIPPET : MCP_SNIPPET;
+      });
+    }
+    if (aiCopyBtn && aiCodeEl) {
+      aiCopyBtn.addEventListener("click", () => {
+        copySnippetText(aiCodeEl.textContent || "");
+        aiCopyBtn.textContent = t("aiCopiedBtn");
+        setTimeout(() => {
+          aiCopyBtn.textContent = t("aiCopyBtn");
+        }, 1600);
+      });
+    }
 
     document.getElementById("remSendFileBtn").addEventListener("click", () => {
       const toast = document.getElementById("remTransferToast");

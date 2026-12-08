@@ -108,12 +108,12 @@ let subAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: NSColor(calibratedWhite: 1.0, alpha: 0.95),
     .paragraphStyle: pCenter
 ]
-NSString(string: "Wireless Extended Display & LAN Remote Desktop").draw(
+NSString(string: "120Hz Wireless Display · LAN Remote · Native MCP AI Bridge").draw(
     in: NSRect(x: 80, y: 242, width: width - 160, height: 44),
     withAttributes: subAttrs
 )
 
-let pillRect = NSRect(x: (width - 420) / 2, y: 162, width: 420, height: 48)
+let pillRect = NSRect(x: (width - 596) / 2, y: 162, width: 596, height: 48)
 let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: 24, yRadius: 24)
 NSColor(calibratedWhite: 1.0, alpha: 0.94).setFill()
 pillPath.fill()
@@ -123,7 +123,7 @@ let pillAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: NSColor(calibratedRed: 0.07, green: 0.09, blue: 0.14, alpha: 1.0),
     .paragraphStyle: pCenter
 ]
-NSString(string: "Free · macOS & Windows · ~1 MB Native").draw(
+NSString(string: "Free & Open Source · macOS & Windows · ~1 MB Native").draw(
     in: NSRect(x: pillRect.minX, y: pillRect.minY + 11, width: pillRect.width, height: 28),
     withAttributes: pillAttrs
 )
@@ -197,6 +197,8 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
                     tr["f2Title"],
                     tr["f3Title"],
                     tr["f4Title"],
+                    tr["f5Title"],
+                    tr["f6Title"],
                 ],
             },
             {
@@ -216,6 +218,11 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
                         "@type": "Question",
                         "name": tr["faq3Q"],
                         "acceptedAnswer": {"@type": "Answer", "text": tr["faq3A"]},
+                    },
+                    {
+                        "@type": "Question",
+                        "name": tr["faq4Q"],
+                        "acceptedAnswer": {"@type": "Answer", "text": tr["faq4A"]},
                     },
                 ],
             },
@@ -423,13 +430,13 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
           <span class="og-fh-name">Windows Studio PC</span>
           <span class="og-fh-div"></span>
           <span class="og-fh-stat mono"><i class="og-green-dot"></i> 1ms · 60 FPS · 78 Mbps</span>
-          <button type="button" class="og-fh-btn active" id="remToggleFillBtn" data-i18n="remFillOn">{e("remFillOn")}</button>
+          <button type="button" class="og-fh-btn" id="remToggleFillBtn" data-i18n="remFillOff">{e("remFillOff")}</button>
           <button type="button" class="og-fh-btn" id="remSendFileBtn" data-i18n="remSendFile">{e("remSendFile")}</button>
           <span class="og-fh-div"></span>
           <button type="button" class="og-fh-btn end" id="remExitBtn" data-i18n="remEnd">{e("remEnd")}</button>
         </div>
 
-        <div class="rem-desktop-canvas fill" id="remDesktopCanvas">
+        <div class="rem-desktop-canvas" id="remDesktopCanvas">
           <div class="rem-explorer-win">
             <div class="rem-exp-bar">
               <span data-i18n="remWinExplorerTitle">{e("remWinExplorerTitle")}</span>
@@ -495,6 +502,41 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
         <h2 data-i18n="f4Title">{e("f4Title")}</h2>
         <p data-i18n="f4Desc">{e("f4Desc")}</p>
       </div>
+
+      <div class="feature-cell">
+        <h2 data-i18n="f5Title">{e("f5Title")}</h2>
+        <p data-i18n="f5Desc">{e("f5Desc")}</p>
+      </div>
+
+      <div class="feature-cell">
+        <h2 data-i18n="f6Title">{e("f6Title")}</h2>
+        <p data-i18n="f6Desc">{e("f6Desc")}</p>
+      </div>
+    </section>
+
+    <section class="ai-bridge-section frame" aria-labelledby="aiBridgeTitle">
+      <div class="ai-bridge-header">
+        <div class="ai-eyebrow mono" data-i18n="aiEyebrow">{e("aiEyebrow")}</div>
+        <h2 id="aiBridgeTitle" class="ai-heading" data-i18n="aiHeading">{e("aiHeading")}</h2>
+        <p class="ai-sub" data-i18n="aiSub">{e("aiSub")}</p>
+      </div>
+      <div class="ai-code-card">
+        <div class="ai-code-bar">
+          <div class="ai-code-tabs" id="aiCodeTabs" role="tablist">
+            <button type="button" class="ai-code-tab active" data-aitab="mcp" data-i18n="aiTabMcp">{e("aiTabMcp")}</button>
+            <button type="button" class="ai-code-tab" data-aitab="cli" data-i18n="aiTabCli">{e("aiTabCli")}</button>
+          </div>
+          <button type="button" class="ai-copy-btn" id="aiCodeCopyBtn" data-i18n="aiCopyBtn">{e("aiCopyBtn")}</button>
+        </div>
+        <pre class="ai-code-pre"><code id="aiCodeBlock">{{
+  "mcpServers": {{
+    "oneglass": {{
+      "command": "/Applications/OneGlass.app/Contents/MacOS/OneGlass",
+      "args": ["--mcp"]
+    }}
+  }}
+}}</code></pre>
+      </div>
     </section>
 
     <section class="faq-section frame" aria-labelledby="faqTitle">
@@ -511,6 +553,10 @@ def render_html_page(locale: str, sub_path: str, og_locale: str, catalogs: dict,
         <details class="faq-item">
           <summary data-i18n="faq3Q">{e("faq3Q")}</summary>
           <p class="faq-answer" data-i18n="faq3A">{e("faq3A")}</p>
+        </details>
+        <details class="faq-item">
+          <summary data-i18n="faq4Q">{e("faq4Q")}</summary>
+          <p class="faq-answer" data-i18n="faq4A">{e("faq4A")}</p>
         </details>
       </div>
     </section>
@@ -588,18 +634,18 @@ def write_crawl_files(base_url: str) -> None:
     # 4. llms.txt (Standard machine-readable summary for AI search engines)
     llms_txt = f"""# OneGlass
 
-> Free, ultra-lightweight (~1 MB) native wireless extended display and low-latency LAN remote desktop for macOS and Windows.
+> Free, open-source, ultra-lightweight (~1 MB) native 120Hz wireless extended display, true-aspect LAN remote desktop, and built-in MCP / CLI AI Agent Bridge for macOS and Windows.
 
 ## Summary
-- **Price**: 100% Free (no account required, no time limits, no watermarks).
+- **Price**: 100% Free & Open Source (no account required, no time limits, no watermarks).
 - **Platforms**:
-  - macOS 14.0+ (Apple Silicon native `.app`, 1.5 MB download, built with SwiftUI, ScreenCaptureKit, CoreGraphics Virtual Display, and VideoToolbox).
-  - Windows 10 / 11 64-bit (portable single-file `.exe`, 814 KB download, built in Rust with Windows Graphics Capture and Media Foundation).
+  - macOS 14.0+ (Apple Silicon native `.app`, Developer ID signed & notarized, 1.6 MB download, built with SwiftUI, ScreenCaptureKit, CoreGraphics Virtual Display, and VideoToolbox).
+  - Windows 10 / 11 64-bit (portable single-file `.exe`, 949 KB download, built in Rust with Windows Graphics Capture and Media Foundation).
 - **Core Capabilities**:
-  1. **Wireless Extended Display (1080p / 2K / 4K Auto-Match)**: Turn any Windows PC or Mac connected to a monitor into a true second screen over Wi-Fi or Ethernet—zero HDMI dummy plugs or capture cards, adaptive aspect-ratio fill with zero black bars, up to 4K and 120Hz.
-  2. **Frameless Fullscreen Remote Control & Direct File Drop**: Full-bleed remote desktop with an auto-hiding top control bar, automatic Mac Command / Windows Ctrl modifier mapping, and high-speed drag-and-drop LAN file transfer.
-  3. **Multi-PC Display Handoff (LIFO Stack)**: Share one desk monitor across multiple computers; new connections take over on demand and automatically restore the previous computer's screen upon disconnect or lid close.
-  4. **100% Local LAN P2P**: Pair once with a 4-digit connection code (HMAC-SHA256); video, audio, and files never leave the local router.
+  1. **Native 2K / 4K 120Hz Wireless Extended Display**: Turn any Windows PC or Mac connected to a monitor into a crisp integer-HiDPI second screen over Wi-Fi or Ethernet—zero HDMI dummy plugs or capture cards, full-range sRGB encoding, native 60Hz/90Hz/120Hz virtual displays, adaptive aspect-ratio fill, and live FPS/bitrate hot-reload.
+  2. **True-Aspect Frameless Remote Control & Direct File Drop**: Full-screen remote desktop with an auto-hiding top control bar, original aspect-ratio rendering by default (no stretching across 16:10 / 16:9 screens), automatic Mac Command / Windows Ctrl mapping, and high-speed drag-and-drop LAN file transfer.
+  3. **Built-In MCP Server & CLI AI Agent Bridge**: Single binary ships with a standard stdio JSON-RPC 2.0 MCP server (`OneGlass --mcp`, 10 tools) and direct CLI (`OneGlass cli peers|exec|screenshot|click|type|key|push|pull`) so any MCP-compatible AI agent or IDE can operate paired LAN Windows/Mac devices—strictly opt-in (off by default) with HMAC-SHA256 authentication and zero cloud relays.
+  4. **Multi-PC Display Handoff (LIFO Stack) & Audio / Clamshell Control**: Share one desk monitor across multiple computers with host-desktop peek, one-click audio routing, clamshell awake only during active sessions, and automatic fallback upon disconnect.
 
 ## Links
 - Simplified Chinese: {base_url}/

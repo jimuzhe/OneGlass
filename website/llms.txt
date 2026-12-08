@@ -1,17 +1,17 @@
 # OneGlass
 
-> Free, ultra-lightweight (~1 MB) native wireless extended display and low-latency LAN remote desktop for macOS and Windows.
+> Free, open-source, ultra-lightweight (~1 MB) native 120Hz wireless extended display, true-aspect LAN remote desktop, and built-in MCP / CLI AI Agent Bridge for macOS and Windows.
 
 ## Summary
-- **Price**: 100% Free (no account required, no time limits, no watermarks).
+- **Price**: 100% Free & Open Source (no account required, no time limits, no watermarks).
 - **Platforms**:
-  - macOS 14.0+ (Apple Silicon native `.app`, 1.5 MB download, built with SwiftUI, ScreenCaptureKit, CoreGraphics Virtual Display, and VideoToolbox).
-  - Windows 10 / 11 64-bit (portable single-file `.exe`, 814 KB download, built in Rust with Windows Graphics Capture and Media Foundation).
+  - macOS 14.0+ (Apple Silicon native `.app`, Developer ID signed & notarized, 1.6 MB download, built with SwiftUI, ScreenCaptureKit, CoreGraphics Virtual Display, and VideoToolbox).
+  - Windows 10 / 11 64-bit (portable single-file `.exe`, 949 KB download, built in Rust with Windows Graphics Capture and Media Foundation).
 - **Core Capabilities**:
-  1. **Wireless Extended Display (1080p / 2K / 4K Auto-Match)**: Turn any Windows PC or Mac connected to a monitor into a true second screen over Wi-Fi or Ethernet—zero HDMI dummy plugs or capture cards, adaptive aspect-ratio fill with zero black bars, up to 4K and 120Hz.
-  2. **Frameless Fullscreen Remote Control & Direct File Drop**: Full-bleed remote desktop with an auto-hiding top control bar, automatic Mac Command / Windows Ctrl modifier mapping, and high-speed drag-and-drop LAN file transfer.
-  3. **Multi-PC Display Handoff (LIFO Stack)**: Share one desk monitor across multiple computers; new connections take over on demand and automatically restore the previous computer's screen upon disconnect or lid close.
-  4. **100% Local LAN P2P**: Pair once with a 4-digit connection code (HMAC-SHA256); video, audio, and files never leave the local router.
+  1. **Native 2K / 4K 120Hz Wireless Extended Display**: Turn any Windows PC or Mac connected to a monitor into a crisp integer-HiDPI second screen over Wi-Fi or Ethernet—zero HDMI dummy plugs or capture cards, full-range sRGB encoding, native 60Hz/90Hz/120Hz virtual displays, adaptive aspect-ratio fill, and live FPS/bitrate hot-reload.
+  2. **True-Aspect Frameless Remote Control & Direct File Drop**: Full-screen remote desktop with an auto-hiding top control bar, original aspect-ratio rendering by default (no stretching across 16:10 / 16:9 screens), automatic Mac Command / Windows Ctrl mapping, and high-speed drag-and-drop LAN file transfer.
+  3. **Built-In MCP Server & CLI AI Agent Bridge**: Single binary ships with a standard stdio JSON-RPC 2.0 MCP server (`OneGlass --mcp`, 10 tools) and direct CLI (`OneGlass cli peers|exec|screenshot|click|type|key|push|pull`) so any MCP-compatible AI agent or IDE can operate paired LAN Windows/Mac devices—strictly opt-in (off by default) with HMAC-SHA256 authentication and zero cloud relays.
+  4. **Multi-PC Display Handoff (LIFO Stack) & Audio / Clamshell Control**: Share one desk monitor across multiple computers with host-desktop peek, one-click audio routing, clamshell awake only during active sessions, and automatic fallback upon disconnect.
 
 ## Links
 - Simplified Chinese: https://oneglass.name666.top/
