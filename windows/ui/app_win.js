@@ -867,7 +867,7 @@
     document.getElementById('requirePinToggle').checked = Boolean(s.config.requirePinPairing);
     const aiToggle = document.getElementById('allowAiControlToggle');
     if (aiToggle) aiToggle.checked = Boolean(s.config.allowRemoteAiControl);
-    document.getElementById('aboutVersionValue').textContent = s.version || '2.4.3';
+    document.getElementById('aboutVersionValue').textContent = s.version || '2.4.4';
     renderUpdateRow();
     document.getElementById('reopenOnboardingRow').classList.add('hidden');
   }
