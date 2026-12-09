@@ -459,6 +459,78 @@ static void applyModeAndTopology(
 }
 
 static double gVirtualRefreshRate = 0.0;
+static BOOL gVirtualHiDPI = NO;
+
+static BOOL displayHasExactMode(CGDirectDisplayID dID, uint32_t w, uint32_t h, BOOL hiDPI) {
+    NSDictionary *opts = @{ (__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes: @YES };
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(dID, (__bridge CFDictionaryRef)opts);
+    if (!modes) return NO;
+    size_t wantPW = hiDPI ? ((size_t)w * 2) : (size_t)w;
+    BOOL found = NO;
+    CFIndex n = CFArrayGetCount(modes);
+    for (CFIndex i = 0; i < n; i++) {
+        CGDisplayModeRef m = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i);
+        if (CGDisplayModeGetWidth(m) == w && CGDisplayModeGetHeight(m) == h && CGDisplayModeGetPixelWidth(m) == wantPW) {
+            found = YES;
+            break;
+        }
+    }
+    CFRelease(modes);
+    return found;
+}
+
+static void addModePairIfUnique(
+    NSMutableArray<CGVirtualDisplayMode *> *modes,
+    NSMutableSet<NSString *> *seen,
+    uint32_t w,
+    uint32_t h,
+    double rate,
+    BOOL hiDPI,
+    uint32_t maxW,
+    uint32_t maxH
+) {
+    if (w < 640 || h < 360 || w > maxW || h > maxH) return;
+    NSString *k1 = [NSString stringWithFormat:@"%ux%u", w, h];
+    if (![seen containsObject:k1]) {
+        [seen addObject:k1];
+        [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:w height:h refreshRate:rate]];
+    }
+    if (hiDPI && w * 2 <= maxW && h * 2 <= maxH) {
+        NSString *k2 = [NSString stringWithFormat:@"%ux%u", w * 2, h * 2];
+        if (![seen containsObject:k2]) {
+            [seen addObject:k2];
+            [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:w * 2 height:h * 2 refreshRate:rate]];
+        }
+    }
+}
+
+static NSArray<CGVirtualDisplayMode *> *buildVirtualModes(
+    uint32_t width,
+    uint32_t height,
+    double rate,
+    BOOL hiDPI,
+    uint32_t maxW,
+    uint32_t maxH
+) {
+    NSMutableArray<CGVirtualDisplayMode *> *modes = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    addModePairIfUnique(modes, seen, width, height, rate, hiDPI, maxW, maxH);
+
+    // Register an aspect-matched HiDPI scaling ladder so both OneGlass presets and macOS System Settings -> Displays switch cleanly in-place
+    double aspect = (double)width / (double)MAX(1u, height);
+    uint32_t maxLogicalW = MAX(width, 2560u);
+    if (maxLogicalW > 3840u) maxLogicalW = 3840u;
+    static const uint32_t kLadderWidths[] = { 1280, 1440, 1600, 1706, 1920, 2048, 2560, 3008, 3200, 3840 };
+    size_t count = sizeof(kLadderWidths) / sizeof(kLadderWidths[0]);
+    for (size_t i = 0; i < count; i++) {
+        uint32_t cw = kLadderWidths[i];
+        if (cw > maxLogicalW) continue;
+        uint32_t ch = ((uint32_t)llround((double)cw / aspect)) & ~1u;
+        if (ch < 720u) continue;
+        addModePairIfUnique(modes, seen, cw, ch, rate, hiDPI, maxW, maxH);
+    }
+    return modes;
+}
 
 BOOL OGCreateOrUpdateVirtualDisplay(
     uint32_t width,
@@ -473,16 +545,27 @@ BOOL OGCreateOrUpdateVirtualDisplay(
     double reqRate = (refreshRate >= 24.0 && refreshRate <= 240.0) ? refreshRate : 60.0;
     if (gVirtualDisplay != nil && gVirtualDisplayID != kCGNullDirectDisplay) {
         CGRect cur = CGDisplayBounds(gVirtualDisplayID);
-        if ((uint32_t)cur.size.width == width && (uint32_t)cur.size.height == height && fabs(gVirtualRefreshRate - reqRate) < 1.0) {
-            applyModeAndTopology(gVirtualDisplayID, width, height, hiDPI, NO, displayMode, placement);
-            if (outDisplayID) *outDisplayID = gVirtualDisplayID;
-            if (outBounds) *outBounds = CGDisplayBounds(gVirtualDisplayID);
-            return YES;
+        size_t curPW = CGDisplayPixelsWide(gVirtualDisplayID);
+        size_t wantPW = hiDPI ? ((size_t)width * 2) : (size_t)width;
+        if (fabs(gVirtualRefreshRate - reqRate) < 1.0 && gVirtualHiDPI == hiDPI) {
+            if ((uint32_t)cur.size.width == width && (uint32_t)cur.size.height == height && curPW == wantPW) {
+                applyModeAndTopology(gVirtualDisplayID, width, height, hiDPI, NO, displayMode, placement);
+                if (outDisplayID) *outDisplayID = gVirtualDisplayID;
+                if (outBounds) *outBounds = CGDisplayBounds(gVirtualDisplayID);
+                return YES;
+            }
+            if (displayHasExactMode(gVirtualDisplayID, width, height, hiDPI)) {
+                applyModeAndTopology(gVirtualDisplayID, width, height, hiDPI, YES, displayMode, placement);
+                if (outDisplayID) *outDisplayID = gVirtualDisplayID;
+                if (outBounds) *outBounds = CGDisplayBounds(gVirtualDisplayID);
+                return YES;
+            }
         }
         restoreGammaIfNeeded();
         gVirtualDisplay = nil;
         gVirtualDisplayID = kCGNullDirectDisplay;
         gVirtualRefreshRate = 0.0;
+        gVirtualHiDPI = NO;
         pauseMicros(50000);
     }
 
@@ -512,24 +595,13 @@ BOOL OGCreateOrUpdateVirtualDisplay(
     CGVirtualDisplay *vd = [[CGVirtualDisplay alloc] initWithDescriptor:desc];
     if (!vd) return NO;
 
-    NSMutableArray<CGVirtualDisplayMode *> *modes = [NSMutableArray array];
-    [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width height:height refreshRate:reqRate]];
-    if (hiDPI) {
-        [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width * 2 height:height * 2 refreshRate:reqRate]];
-    }
-
     CGVirtualDisplaySettings *settings = [[CGVirtualDisplaySettings alloc] init];
     settings.hiDPI = hiDPI ? 1 : 0;
-    settings.modes = modes;
+    settings.modes = buildVirtualModes(width, height, reqRate, hiDPI, maxW, maxH);
     if (![vd applySettings:settings] || vd.displayID == 0) {
         if (reqRate > 60.0) {
             reqRate = 60.0;
-            [modes removeAllObjects];
-            [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width height:height refreshRate:60.0]];
-            if (hiDPI) {
-                [modes addObject:[[CGVirtualDisplayMode alloc] initWithWidth:width * 2 height:height * 2 refreshRate:60.0]];
-            }
-            settings.modes = modes;
+            settings.modes = buildVirtualModes(width, height, 60.0, hiDPI, maxW, maxH);
             if (![vd applySettings:settings] || vd.displayID == 0) {
                 return NO;
             }
@@ -541,6 +613,7 @@ BOOL OGCreateOrUpdateVirtualDisplay(
     gVirtualDisplay = vd;
     gVirtualDisplayID = vd.displayID;
     gVirtualRefreshRate = reqRate;
+    gVirtualHiDPI = hiDPI;
 
     for (int i = 0; i < 20; i++) {
         if (CGDisplayBounds(gVirtualDisplayID).size.width >= 320) break;
@@ -565,6 +638,7 @@ void OGDestroyVirtualDisplay(void) {
     gVirtualDisplay = nil;
     gVirtualDisplayID = kCGNullDirectDisplay;
     gVirtualRefreshRate = 0.0;
+    gVirtualHiDPI = NO;
 }
 
 uint32_t OGGetActiveVirtualDisplayID(void) {

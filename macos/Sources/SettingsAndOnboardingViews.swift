@@ -396,10 +396,13 @@ struct SettingsAndAboutView: View {
                         Menu {
                             Button(app.t("resAutoMatch")) { applyResTag("auto") }
                             Divider()
-                            Button(app.t("res4kHidpi")) { applyResTag("3840x2160_hidpi") }
-                            Button(app.t("res2kHidpi")) { applyResTag("2560x1440_hidpi") }
-                            Button(app.t("res2kComfort")) { applyResTag("2048x1152_hidpi") }
+                            Button(app.t("res720Hidpi")) { applyResTag("1280x720_hidpi") }
+                            Button(app.t("res960Hidpi")) { applyResTag("1706x960_hidpi") }
                             Button(app.t("res1080Hidpi")) { applyResTag("1920x1080_hidpi") }
+                            Button(app.t("res2kComfort")) { applyResTag("2048x1152_hidpi") }
+                            Button(app.t("res2kHidpi")) { applyResTag("2560x1440_hidpi") }
+                            Button(app.t("res4kHidpi")) { applyResTag("3840x2160_hidpi") }
+                            Divider()
                             Button(app.t("res2k1x")) { applyResTag("2560x1440_1x") }
                         } label: {
                             trailingMenuLabel(currentResLabel)
@@ -784,9 +787,11 @@ struct SettingsAndAboutView: View {
     private var currentResLabel: String {
         switch resTag(app.configStore.data.extendOptions) {
         case "auto": return app.t("resAutoMatch")
-        case "3840x2160_hidpi": return app.t("res4kHidpi")
-        case "2048x1152_hidpi": return app.t("res2kComfort")
+        case "1280x720_hidpi": return app.t("res720Hidpi")
+        case "1706x960_hidpi": return app.t("res960Hidpi")
         case "1920x1080_hidpi": return app.t("res1080Hidpi")
+        case "2048x1152_hidpi": return app.t("res2kComfort")
+        case "3840x2160_hidpi": return app.t("res4kHidpi")
         case "2560x1440_1x": return app.t("res2k1x")
         default: return app.t("res2kHidpi")
         }

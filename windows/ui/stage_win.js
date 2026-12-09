@@ -162,6 +162,7 @@
             if (canvas.width !== fw || canvas.height !== fh) {
               canvas.width = fw;
               canvas.height = fh;
+              ctx.imageSmoothingEnabled = false;
             }
             ctx.drawImage(frame, 0, 0, fw, fh);
             spinner.classList.add('hidden');

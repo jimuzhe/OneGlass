@@ -95,6 +95,8 @@ final class ScreenCaptureProducer: NSObject, SCStreamOutput, SCStreamDelegate {
         let cfg = SCStreamConfiguration()
         cfg.width = max(640, width & ~1)
         cfg.height = max(360, height & ~1)
+        cfg.scalesToFit = true
+        cfg.captureResolution = .best
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(15, min(120, fps))))
         cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         cfg.colorSpaceName = CGColorSpace.sRGB
@@ -177,6 +179,8 @@ final class ScreenCaptureProducer: NSObject, SCStreamOutput, SCStreamDelegate {
         let cfg = SCStreamConfiguration()
         cfg.width = max(640, width & ~1)
         cfg.height = max(360, height & ~1)
+        cfg.scalesToFit = true
+        cfg.captureResolution = .best
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(15, min(120, fps))))
         cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         cfg.colorSpaceName = CGColorSpace.sRGB

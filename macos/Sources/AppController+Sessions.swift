@@ -181,62 +181,58 @@ extension AppController {
             let monScale = max(1.0, targetMon?.scale ?? 1.0)
             let hasValidMon = (targetMon != nil && monPhysW >= 640 && monPhysH >= 360)
 
+            let fitAspect: Double
+            if ext.adaptiveAspectFill && hasValidMon {
+                fitAspect = Double(monPhysW) / Double(max(1, monPhysH))
+            } else if ext.resolutionPreset != "auto" {
+                fitAspect = Double(ext.width) / Double(max(1, ext.height))
+            } else {
+                fitAspect = 16.0 / 9.0
+            }
+
+            // Always stream at the target monitor's native physical resolution (capped by peer decoder ceiling)
+            // so larger-font HiDPI presets never trigger blurry upscaling on 2K/4K panels.
+            let targetStreamW: Double
+            if ext.resolutionPreset == "auto" {
+                targetStreamW = Double(hasValidMon ? monPhysW : 2560)
+            } else if hasValidMon {
+                targetStreamW = Double(max(monPhysW, ext.width >= 3840 ? ext.width : monPhysW))
+            } else {
+                targetStreamW = Double(ext.width)
+            }
+            var sw = min(Double(peerCeilW), max(1280.0, targetStreamW))
+            var sh = sw / fitAspect
+            if sh > Double(peerCeilH) {
+                sh = Double(peerCeilH)
+                sw = sh * fitAspect
+            }
+            streamW = max(1280, Int(sw.rounded()) & ~1)
+            streamH = max(720, Int(sh.rounded()) & ~1)
+
             if ext.resolutionPreset == "auto" {
                 virtHiDPI = true
                 let rawW = Double(hasValidMon ? monPhysW : 2560)
-                let rawH = Double(hasValidMon ? monPhysH : 1440)
-                let fitAspect = (ext.adaptiveAspectFill && hasValidMon) ? (rawW / max(1.0, rawH)) : (16.0 / 9.0)
-
-                var sw = min(Double(peerCeilW), max(1280.0, rawW))
-                var sh = sw / fitAspect
-                if sh > Double(peerCeilH) {
-                    sh = Double(peerCeilH)
-                    sw = sh * fitAspect
-                }
-                streamW = max(1280, Int(sw.rounded()) & ~1)
-                streamH = max(720, Int(sh.rounded()) & ~1)
-
-                if Int(rawW) <= 2200 {
-                    // 1K (1080p / 1200p): comfortable 1:1 logical UI with 2x Retina supersampling
-                    virtW = streamW
-                    virtH = streamH
-                } else if Int(rawW) <= 3480 {
-                    // External 2K / Ultrawide desktop monitors: exact 2:1 integer HiDPI downscale (zero 1.5x fractional blur)
-                    // Only shrink logical width on small built-in laptop 2K panels with high OS scaling
-                    if (targetMon?.internalScreen == true) && monScale >= 1.45 {
-                        virtW = max(1920, Int((rawW / monScale).rounded()) & ~1)
-                        virtH = max(720, Int((Double(virtW) / fitAspect).rounded()) & ~1)
-                    } else {
-                        virtW = streamW
-                        virtH = streamH
-                    }
-                } else {
-                    // 4K / 5K: comfortable Retina UI sizing (1920 at 200% scale, 2560 at 150% scale) + native 4K stream
-                    virtW = (monScale >= 1.85) ? 1920 : 2560
-                    virtH = max(1080, Int((Double(virtW) / fitAspect).rounded()) & ~1)
-                }
-            } else {
-                let fitAspect: Double
-                if ext.adaptiveAspectFill && hasValidMon {
-                    fitAspect = Double(monPhysW) / Double(max(1, monPhysH))
-                } else {
-                    fitAspect = Double(ext.width) / Double(max(1, ext.height))
-                }
-                var sw = Double(min(peerCeilW, max(1280, ext.width)))
-                var sh = sw / fitAspect
-                if sh > Double(peerCeilH) {
-                    sh = Double(peerCeilH)
-                    sw = sh * fitAspect
-                }
-                streamW = max(1280, Int(sw.rounded()) & ~1)
-                streamH = max(720, Int(sh.rounded()) & ~1)
-
-                if ext.width >= 3840 && ext.hiDPI {
+                if monScale >= 1.20 {
+                    // Honor the target monitor's own OS DPI scale (e.g. 2560x1440 @ 150% -> 1706x960 HiDPI, 4K @ 200% -> 1920x1080 HiDPI)
+                    let scaledW = Int((rawW / monScale).rounded()) & ~1
+                    virtW = max(1280, min(streamW, scaledW))
+                    virtH = max(720, Int((Double(virtW) / fitAspect).rounded()) & ~1)
+                } else if Int(rawW) > 3480 {
+                    // 4K / 5K fallback when peer reports 1.0x scale: comfortable Retina UI sizing
                     virtW = 2560
                     virtH = max(1080, Int((2560.0 / fitAspect).rounded()) & ~1)
                 } else {
                     virtW = streamW
                     virtH = streamH
+                }
+            } else {
+                virtHiDPI = ext.hiDPI
+                if ext.width >= 3840 && ext.hiDPI {
+                    virtW = 1920
+                    virtH = max(1080, Int((1920.0 / fitAspect).rounded()) & ~1)
+                } else {
+                    virtW = max(1280, ext.width & ~1)
+                    virtH = max(720, Int((Double(virtW) / fitAspect).rounded()) & ~1)
                 }
             }
 

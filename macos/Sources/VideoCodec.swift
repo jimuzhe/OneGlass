@@ -31,18 +31,18 @@ final class HardwareH264Encoder {
             let w = Int32(max(640, width & ~1))
             let h = Int32(max(360, height & ~1))
             let f = Int32(max(15, min(120, fps)))
-            // Cap effective H.264 stream target by resolution while giving 2K/4K high-bitrate modes plenty of headroom for crisp text
+            // Cap effective H.264 stream target by resolution while giving 2K 120Hz & 4K modes full headroom for razor-sharp UI text
             let maxSensibleMbps: Int
             if w >= 3200 {
-                maxSensibleMbps = min(bitrateMbps, 85)
+                maxSensibleMbps = min(bitrateMbps, 95)
             } else if w >= 2200 {
-                maxSensibleMbps = min(bitrateMbps, 55)
+                maxSensibleMbps = min(bitrateMbps, 85)
             } else {
-                maxSensibleMbps = min(bitrateMbps, 30)
+                maxSensibleMbps = min(bitrateMbps, 40)
             }
             let br = Int32(max(6, maxSensibleMbps) * 1_000_000)
-            let qualityScalar: Double = bitrateMbps >= 60 ? 0.92 : (bitrateMbps >= 35 ? 0.85 : 0.78)
-            let maxFrameQP: Int = bitrateMbps >= 100 ? 18 : (bitrateMbps >= 60 ? 22 : (bitrateMbps >= 35 ? 26 : 32))
+            let qualityScalar: Double = bitrateMbps >= 60 ? 0.95 : (bitrateMbps >= 35 ? 0.88 : 0.80)
+            let maxFrameQP: Int = bitrateMbps >= 100 ? 16 : (bitrateMbps >= 60 ? 18 : (bitrateMbps >= 35 ? 22 : 28))
 
             if let existing = session, w == self.width, h == self.height {
                 self.fps = f
